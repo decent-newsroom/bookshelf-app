@@ -7,6 +7,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Show the saved listening position, progress bar, and finished status on audiobook download cards.
+- Show download counts inside audiobook cards and move removal to a trash icon on each card.
+
 ## v0.2.0
 
 - Add an Audiobooks tab for offline listening and download management, and use icons for Home, My Books, Audiobooks, and Settings.

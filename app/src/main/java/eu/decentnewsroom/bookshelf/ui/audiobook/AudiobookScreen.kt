@@ -517,7 +517,7 @@ internal fun AudiobookMiniPlayer(playback: AudiobookPlayback, onOpen: () -> Unit
     }
 }
 
-private fun audioTime(totalSeconds: Long): String {
+internal fun audioTime(totalSeconds: Long): String {
     val seconds = totalSeconds.coerceAtLeast(0)
     val hours = seconds / 3_600
     val minutes = seconds / 60 % 60

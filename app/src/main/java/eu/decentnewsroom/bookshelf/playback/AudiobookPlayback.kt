@@ -16,6 +16,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import eu.decentnewsroom.bookshelf.AppGraph
 import eu.decentnewsroom.bookshelf.data.audiobook.audioCacheKey
+import eu.decentnewsroom.bookshelf.data.audiobook.audioPlaylistRevision
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.domain.BookDetail
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +53,10 @@ class AudiobookPlayback(context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val mutableState = MutableStateFlow(AudiobookPlaybackState())
     val state: StateFlow<AudiobookPlaybackState> = mutableState.asStateFlow()
+    internal val listeningProgressChanges = resume.changes
+
+    internal fun listeningProgress(detail: BookDetail): AudiobookListeningProgress? =
+        audiobookListeningProgress(detail, resume.load(detail.summary.coordinate))
 
     // The local MediaController keeps the service bound. Commands and verified BookDetail stay in-process.
     private var connection: ListenableFuture<MediaController>? = null
@@ -106,12 +111,12 @@ class AudiobookPlayback(context: Context) {
     fun initialSelection(detail: BookDetail, requestedChapterKey: String? = null): AudiobookSelection {
         val tracks = playableTracks(detail)
         val current = mutableState.value
-        val live = current.activeBook?.takeIf { it.summary.coordinate == detail.summary.coordinate }
+        val live = current.activeBook?.takeIf { !current.isEnded && it.summary.coordinate == detail.summary.coordinate }
         val playingChapter = live?.chapters?.firstOrNull { it.occurrenceKey == current.activeChapterKey }
         val liveCheckpoint = playingChapter?.let { chapter ->
             audioCacheKey(chapter)?.let { AudiobookCheckpoint(chapter.occurrenceKey, it, current.positionMs) }
         }
-        val saved = liveCheckpoint ?: resume.load(detail.summary.coordinate)
+        val saved = (liveCheckpoint ?: resume.load(detail.summary.coordinate))?.takeUnless { it.endedOn(detail) }
         val selection = audiobookSelection(tracks, requestedChapterKey, saved, ::audioCacheKey)
         val hasSelection = tracks.any { it.occurrenceKey == requestedChapterKey || it.occurrenceKey == saved?.chapterKey }
         if (hasSelection || AppGraph.connectivity.isOnline) return selection
@@ -360,11 +365,13 @@ class AudiobookPlayback(context: Context) {
         val chapter = detail.chapters.firstOrNull { it.occurrenceKey == snapshot.activeChapterKey } ?: return
         val revision = audioCacheKey(chapter) ?: return
         lastCheckpointAt = SystemClock.elapsedRealtime()
-        if (snapshot.isEnded && detail.summary.sectionStreamKnown && !detail.truncated && detail.missingChapterCount == 0) {
-            resume.remove(detail.summary.coordinate)
-        } else {
-            resume.save(detail.summary.coordinate, AudiobookCheckpoint(chapter.occurrenceKey, revision, snapshot.positionMs))
-        }
+        val endedRevision = if (snapshot.isEnded && detail.summary.sectionStreamKnown &&
+            !detail.truncated && detail.missingChapterCount == 0
+        ) audioPlaylistRevision(detail) else null
+        resume.save(
+            detail.summary.coordinate,
+            AudiobookCheckpoint(chapter.occurrenceKey, revision, snapshot.positionMs, endedRevision),
+        )
     }
 
     private fun canAccess(chapter: BookChapter): Boolean =

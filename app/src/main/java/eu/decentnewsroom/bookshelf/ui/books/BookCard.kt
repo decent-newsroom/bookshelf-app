@@ -34,6 +34,9 @@ fun BookCard(
     isSaved: Boolean,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
+    statusLabel: String? = null,
+    supportingContent: (@Composable () -> Unit)? = null,
+    trailingAction: (@Composable () -> Unit)? = null,
 ) {
     Card(
         modifier = Modifier
@@ -42,7 +45,13 @@ fun BookCard(
         shape = RoundedCornerShape(8.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
-        BookCardHeader(book, isSaved)
+        BookCardHeader(
+            book,
+            isSaved,
+            statusLabel = statusLabel,
+            supportingContent = supportingContent,
+            trailingAction = trailingAction,
+        )
     }
 }
 
@@ -51,6 +60,9 @@ internal fun BookCardHeader(
     book: BookSummary,
     isSaved: Boolean,
     modifier: Modifier = Modifier,
+    statusLabel: String? = null,
+    supportingContent: (@Composable () -> Unit)? = null,
+    trailingAction: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = modifier.padding(14.dp),
@@ -68,7 +80,7 @@ internal fun BookCardHeader(
                 maxLines = 1,
             )
             Text(
-                text = if (!book.canOpen) {
+                text = statusLabel ?: if (!book.canOpen) {
                     (if (book.isAudiobook) "Audio unavailable" else "Library card · Full text unavailable") +
                         if (isSaved) " · In My Books" else ""
                 } else if (!book.sectionStreamKnown) {
@@ -79,7 +91,9 @@ internal fun BookCardHeader(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            supportingContent?.invoke()
         }
+        trailingAction?.invoke()
     }
 }
 

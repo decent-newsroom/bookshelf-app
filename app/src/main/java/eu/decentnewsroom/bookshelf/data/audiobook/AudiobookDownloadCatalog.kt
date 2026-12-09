@@ -24,6 +24,7 @@ data class AudiobookDownloadStatus(
     val canOpenOffline: Boolean,
     val failureMessage: String? = null,
     val playlistRevision: String,
+    internal val playbackPlaylist: BookDetail,
 ) {
     fun isCurrent(detail: BookDetail): Boolean = playlistRevision == audioPlaylistRevision(detail)
 }

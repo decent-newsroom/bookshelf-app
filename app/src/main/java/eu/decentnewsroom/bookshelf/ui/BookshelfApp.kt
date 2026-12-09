@@ -349,6 +349,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
 
                         state.tab == BookshelfTab.Audiobooks -> AudiobooksScreen(
                             downloads = audioDownloads.values,
+                            playback = viewModel.audiobookPlayback,
                             savedCoordinates = state.savedCoordinates,
                             error = state.error,
                             onOpen = viewModel::openBook,

@@ -72,5 +72,6 @@ Two existing records share number 0015. Their descriptive filenames remain stabl
 | [ADR 0063: Exclude contained indexes from recommendations](0063-exclude-contained-index-recommendations.md) | Accepted; extends 0042/0061 |
 | [ADR 0064: Audiobook playback and downloads](0064-audiobook-playback-and-downloads.md) | Accepted; download library location superseded by 0065 |
 | [ADR 0065: Audiobooks navigation](0065-audiobooks-navigation.md) | Accepted; extends 0064 |
+| [ADR 0066: Audiobook listening progress](0066-audiobook-listening-progress.md) | Accepted; extends 0064/0065 |
 
 Update supersession links when revising a decision. Proposed/deferred slices are not implementation claims, and acceptance checklists are not evidence that runtime verification passed.

@@ -265,6 +265,7 @@ class AudiobookDownloads(context: Context, private val isOnline: () -> Boolean) 
                 canOpenOffline = previousAvailable,
                 failureMessage = keys.firstNotNullOfOrNull(failures::get),
                 playlistRevision = audioPlaylistRevision(focus),
+                playbackPlaylist = if (previousAvailable) current ?: focus else focus,
             )
         }.toMap()
         completedKeys = completed.intersect(retainedKeys)
