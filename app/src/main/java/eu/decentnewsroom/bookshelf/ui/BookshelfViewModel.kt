@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import eu.decentnewsroom.bookshelf.AppGraph
 import eu.decentnewsroom.bookshelf.AppGraph.reviewOutbox
+import eu.decentnewsroom.bookshelf.data.audiobook.AudiobookDownloads
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightAnchors
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightEventDraft
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightEventFactory
@@ -49,6 +50,7 @@ import eu.decentnewsroom.bookshelf.data.onboarding.OnboardingTip
 import eu.decentnewsroom.bookshelf.data.onboarding.OnboardingTipStore
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPreferences
 import eu.decentnewsroom.bookshelf.data.reader.ReaderContentCoordinator
+import eu.decentnewsroom.bookshelf.data.reader.hasOlderChaptersThan
 import eu.decentnewsroom.bookshelf.data.reader.OfflineBookUnavailableException
 import eu.decentnewsroom.bookshelf.data.reader.ParagraphAlignment
 import eu.decentnewsroom.bookshelf.data.reader.ReaderSettingsStore
@@ -63,6 +65,7 @@ import eu.decentnewsroom.bookshelf.data.ratings.ReviewOutboxEntry
 import eu.decentnewsroom.bookshelf.data.ratings.ReviewDeliveryState
 import eu.decentnewsroom.bookshelf.domain.BookDetail
 import eu.decentnewsroom.bookshelf.domain.BookSummary
+import eu.decentnewsroom.bookshelf.playback.AudiobookPlayback
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -106,7 +109,11 @@ class BookshelfViewModel(
     private val highlightOutbox: HighlightOutbox = AppGraph.highlightOutbox,
     private val highlightDispatcher: HighlightOutboxDispatcher = AppGraph.highlightDispatcher,
     private val readingState: ReadingStateRepository = AppGraph.readingState,
+    private val audiobookDownloads: AudiobookDownloads = AppGraph.audiobookDownloads,
+    val audiobookPlayback: AudiobookPlayback = AppGraph.audiobookPlayback,
 ) : ViewModel() {
+    val audiobookDownloadState = audiobookDownloads.state
+
     private val _uiState = MutableStateFlow(
         BookshelfUiState(
             readerPreferences = readerSettings.readerPreferences.value,
@@ -422,7 +429,8 @@ class BookshelfViewModel(
                 readingState.state.value.tracked.mapNotNull { it.book } +
                 readingState.state.value.finished.mapNotNull { it.book } +
                 state.recommendationPage?.result?.books.orEmpty() +
-                listOfNotNull(state.selectedBook?.summary, state.bookDetails?.book, state.loadingBook))
+                listOfNotNull(state.selectedBook?.summary, state.bookDetails?.book, state.loadingBook,
+                    audiobookPlayback.state.value.activeBook?.summary))
                 .filter { it.coordinate == link.target.coordinate }
                 .sortedWith(compareByDescending<BookSummary> { it.createdAt }.thenBy { it.id })
                 .firstOrNull()
@@ -455,6 +463,9 @@ class BookshelfViewModel(
                 if (generation != bookLinkGeneration) return@launch
                 val book = outcome?.results?.firstOrNull { it.book.coordinate == parsed.target.coordinate }?.book
                     ?: known.takeIf { !online }
+                    ?: if (!online) audiobookDownloads.snapshot(parsed.target.coordinate)?.summary else null
+                currentCoroutineContext().ensureActive()
+                if (generation != bookLinkGeneration) return@launch
                 if (book == null) {
                     val message = when {
                         !online -> "Offline. This book is not available here. Connect and open the link again."
@@ -501,7 +512,98 @@ class BookshelfViewModel(
         openBook(book, null, reportFailure = true, refresh = true)
     }
 
-    private fun openBook(book: BookSummary, target: ReaderOpenTarget?, reportFailure: Boolean = false, refresh: Boolean = false) {
+    fun openDownloadedAudiobook(book: BookSummary) {
+        openBook(book, null, reportFailure = true, useAudioDownload = true)
+    }
+
+    fun reopenActiveAudiobook() {
+        val active = audiobookPlayback.state.value.activeBook ?: return
+        if (_uiState.value.selectedBook == active) return
+        returnHome()
+        _uiState.update { it.copy(selectedBook = active, readerOpenRequestId = UUID.randomUUID().toString()) }
+    }
+
+    fun resumeAudiobookDownloads() {
+        changeAudiobookDownload("Could not resume audiobook downloads.") { audiobookDownloads.resumePending() }
+    }
+
+    fun downloadAudiobook(detail: BookDetail) {
+        changeAudiobookDownload("Could not start this audiobook download.") { audiobookDownloads.enqueue(detail) }
+    }
+
+    fun isAudiobookChapterDownloaded(chapter: BookChapter): Boolean = audiobookDownloads.isDownloaded(chapter)
+
+    fun retryAudiobookDownload(coordinate: String) {
+        changeAudiobookDownload("Could not retry this audiobook download.") { audiobookDownloads.retry(coordinate) }
+    }
+
+    fun cancelAudiobookDownload(coordinate: String) {
+        changeAudiobookDownload("Could not cancel this audiobook download.") { audiobookDownloads.cancel(coordinate) }
+    }
+
+    fun removeAudiobookDownload(coordinate: String) {
+        changeAudiobookDownload("Could not remove this audiobook download.") { audiobookDownloads.remove(coordinate) }
+    }
+
+    private fun changeAudiobookDownload(message: String, action: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                action()
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                _uiState.update { it.copy(syncMessage = message) }
+            }
+        }
+    }
+
+    fun refreshAudiobookPlaylist() {
+        val selected = _uiState.value
+        val detail = selected.selectedBook?.takeIf { it.summary.isAudiobook } ?: return
+        val book = detail.summary
+        if (!connectivity.isOnline || bookOpenJob?.isActive == true) return
+        _uiState.update { it.copy(isRefreshingAudiobook = true) }
+        bookOpenJob = viewModelScope.launch {
+            try {
+                val latest = repository.refreshBook(book)
+                currentCoroutineContext().ensureActive()
+                if (!latest.summary.isAudiobook || !latest.summary.sectionStreamKnown ||
+                    latest.truncated || latest.missingChapterCount > 0 || latest.hasOlderChaptersThan(detail)
+                ) {
+                    _uiState.update { it.copy(syncMessage = "Could not load a complete updated playlist.") }
+                    return@launch
+                }
+                if (localBookshelf.isSaved(book.coordinate)) {
+                    localBookshelf.updateSavedSummary(latest.summary)
+                    readerContent.cacheOpenedBook(latest)
+                }
+                currentCoroutineContext().ensureActive()
+                _uiState.update { state ->
+                    if (state.readerOpenRequestId != selected.readerOpenRequestId || state.selectedBook == null) state
+                    else state.copy(
+                        selectedBook = latest,
+                        readerInitialChapterIndex = null,
+                        readerOpenRequestId = UUID.randomUUID().toString(),
+                        syncMessage = "Playlist refreshed.",
+                    )
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                _uiState.update { it.copy(syncMessage = "Could not refresh this playlist. Try again.") }
+            } finally {
+                _uiState.update { it.copy(isRefreshingAudiobook = false) }
+            }
+        }
+    }
+
+    private fun openBook(
+        book: BookSummary,
+        target: ReaderOpenTarget?,
+        reportFailure: Boolean = false,
+        refresh: Boolean = false,
+        useAudioDownload: Boolean = false,
+    ) {
         cancelBookLinkResolution()
         dismissRatingComposer()
         cancelSearchWork()
@@ -509,13 +611,14 @@ class BookshelfViewModel(
         dismissBookDetails()
         dismissBookActions()
         _uiState.update { it.copy(isSearching = false, readerInitialChapterIndex = null, latestReviewDelivery = null, inlineReviewCoordinate = null) }
-        if (!book.canOpen && !refresh) {
+        if (!book.canOpen && !refresh && !useAudioDownload) {
             bookOpenJob?.cancel()
             _uiState.update {
                 it.copy(
                     isLoadingBook = false, loadingBook = null,
                     selectedBook = null,
-                    error = "This is a library card. Its full text is not available to read yet.",
+                    error = if (book.isAudiobook) "This audiobook has no chapters to open."
+                        else "This is a library card. Its full text is not available to read yet.",
                 )
             }
             return
@@ -532,22 +635,27 @@ class BookshelfViewModel(
             }
 
             try {
-                val detail = if (refresh) readerContent.refresh(book) else readerContent.open(
-                    book = book,
-                    isSaved = localBookshelf.isSaved(book.coordinate),
-                )
+                val detail = when {
+                    refresh -> readerContent.refresh(book)
+                    useAudioDownload -> audiobookDownloads.snapshot(book.coordinate) ?: throw OfflineBookUnavailableException
+                    book.isAudiobook -> openAudiobook(book)
+                    else -> readerContent.open(book, isSaved = localBookshelf.isSaved(book.coordinate))
+                }
                 currentCoroutineContext().ensureActive()
                 if (refresh) localBookshelf.updateSavedSummary(detail.summary)
-                val localResume = readerSettings.normalizeBookProgress(detail)
                 val targetIndex = target?.resolveChapterIndex(detail.chapters)
-                val trackedIndex = if (readerNeedsTrackedFallback(targetIndex, localResume)) {
-                    resolveTrackedReaderChapterIndex(detail,
-                        readingState.state.value.tracked.firstOrNull { it.bookCoordinate == book.coordinate })
-                } else null
-                val initialIndex = targetIndex ?: trackedIndex
-                // An explicit jump records progress only once the reader has positioned successfully.
-                if (initialIndex == null && localBookshelf.isSaved(detail.summary.coordinate)) {
-                    readerSettings.recordBookOpened(detail)
+                val initialIndex = if (detail.summary.isAudiobook) targetIndex else {
+                    val localResume = readerSettings.normalizeBookProgress(detail)
+                    val trackedIndex = if (readerNeedsTrackedFallback(targetIndex, localResume)) {
+                        resolveTrackedReaderChapterIndex(detail,
+                            readingState.state.value.tracked.firstOrNull { it.bookCoordinate == book.coordinate })
+                    } else null
+                    (targetIndex ?: trackedIndex).also { index ->
+                        // An explicit jump records progress only once the reader has positioned successfully.
+                        if (index == null && localBookshelf.isSaved(detail.summary.coordinate)) {
+                            readerSettings.recordBookOpened(detail)
+                        }
+                    }
                 }
                 currentCoroutineContext().ensureActive()
                 _uiState.update {
@@ -556,13 +664,16 @@ class BookshelfViewModel(
                         selectedBook = detail,
                         readerInitialChapterIndex = initialIndex,
                         readerOpenRequestId = UUID.randomUUID().toString(),
-                        syncMessage = if (refresh) "Downloaded copy refreshed." else if (target != null && targetIndex == null) "The matching chapter is no longer available. Resuming this book." else it.syncMessage,
+                        syncMessage = if (refresh) {
+                            if (detail.summary.isAudiobook) "Playlist refreshed." else "Downloaded copy refreshed."
+                        } else if (target != null && targetIndex == null) "The matching chapter is no longer available. Resuming this book." else it.syncMessage,
                         error = null,
                     )
                 }
             } catch (exception: OfflineBookUnavailableException) {
                 reportBookOpenFailure(
-                    if (localBookshelf.isSaved(book.coordinate)) "This book has not been downloaded for offline reading."
+                    if (book.isAudiobook || useAudioDownload) "No offline playlist is available for this audiobook."
+                    else if (localBookshelf.isSaved(book.coordinate)) "This book has not been downloaded for offline reading."
                     else "Connect to the internet to read this book.",
                     reportFailure,
                 )
@@ -573,6 +684,28 @@ class BookshelfViewModel(
             } catch (exception: Throwable) {
                 reportBookOpenFailure(if (refresh) "Could not refresh the full book. Try again; your downloaded copy remains available." else "Could not open this book.", reportFailure)
             }
+        }
+    }
+
+    private suspend fun openAudiobook(book: BookSummary): BookDetail {
+        val downloaded = try {
+            audiobookDownloads.snapshot(book.coordinate)
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (_: Exception) {
+            null
+        }
+        if (!connectivity.isOnline) {
+            val local = downloaded ?: audiobookPlayback.state.value.activeBook
+                ?.takeIf { it.summary.coordinate == book.coordinate }
+            if (local != null) return local
+        }
+        return try {
+            readerContent.open(book, isSaved = localBookshelf.isSaved(book.coordinate))
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            downloaded ?: throw exception
         }
     }
 
@@ -1876,6 +2009,7 @@ data class BookshelfUiState(
     val savedBooks: List<BookSummary> = emptyList(),
     val savedCoordinates: Set<String> = emptySet(),
     val selectedBook: BookDetail? = null,
+    val isRefreshingAudiobook: Boolean = false,
     val readerInitialChapterIndex: Int? = null,
     val readerOpenRequestId: String = "",
     val readingStateAccountPubkey: String? = null,

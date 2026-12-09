@@ -41,10 +41,16 @@ data class BookSummary(
     /** Direct children in publisher order; legacy summaries fall back to chapterRefs. */
     val childRefs: List<PublicationChildReference> = emptyList(),
     val structureFingerprint: String? = null,
+    val audioDurationSeconds: Long? = null,
 ) {
+    val isAudiobook: Boolean get() = type.equals(AUDIOBOOK_TYPE, ignoreCase = true)
     val canOpen: Boolean get() = childRefs.isNotEmpty() || chapterRefs.isNotEmpty()
     val directChildren: List<PublicationChildReference>
         get() = childRefs.ifEmpty { chapterRefs.map { PublicationChildReference.fromChapter(it) } }
+
+    companion object {
+        internal const val AUDIOBOOK_TYPE = "audiobook"
+    }
 }
 
 @Serializable
@@ -84,9 +90,18 @@ data class BookChapter(
     val createdAt: Long?,
     val renderedHtml: String? = null,
     val renderedHtmlCachePath: String? = null,
-    /** The verified, signed chapter event used to render this chapter, retained for NIP-84 publication. */
+    /** Verified original kept for text highlights and explicit Nostr broadcast. */
     val sourceEvent: NostrEvent? = null,
     val occurrenceKey: String = reference.coordinate,
+    val audio: AudiobookTrack? = null,
+)
+
+@Serializable
+data class AudiobookTrack(
+    val url: String,
+    val mimeType: String,
+    val durationSeconds: Long?,
+    val narrator: String?,
 )
 
 data class BookReference(

@@ -1,6 +1,8 @@
 package eu.decentnewsroom.bookshelf.data.reader
 
 import android.content.Context
+import eu.decentnewsroom.bookshelf.data.mercury.AudiobookMetadata
+import eu.decentnewsroom.bookshelf.domain.AudiobookTrack
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.domain.BookDetail
 import eu.decentnewsroom.bookshelf.domain.BookSummary
@@ -39,7 +41,7 @@ class OfflineBookCache private constructor(
     constructor(context: Context) : this(
         directory = File(File(context.applicationContext.filesDir, STORAGE_DIRECTORY), CACHE_DIRECTORY),
         maxEntries = MAX_ENTRIES,
-        maxSnapshotBytes = MAX_SNAPSHOT_BYTES,
+        maxSnapshotBytes = MAX_DETAIL_BYTES,
         maxChapters = MAX_CHAPTERS,
     )
 
@@ -48,7 +50,7 @@ class OfflineBookCache private constructor(
         cacheRoot: File,
         cacheDirectoryName: String = CACHE_DIRECTORY,
         maxEntries: Int = MAX_ENTRIES,
-        maxSnapshotBytes: Long = MAX_SNAPSHOT_BYTES,
+        maxSnapshotBytes: Long = MAX_DETAIL_BYTES,
         maxChapters: Int = MAX_CHAPTERS,
     ) : this(
         directory = File(File(cacheRoot, STORAGE_DIRECTORY), cacheDirectoryName),
@@ -68,13 +70,7 @@ class OfflineBookCache private constructor(
     /** Saves a complete reader snapshot. Existing snapshots are replaced atomically. */
     suspend fun save(book: BookDetail) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            require(book.summary.coordinate.isNotBlank()) { "Book coordinate must not be blank." }
-            require(book.chapters.size <= maxChapters) { "Book has too many chapters to cache." }
-            val snapshot = Snapshot.from(book)
-            require(snapshot.isSafeFor(book.summary.coordinate, maxChapters)) { "Invalid reader outline." }
-            val encoded = json.encodeToString(Snapshot.serializer(), snapshot)
-            val bytes = encoded.toByteArray(Charsets.UTF_8)
-            require(bytes.size.toLong() <= maxSnapshotBytes) { "Book snapshot is too large to cache." }
+            val bytes = encodeDetail(book, maxSnapshotBytes, maxChapters)
             directory.mkdirs()
             val destination = fileFor(book.summary.coordinate)
             val temporary = File(directory, destination.name + ".tmp")
@@ -101,20 +97,10 @@ class OfflineBookCache private constructor(
             if (bookCoordinate.isBlank()) return@withLock null
             val file = fileFor(bookCoordinate)
             if (!file.isFile || file.length() > maxSnapshotBytes) return@withLock null
-            runCatching {
-                val encoded = json.parseToJsonElement(file.readText(Charsets.UTF_8)).jsonObject
-                val decoded = json.decodeFromJsonElement(Snapshot.serializer(), encoded)
-                // Earlier Mercury metadata silently stopped at 500 refs. Such a legacy
-                // prefix cannot establish the end of a book until fresh metadata arrives.
-                val legacyCappedStream = decoded.summary.chapterCount == MAX_CHAPTERS &&
-                    encoded["summary"]?.jsonObject?.containsKey("sectionStreamKnown") != true
-                val snapshot = if (legacyCappedStream) decoded.copy(
-                    summary = decoded.summary.copy(sectionStreamKnown = false), truncated = true,
-                ) else decoded
-                if (!snapshot.isSafeFor(bookCoordinate, maxChapters)) return@runCatching null
+            val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@withLock null
+            decodeDetail(bytes, bookCoordinate, maxSnapshotBytes, maxChapters)?.also {
                 file.setLastModified(System.currentTimeMillis())
-                snapshot.toBookDetail()
-            }.getOrNull()
+            }
         }
     }
 
@@ -175,6 +161,8 @@ class OfflineBookCache private constructor(
                 summary.chapterRefs.size > MAX_OUTLINE_NODES || summary.childRefs.size > MAX_OUTLINE_NODES ||
                 availableChapterCount < 0 || missingChapterCount < 0 ||
                 availableChapterCount + missingChapterCount != chapters.size ||
+                summary.audioDurationSeconds?.let { !summary.isAudiobook || !AudiobookMetadata.isValidDuration(it) } == true ||
+                (!summary.isAudiobook && chapters.any { it.audio != null }) ||
                 chapters.any { !it.isSafe() } || outline.size > MAX_OUTLINE_NODES
             ) return false
             if (version >= 2 && summary.sectionStreamKnown) {
@@ -260,6 +248,7 @@ class OfflineBookCache private constructor(
         val createdAt: Long?,
         val renderedHtml: String?,
         val occurrenceKey: String = reference.coordinate,
+        val audio: AudiobookTrack? = null,
     ) {
         fun toBookChapter() = BookChapter(
             reference = reference,
@@ -272,6 +261,7 @@ class OfflineBookCache private constructor(
             createdAt = createdAt,
             renderedHtml = renderedHtml,
             occurrenceKey = occurrenceKey,
+            audio = audio,
         )
 
         fun isSafe(): Boolean = position in 0..MAX_OUTLINE_NODES && title.length <= MAX_TEXT_CHARS &&
@@ -279,7 +269,8 @@ class OfflineBookCache private constructor(
             reference.identifier.length <= MAX_KEY_CHARS && reference.pubkey.length <= MAX_KEY_CHARS &&
             (summary == null || summary.length <= MAX_TEXT_CHARS) &&
             (content == null || content.length <= MAX_CONTENT_CHARS) &&
-            (renderedHtml == null || renderedHtml.length <= MAX_CONTENT_CHARS)
+            (renderedHtml == null || renderedHtml.length <= MAX_CONTENT_CHARS) &&
+            (audio == null || (available && AudiobookMetadata.isValidTrack(audio)))
 
         companion object {
             fun from(chapter: BookChapter) = CachedChapter(
@@ -293,27 +284,60 @@ class OfflineBookCache private constructor(
                 createdAt = chapter.createdAt,
                 renderedHtml = chapter.renderedHtml,
                 occurrenceKey = chapter.occurrenceKey,
+                audio = chapter.audio,
             )
         }
     }
 
-    private companion object {
-        const val STORAGE_DIRECTORY = "bookshelf"
-        const val CACHE_DIRECTORY = "reader-cache-v1"
-        const val CACHE_VERSION = 2
-        const val MAX_OUTLINE_NODES = 5_000
-        const val MAX_OUTLINE_DEPTH = 16
-        const val MAX_KEY_CHARS = 16_384
-        const val MAX_ENTRIES = 32 // 32 * 8 MiB keeps the bounded cache under 256 MiB
-        const val MAX_CHAPTERS = 500
-        const val MAX_SNAPSHOT_BYTES = 8L * 1024 * 1024
-        const val MAX_TEXT_CHARS = 1_000_000
-        const val MAX_CONTENT_CHARS = 8_000_000
+    companion object {
+        private const val STORAGE_DIRECTORY = "bookshelf"
+        private const val CACHE_DIRECTORY = "reader-cache-v1"
+        private const val CACHE_VERSION = 2
+        private const val MAX_OUTLINE_NODES = 5_000
+        private const val MAX_OUTLINE_DEPTH = 16
+        private const val MAX_KEY_CHARS = 16_384
+        private const val MAX_ENTRIES = 32 // 32 * 8 MiB keeps the bounded cache under 256 MiB
+        private const val MAX_CHAPTERS = 500
+        internal const val MAX_DETAIL_BYTES = 8L * 1024 * 1024
+        private const val MAX_TEXT_CHARS = 1_000_000
+        private const val MAX_CONTENT_CHARS = 8_000_000
         // Persist the known-stream flag even when true, distinguishing refreshed
         // exactly-500-section books from ambiguous pre-tracking cache snapshots.
-        val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
+        private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
 
-        fun sha256(value: String): String {
+        /** Bounded playlist metadata for download manifests kept outside the reader cache. */
+        internal fun encodeDetail(book: BookDetail): ByteArray =
+            encodeDetail(book, MAX_DETAIL_BYTES, MAX_CHAPTERS)
+
+        internal fun decodeDetail(bytes: ByteArray, coordinate: String): BookDetail? =
+            decodeDetail(bytes, coordinate, MAX_DETAIL_BYTES, MAX_CHAPTERS)
+
+        private fun encodeDetail(book: BookDetail, maxBytes: Long, chapterLimit: Int): ByteArray {
+            require(book.summary.coordinate.isNotBlank()) { "Book coordinate must not be blank." }
+            require(book.chapters.size <= chapterLimit) { "Book has too many chapters to cache." }
+            val snapshot = Snapshot.from(book)
+            require(snapshot.isSafeFor(book.summary.coordinate, chapterLimit)) { "Invalid reader outline." }
+            val encoded = json.encodeToString(Snapshot.serializer(), snapshot).toByteArray(Charsets.UTF_8)
+            require(encoded.size.toLong() <= maxBytes) { "Book snapshot is too large to cache." }
+            return encoded
+        }
+
+        private fun decodeDetail(bytes: ByteArray, coordinate: String, maxBytes: Long, chapterLimit: Int): BookDetail? {
+            if (coordinate.isBlank() || bytes.size.toLong() > maxBytes) return null
+            return runCatching {
+                val encoded = json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
+                val decoded = json.decodeFromJsonElement(Snapshot.serializer(), encoded)
+                // Earlier Mercury metadata silently stopped at 500 refs.
+                val legacyCappedStream = decoded.summary.chapterCount == MAX_CHAPTERS &&
+                    encoded["summary"]?.jsonObject?.containsKey("sectionStreamKnown") != true
+                val snapshot = if (legacyCappedStream) decoded.copy(
+                    summary = decoded.summary.copy(sectionStreamKnown = false), truncated = true,
+                ) else decoded
+                snapshot.takeIf { it.isSafeFor(coordinate, chapterLimit) }?.toBookDetail()
+            }.getOrNull()
+        }
+
+        private fun sha256(value: String): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
             return digest.joinToString("") { byte -> "%02x".format(byte) }
         }

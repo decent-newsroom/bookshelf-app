@@ -69,7 +69,8 @@ internal fun BookCardHeader(
             )
             Text(
                 text = if (!book.canOpen) {
-                    "Library card · Full text unavailable" + if (isSaved) " · In My Books" else ""
+                    (if (book.isAudiobook) "Audio unavailable" else "Library card · Full text unavailable") +
+                        if (isSaved) " · In My Books" else ""
                 } else if (!book.sectionStreamKnown) {
                     "Contents available" + if (isSaved) " · In My Books" else ""
                 } else {
@@ -114,7 +115,7 @@ fun BookCover(
             )
         }
         BookProgressOverlay(
-            presentation = readingPresentation,
+            presentation = readingPresentation.takeUnless { book.isAudiobook },
             modifier = Modifier.align(Alignment.BottomEnd),
             backgroundColor = badgeBackgroundColor,
             progressColor = badgeProgressColor,

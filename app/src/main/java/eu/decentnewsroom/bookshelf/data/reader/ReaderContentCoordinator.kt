@@ -27,10 +27,9 @@ class ReaderContentCoordinator(
         } catch (exception: Exception) {
             cached ?: throw exception
         }
-        val merged = mergeReaderSnapshots(cached, remote)
-        val rendered = chapterHtmlCache.renderBook(merged)
-        if (isSaved) saveSnapshot(rendered)
-        return rendered
+        val detail = prepareForDisplay(mergeReaderSnapshots(cached, remote))
+        if (isSaved) saveSnapshot(detail)
+        return detail
     }
 
     suspend fun cacheOpenedBook(detail: BookDetail) = saveSnapshot(detail)
@@ -44,18 +43,17 @@ class ReaderContentCoordinator(
         check(remote.summary.sectionStreamKnown && !remote.truncated && remote.missingChapterCount == 0) {
             "The full updated book could not be downloaded. Your existing copy has been kept."
         }
-        val cachedChapters = cached?.chapters.orEmpty().associateBy { it.reference.coordinate }
-        check(remote.chapters.none { chapter ->
-            val old = cachedChapters[chapter.reference.coordinate]
-            old?.createdAt != null && chapter.createdAt != null &&
-                (chapter.createdAt < old.createdAt ||
-                    (chapter.createdAt == old.createdAt && chapter.id.orEmpty() < old.id.orEmpty()))
-        }) { "Only older chapters are available. Your existing copy has been kept." }
-        val rendered = chapterHtmlCache.renderBook(remote)
+        check(cached == null || !remote.hasOlderChaptersThan(cached)) {
+            "Only older chapters are available. Your existing copy has been kept."
+        }
+        val detail = prepareForDisplay(remote)
         // Unlike ordinary opening, refresh must report persistence failures to its caller.
-        offlineBookCache.save(rendered)
-        return rendered
+        offlineBookCache.save(detail)
+        return detail
     }
+
+    private suspend fun prepareForDisplay(detail: BookDetail): BookDetail =
+        if (detail.summary.isAudiobook) detail else chapterHtmlCache.renderBook(detail)
 
     private suspend fun saveSnapshot(detail: BookDetail) {
         try {
@@ -76,9 +74,19 @@ class ReaderContentCoordinator(
 
 object OfflineBookUnavailableException : IllegalStateException()
 
+internal fun BookDetail.hasOlderChaptersThan(baseline: BookDetail): Boolean {
+    val previousChapters = baseline.chapters.associateBy { it.reference.coordinate }
+    return chapters.any { chapter ->
+        val previous = previousChapters[chapter.reference.coordinate]
+        previous?.createdAt != null && chapter.createdAt != null &&
+            (chapter.createdAt < previous.createdAt ||
+                (chapter.createdAt == previous.createdAt && chapter.id.orEmpty() < previous.id.orEmpty()))
+    }
+}
+
 /** Current complete structure is authoritative; fallback is confined to unresolved matching branches. */
 internal fun mergeReaderSnapshots(cached: BookDetail?, remote: BookDetail): BookDetail {
-    if (cached == null || cached === remote) return remote
+    if (cached == null || cached === remote || cached.summary.isAudiobook != remote.summary.isAudiobook) return remote
     val cachedByOccurrence = cached.chapters.associateBy { it.occurrenceKey }
     val cachedByCoordinate = cached.chapters.associateBy { it.reference.coordinate }
     val remoteByOccurrence = remote.chapters.associateBy { it.occurrenceKey }

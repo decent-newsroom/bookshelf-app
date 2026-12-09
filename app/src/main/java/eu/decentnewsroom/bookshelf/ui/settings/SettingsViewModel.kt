@@ -3,6 +3,7 @@ package eu.decentnewsroom.bookshelf.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import eu.decentnewsroom.bookshelf.AppGraph
+import eu.decentnewsroom.bookshelf.data.audiobook.AudiobookDownloads
 import eu.decentnewsroom.bookshelf.data.bookshelf.LocalBookshelfStore
 import eu.decentnewsroom.bookshelf.data.connectivity.ValidatedInternetConnectivity
 import eu.decentnewsroom.bookshelf.data.discovery.BookRecommendationRepository
@@ -49,6 +50,7 @@ class SettingsViewModel(
     private val reviews: ReviewOutbox = AppGraph.reviewOutbox,
     private val reviewDispatcher: ReviewOutboxDispatcher = AppGraph.reviewOutboxDispatcher,
     private val reading: ReadingStateRepository = AppGraph.readingState,
+    private val audiobooks: AudiobookDownloads = AppGraph.audiobookDownloads,
 ) : ViewModel() {
     private var statsJob: Job? = null
 
@@ -209,6 +211,7 @@ class SettingsViewModel(
                 val recommendation = async { recommendations.cacheStats() }
                 val rating = async { ratings.cacheStats() }
                 val offlineBooks = async { offlineBookCache.stats() }
+                val audioDownloads = async { audiobooks.stats() }
                 val pendingReviews = async { reviews.pendingCount() }
                 _uiState.update {
                     it.copy(
@@ -216,6 +219,7 @@ class SettingsViewModel(
                         recommendationCacheStats = recommendation.await(),
                         ratingCacheStats = rating.await(),
                         offlineBookCacheStats = offlineBooks.await(),
+                        audiobookDownloadStats = audioDownloads.await(),
                         pendingReviewCount = pendingReviews.await(),
                     )
                 }
@@ -259,6 +263,7 @@ class SettingsViewModel(
                             CacheSelection.Ratings -> ratings.clearCache()
                             CacheSelection.Recommendations -> recommendations.clearCache()
                             CacheSelection.OfflineBooks -> offlineBookCache.clear()
+                            CacheSelection.Audiobooks -> audiobooks.clear()
                         }
                     } catch (failure: CancellationException) {
                         throw failure

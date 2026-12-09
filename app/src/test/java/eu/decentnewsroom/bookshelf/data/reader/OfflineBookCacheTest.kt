@@ -4,6 +4,7 @@ import eu.decentnewsroom.bookshelf.domain.PublicationChildReference
 import eu.decentnewsroom.bookshelf.domain.PublicationOutlineNode
 import eu.decentnewsroom.bookshelf.domain.OutlineResolution
 import eu.decentnewsroom.bookshelf.domain.publicationOccurrenceKey
+import eu.decentnewsroom.bookshelf.domain.AudiobookTrack
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.domain.BookDetail
 import eu.decentnewsroom.bookshelf.domain.BookKinds
@@ -21,6 +22,43 @@ import java.io.File
 import java.nio.file.Files
 
 class OfflineBookCacheTest {
+    @Test
+    fun audiobookMetadataRoundTripsInDetachedAndSavedSnapshots() = runBlocking {
+        val root = Files.createTempDirectory("audiobook-reader-snapshot").toFile()
+        try {
+            val book = nestedBook()
+            val audio = AudiobookTrack("https://archive.org/audio.mp3", "audio/mpeg", 798, "Kristen McQuillin")
+            val audiobook = book.copy(
+                summary = book.summary.copy(type = "audiobook", audioDurationSeconds = 10_731),
+                chapters = book.chapters.map { it.copy(content = null, renderedHtml = null, audio = audio) },
+            )
+            val cache = OfflineBookCache(root)
+            cache.save(audiobook)
+
+            val detached = OfflineBookCache.encodeDetail(audiobook)
+            val loadedFromCache = requireNotNull(cache.load(audiobook.summary.coordinate))
+            val loadedFromManifest = requireNotNull(OfflineBookCache.decodeDetail(detached, audiobook.summary.coordinate))
+            assertEquals(loadedFromCache, loadedFromManifest)
+            assertEquals(audiobook.outline, loadedFromManifest.outline)
+            assertEquals(10_731L, loadedFromManifest.summary.audioDurationSeconds)
+            assertEquals(audio, loadedFromManifest.chapters.single().audio)
+            assertNull(loadedFromManifest.chapters.single().sourceEvent)
+            assertNull(OfflineBookCache.decodeDetail(detached, "different-coordinate"))
+
+            val legacy = audiobook.copy(
+                summary = audiobook.summary.copy(audioDurationSeconds = null),
+                chapters = audiobook.chapters.map { it.copy(audio = null) },
+            )
+            cache.save(legacy)
+            val loadedLegacy = requireNotNull(cache.load(legacy.summary.coordinate))
+            assertTrue(loadedLegacy.summary.isAudiobook)
+            assertNull(loadedLegacy.summary.audioDurationSeconds)
+            assertNull(loadedLegacy.chapters.single().audio)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun legacyFiveHundredSectionPrefixRemainsReadableWithoutClaimingBookEnd() = runBlocking {
         val root = Files.createTempDirectory("reader-cache-legacy-cap").toFile()

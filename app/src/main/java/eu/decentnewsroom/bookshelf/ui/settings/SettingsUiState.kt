@@ -1,5 +1,6 @@
 package eu.decentnewsroom.bookshelf.ui.settings
 
+import eu.decentnewsroom.bookshelf.data.audiobook.AudiobookDownloadStats
 import eu.decentnewsroom.bookshelf.data.discovery.BookRecommendationCacheStats
 import eu.decentnewsroom.bookshelf.data.nostr.BookshelfSyncState
 import eu.decentnewsroom.bookshelf.data.nostr.NostrSignerSession
@@ -15,6 +16,7 @@ enum class CacheSelection(val label: String) {
     Ratings("Community ratings"),
     Recommendations("Book recommendations"),
     OfflineBooks("Offline reading"),
+    Audiobooks("Audiobook downloads"),
 }
 
 data class SettingsUiState(
@@ -32,6 +34,7 @@ data class SettingsUiState(
     val recommendationCacheStats: BookRecommendationCacheStats = BookRecommendationCacheStats(),
     val ratingCacheStats: BookRatingCacheStats = BookRatingCacheStats(),
     val offlineBookCacheStats: OfflineBookCacheStats = OfflineBookCacheStats(),
+    val audiobookDownloadStats: AudiobookDownloadStats = AudiobookDownloadStats(),
     val isRefreshingStats: Boolean = false,
     val isClearingCaches: Boolean = false,
     val isRetrying: Boolean = false,

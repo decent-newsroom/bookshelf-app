@@ -14,6 +14,8 @@ Bookshelf is a native Kotlin/Jetpack Compose Android app. `AppGraph` owns proces
 | `data/rendering` | AsciiDoc rendering and HTML cache |
 | `data/bookshelf` | Device-local saved books and kind-30045 directory rules |
 | `data/reader` | Reader preferences and device-local resume/presentation |
+| `data/audiobook` | Download catalog, audio cache, and audiobook network policy |
+| `playback` | Android media session, audiobook queue, and device-local listening bookmarks |
 | `data/reading` | Guest/account tracking, finished history, privacy, reading-event delivery |
 | `data/ratings` | Rating normalization, aggregates/cache, review delivery |
 | `data/nostr` | External signer, verified relay transport, directory/profile synchronization |
@@ -76,7 +78,7 @@ Online `openBook`:
 2. Detects cycles on the ancestor path and bounds expansion to depth 16 below root, 256 index coordinates including root, 5,000 outline nodes/queued references, an 8 MiB retained-index estimate, four active index requests, and a 60-second structure deadline. Shared subtrees retain distinct occurrence keys while retrieval is deduplicated.
 3. Projects depth-first kind-30041 leaves and queries `PersistentNostrChapterSource`; exact Mercury event-ID/coordinate fallback supplies unresolved chapter bodies, capped at 500 occurrences.
 4. Retains explicit unavailable divisions/chapters. Structural completeness, body availability, and truncation are separate: an unresolved subtree cannot establish whole-book totals or tracking ordinals. Cancellation propagates upstream.
-5. Renders/caches the loaded `BookDetail` before exposing it to the reader.
+5. Renders/caches text books before exposing them to the reader. Audiobooks open as native playlists using their verified media tags.
 
 The opening screen shows summary, fitted trusted artwork, and full-title/author fallback without delaying loading. Completion, failure, or navigation clears transient loading state.
 
@@ -162,6 +164,14 @@ Editing signs a new event for the same replaceable target, preserving exact scor
 
 `ReviewOutbox` persists the immutable event before delivery, then merges it into the independent rating cache. Routes combine configured defaults, active-user NIP-65 write routes, and verified publication-author read routes. Local Citrine may receive the same event offline; remote work requires validated internet. Acknowledgements/retry metadata are per-route, with exponential delay capped at 15 minutes. Dispatch is process/ViewModel-driven on submission, online-state collection, and Settings retry, not an OS-scheduled worker. Recorded remote failures are not automatically removed on configuration changes. See [offline record](plans/airplane-mode-offline-review-sync.md) and ADRs [0026](decisions/0026-library-card-rating-address-tags.md), [0028](decisions/0028-offline-review-outbox.md), [0035](decisions/0035-cache-first-rating-revisions.md), [0036](decisions/0036-edit-own-book-reviews.md), and [0038](decisions/0038-active-user-relays-for-rating-reads.md).
 
+## Audiobook Playback and Downloads
+
+A verified kind-30040 index with `type=audiobook` opens a Compose playlist in publisher order, including nested leaf occurrences. The first valid HTTPS audio `imeta` on each kind-30041 event supplies its URL and MIME type. `reader` and `duration` supply optional narrator and time. The index duration is optional. Missing media remains visible as an unavailable row. Audio opens bypass the chapter HTML renderer and cache. Saved playlist metadata uses optional fields in the reader snapshot.
+
+One Media3 service owns playback, audio focus, and Android media controls. Browsing the app and locking the screen can leave playback running. A separate listening bookmark records the occurrence, recording revision, and offset. A changed recording starts at its beginning. Offline playback uses complete local chapters and pauses at the next chapter that requires internet.
+
+Explicit **Download audiobook** queues progressive audio on any validated connection. The download service persists its queue and stores a separate, ordered playlist for reopening from **My Books**. The writer downloads one recording at a time and enforces a 2 GiB audio budget. Complete recordings are keyed by chapter event revision and normalized URL so shared recordings reuse bytes. Updates retain the current offline edition until the replacement finishes. A failed transfer can be retried, and canceling keeps completed tracks. Streaming and download requests use public HTTPS with validated connectivity and guarded redirects. See [ADR 0064](decisions/0064-audiobook-playback-and-downloads.md).
+
 ## Incoming Nostr Book Links
 
 Shared actions locally create stable `nostr:naddr` kind-30040 author/`d` links with an optional validated public `wss://` source hint. Private/local/HTTP hints are excluded. Android `ACTION_SEND` places only URI in `EXTRA_TEXT`, title in `EXTRA_TITLE`; Copy uses the same URI. Shell-owned effects report failures without changing book/reading data. See [ADR 0047](decisions/0047-book-link-sharing.md).
@@ -194,13 +204,15 @@ Contextual tips use stable app-private `OnboardingTipStore` flags initialized sy
 | `filesDir/bookshelf/review-outbox-v1.json` | Durable signed review delivery |
 | Highlight store/outbox | Durable private highlights and signed delivery |
 | `filesDir/bookshelf/reader-cache-v1` | Disposable bounded saved-book snapshots |
+| `filesDir/bookshelf/audiobook-downloads-v1` and Media3 download index | Disposable offline playlists, audio recordings, and transfer state |
+| Audiobook progress `SharedPreferences` | Device-local listening bookmarks |
 | `cacheDir/chapter-html` | Disposable rendered fragments |
 | `cacheDir/shelf-metadata/v1.json` | Disposable curated summaries, 24-hour freshness |
 | `cacheDir/book-ratings/v1/events.json` | Disposable verified rating revisions |
 | `cacheDir/book-recommendations/v1` | Disposable ranked recommendations |
 | `cacheDir/nostr-profiles/v1` | Disposable verified kind-0 events by pubkey |
 
-Storage & Offline exposes independent HTML, reader-content, rating, and recommendation statistics. **Clear selected caches** confirms selection, clears sequentially, reports individual failures, and refreshes once with controls disabled during the batch. Clearing never deletes saved books, progress/history, highlights, or signed outboxes. Transient confirmations use the dismissible app snackbar, consumed after presentation.
+Storage & Offline exposes independent HTML, reader-content, audiobook-download, rating, and recommendation statistics. **Clear selected caches** confirms selection, clears sequentially, reports individual failures, and refreshes once with controls disabled during the batch. Clearing audiobook downloads cancels affected transfers and removes offline playlists and audio. Saved books, reading and listening progress, highlights, and signed outboxes stay saved. Transient confirmations use the dismissible app snackbar, consumed after presentation.
 
 **Clear pending**, beside **Retry now** in Storage & Offline, accepts the current distribution of pending highlights and reviews as delivered. Each outbox durably stores `completedByUserAtMillis`, removes entry/pair failure messages, and excludes those entries from all further retries even when routes were never resolved. Real per-route acknowledgement states, signed events/IDs, local highlight associations, and rating cache remain intact. Dispatcher mutexes serialize completion with in-flight delivery; outbox updates cannot overwrite the terminal user-completion marker. Each queue is written independently and failures are reported without claiming the failed queue cleared. Both queues emit durable-write revisions for live counts; the reader observes completion as well. Reading-list publications are outside this action. Unreadable review queues now report failure instead of being treated as empty. See [ADR 0060](decisions/0060-user-completion-of-pending-publications.md).
 

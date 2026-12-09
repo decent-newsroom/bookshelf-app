@@ -1,5 +1,8 @@
 package eu.decentnewsroom.bookshelf
 
+import eu.decentnewsroom.bookshelf.data.audiobook.AudiobookDownloads
+import eu.decentnewsroom.bookshelf.playback.AudiobookPlayback
+
 import android.content.Context
 import android.util.Log
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightStore
@@ -86,6 +89,8 @@ object AppGraph {
     private var nostrProfileRepositoryStore: NostrProfileRepository? = null
     private var chapterHtmlCacheStore: ChapterHtmlCache? = null
     private var offlineBookCacheStore: OfflineBookCache? = null
+    private var audiobookDownloadsStore: AudiobookDownloads? = null
+    private var audiobookPlaybackStore: AudiobookPlayback? = null
     private var readerContentCoordinatorStore: ReaderContentCoordinator? = null
     private var shelfMetadataCacheStore: ShelfMetadataCache? = null
     private var curatedShelfRepositoryStore: CuratedShelfRepository? = null
@@ -146,6 +151,12 @@ object AppGraph {
     val offlineBookCache: OfflineBookCache
         get() = offlineBookCacheStore ?: error("AppGraph.initialize(context) must be called before using offline book cache.")
 
+    val audiobookDownloads: AudiobookDownloads
+        get() = checkNotNull(audiobookDownloadsStore)
+
+    val audiobookPlayback: AudiobookPlayback
+        get() = checkNotNull(audiobookPlaybackStore)
+
     val readerContent: ReaderContentCoordinator
         get() = readerContentCoordinatorStore ?: error("AppGraph.initialize(context) must be called before using reader content.")
 
@@ -166,6 +177,12 @@ object AppGraph {
 
         if (connectivityStore == null) {
             connectivityStore = ValidatedInternetConnectivity(appContext)
+        }
+        if (audiobookDownloadsStore == null) {
+            audiobookDownloadsStore = AudiobookDownloads(appContext) { connectivity.isOnline }
+        }
+        if (audiobookPlaybackStore == null) {
+            audiobookPlaybackStore = AudiobookPlayback(appContext)
         }
         if (readerSettingsStore == null) {
             readerSettingsStore = ReaderSettingsStore(appContext)

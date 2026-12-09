@@ -221,7 +221,11 @@ private fun SettingsIndex(state: SettingsUiState, account: AccountSettingsState,
     item { IndexRow(Icons.Outlined.AccountCircle, "Account & Sync", account.profileName ?: if (account.pubkey == null) "Not connected" else account.pubkey.take(12) + "…") { navigate(SettingsSection.Account) } }
     item { IndexRow(Icons.Outlined.Search, "Discovery Sources", "${state.chapterSources.size} chapter relays") { navigate(SettingsSection.Sources) } }
     item { IndexRow(Icons.Outlined.Router, "Nostr Relays", "${AppGraph.defaultRelays.size} defaults · ${if (state.localRelayUrl == null) 0 else 1} local") { navigate(SettingsSection.Relays) } }
-    item { IndexRow(Icons.Outlined.Storage, "Storage & Offline", "${state.chapterCacheStats.sizeBytes + state.ratingCacheStats.sizeBytes + state.offlineBookCacheStats.sizeBytes + state.recommendationCacheStats.sizeBytes} cached bytes") { navigate(SettingsSection.Storage) } }
+    item {
+        val cachedBytes = state.chapterCacheStats.sizeBytes + state.ratingCacheStats.sizeBytes +
+            state.offlineBookCacheStats.sizeBytes + state.recommendationCacheStats.sizeBytes + state.audiobookDownloadStats.sizeBytes
+        IndexRow(Icons.Outlined.Storage, "Storage & Offline", "${cachedBytes.formatBytes()} cached") { navigate(SettingsSection.Storage) }
+    }
     item { IndexRow(Icons.Outlined.Lightbulb, stringResource(R.string.tutorial_title), stringResource(R.string.tutorial_index_summary)) { navigate(SettingsSection.Tutorials) } }
     item { IndexRow(Icons.Outlined.Info, "About", "Version ${BuildConfig.VERSION_NAME}") { navigate(SettingsSection.About) } }
 }
@@ -550,6 +554,7 @@ private fun CacheClearActions(state: SettingsUiState, actions: SettingsActions) 
                 CacheSelection.Ratings -> "${state.ratingCacheStats.entryCount} events · ${state.ratingCacheStats.sizeBytes.formatBytes()}"
                 CacheSelection.Recommendations -> "${state.recommendationCacheStats.entryCount} lists · ${state.recommendationCacheStats.sizeBytes.formatBytes()}"
                 CacheSelection.OfflineBooks -> "${state.offlineBookCacheStats.entryCount} books · ${state.offlineBookCacheStats.sizeBytes.formatBytes()}"
+                CacheSelection.Audiobooks -> "${state.audiobookDownloadStats.entryCount} audiobooks · ${state.audiobookDownloadStats.sizeBytes.formatBytes()}"
             }
             CacheSelectionRow(
                 cache = cache,
@@ -575,6 +580,7 @@ private fun CacheClearActions(state: SettingsUiState, actions: SettingsActions) 
                     Text(confirmed.joinToString("\n") { "• ${it.label}" })
                     Text("Cached content will need to load or be generated again. Saved books, reading progress, highlights, and pending signed publications stay saved.")
                     if (CacheSelection.OfflineBooks in confirmed) Text("Downloaded books will need to be downloaded again before offline reading.")
+                    if (CacheSelection.Audiobooks in confirmed) Text("Audiobook downloads will be canceled and removed. Listening positions stay saved.")
                 }
             },
             confirmButton = {

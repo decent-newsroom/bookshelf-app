@@ -357,7 +357,11 @@ class MercuryBookRepository(
         }.getOrDefault(emptyList()))
     }
 
-    private suspend fun resolveBook(book: BookSummary, refresh: Boolean = false): Pair<BookDetail, Map<String, NostrEvent>> {
+    private suspend fun resolveBook(
+        book: BookSummary,
+        refresh: Boolean = false,
+        includeAudiobookSourceEvents: Boolean = false,
+    ): Pair<BookDetail, Map<String, NostrEvent>> {
         val structure = PublicationOutlineResolver(fetchIndex = { reference ->
             if (refresh) fetchLatestIndex(reference.copy(eventId = null)) else fetchIndex(reference)
         }).resolve(book)
@@ -385,8 +389,13 @@ class MercuryBookRepository(
             ref.coordinate to (ref.eventId?.let { id -> events.firstOrNull { it.id.equals(id, true) } }
                 ?: events.maxWithOrNull(compareBy<NostrEvent> { it.createdAt }.thenBy { it.id }))
         }
+        val keepSourceEvents = !book.isAudiobook || includeAudiobookSourceEvents
         val chapters = refs.mapIndexed { index, ref ->
-            mapChapter(ref, selected[ref.coordinate], index + 1).copy(occurrenceKey = leafNodes[index].occurrenceKey)
+            val event = selected[ref.coordinate]
+            mapChapter(ref, event, index + 1, book.isAudiobook).copy(
+                sourceEvent = event.takeIf { keepSourceEvents },
+                occurrenceKey = leafNodes[index].occurrenceKey,
+            )
         }
         val loadedNodes = structure.outline.map { node ->
             node.chapterIndex?.let { chapters.getOrNull(it) }?.let { chapter ->
@@ -419,7 +428,7 @@ class MercuryBookRepository(
             book.pubkey, book.identifier, book.relay, book.id)
         val index = fetchIndex(rootReference) ?: throw MercuryApiException("The signed book index is not available.")
         val signedRoot = mapIndexEvent(index) ?: throw MercuryApiException("The signed book index is invalid.")
-        val (detail, indexes) = resolveBook(signedRoot)
+        val (detail, indexes) = resolveBook(signedRoot, includeAudiobookSourceEvents = true)
         val events = buildList {
             add(index)
             detail.outline.forEach { node ->
@@ -548,6 +557,7 @@ class MercuryBookRepository(
                 sourceUrl = sourceUrl,
             )
 
+        val type = firstTagValue(event.tags, "type").orEmpty().ifBlank { "book" }
         return BookSummary(
             id = event.id.lowercase(),
             coordinate = "${BookKinds.PUBLICATION_INDEX}:${event.pubkey.lowercase()}:$identifier",
@@ -561,7 +571,7 @@ class MercuryBookRepository(
             language = firstTagValue(event.tags, "l"),
             releaseDate = firstNonEmptyTagValue(event.tags, listOf("release_date", "published_on")),
             version = firstTagValue(event.tags, "version"),
-            type = firstTagValue(event.tags, "type")?.trim().orEmpty().ifBlank { "book" },
+            type = type,
             topics = tagValues(event.tags, "t"),
             relay = apiClient.getRelayHint(),
             createdAt = event.createdAt,
@@ -569,6 +579,9 @@ class MercuryBookRepository(
             chapterRefs = chapterRefs,
             childRefs = childRefs,
             sectionStreamKnown = childRefs.none { it.kind == BookKinds.PUBLICATION_INDEX || !validPublicationChild(it) },
+            audioDurationSeconds = if (type.equals(BookSummary.AUDIOBOOK_TYPE, ignoreCase = true)) {
+                AudiobookMetadata.duration(event.tags)
+            } else null,
         )
     }
 
@@ -618,7 +631,12 @@ class MercuryBookRepository(
         }
     }
 
-    private fun mapChapter(ref: ChapterReference, event: NostrEvent?, position: Int): BookChapter {
+    private fun mapChapter(
+        ref: ChapterReference,
+        event: NostrEvent?,
+        position: Int,
+        audiobook: Boolean,
+    ): BookChapter {
         if (event == null) {
             return BookChapter(
                 reference = ref,
@@ -638,10 +656,10 @@ class MercuryBookRepository(
             available = true,
             title = firstTagValue(event.tags, "title") ?: firstTagValue(event.tags, "T") ?: humanizeIdentifier(ref.identifier),
             summary = firstNonEmptyTagValue(event.tags, listOf("summary", "description")),
-            content = event.content,
+            content = event.content.takeUnless { audiobook },
             id = event.id.lowercase(),
             createdAt = event.createdAt,
-            sourceEvent = event,
+            audio = if (audiobook) AudiobookMetadata.parseTrack(event.tags) else null,
         )
     }
 

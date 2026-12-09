@@ -1,0 +1,398 @@
+package eu.decentnewsroom.bookshelf.playback
+
+import android.content.ComponentName
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import eu.decentnewsroom.bookshelf.AppGraph
+import eu.decentnewsroom.bookshelf.data.audiobook.audioCacheKey
+import eu.decentnewsroom.bookshelf.domain.BookChapter
+import eu.decentnewsroom.bookshelf.domain.BookDetail
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class AudiobookPlaybackState(
+    val activeBook: BookDetail? = null,
+    val activeChapterKey: String? = null,
+    val positionMs: Long = 0,
+    val durationMs: Long? = null,
+    val isPlaying: Boolean = false,
+    val playWhenReady: Boolean = false,
+    val isBuffering: Boolean = false,
+    val isEnded: Boolean = false,
+    val canSeek: Boolean = false,
+    val speed: Float = 1f,
+    val error: String? = null,
+)
+
+/** Process-wide state and controls for the single player owned by [AudiobookPlaybackService]. */
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+class AudiobookPlayback(context: Context) {
+    private val appContext = context.applicationContext
+    private val resume = AudiobookResumeStore(appContext)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val main = Handler(Looper.getMainLooper())
+    private val mutableState = MutableStateFlow(AudiobookPlaybackState())
+    val state: StateFlow<AudiobookPlaybackState> = mutableState.asStateFlow()
+
+    // The local MediaController keeps the service bound. Commands and verified BookDetail stay in-process.
+    private var connection: ListenableFuture<MediaController>? = null
+    private var controller: MediaController? = null
+    private var player: ExoPlayer? = null
+    private var book: BookDetail? = null
+    private var pendingRequest: PlayRequest? = null
+    private var ticker: Job? = null
+    private var connectivityWatcher: Job? = null
+    private var downloadWatcher: Job? = null
+    private var nextAfterOfflineQueue: BookChapter? = null
+    private var blockedSelection: AudiobookSelection? = null
+    private var error: String? = null
+    private var queueChanging = false
+    private var lastCheckpointAt = 0L
+    private var online = false
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (queueChanging) return
+            if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && player.playbackState == Player.STATE_ENDED) {
+                val next = nextAfterOfflineQueue
+                if (next != null) {
+                    nextAfterOfflineQueue = null
+                    val detail = book ?: return
+                    if (canAccess(next)) {
+                        setQueue(detail, AudiobookSelection(next.occurrenceKey), playImmediately = true)
+                    } else {
+                        waitForInternet(AudiobookSelection(next.occurrenceKey))
+                    }
+                    return
+                }
+            }
+            publish()
+            if (events.containsAny(
+                    Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                )
+            ) checkpoint()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            this@AudiobookPlayback.error = if (AppGraph.connectivity.isOnline) {
+                "Could not play this chapter. Try again."
+            } else OFFLINE_MESSAGE
+            player?.pause()
+            publish()
+            checkpoint()
+        }
+    }
+
+    fun initialSelection(detail: BookDetail, requestedChapterKey: String? = null): AudiobookSelection {
+        val tracks = playableTracks(detail)
+        val current = mutableState.value
+        val live = current.activeBook?.takeIf { it.summary.coordinate == detail.summary.coordinate }
+        val playingChapter = live?.chapters?.firstOrNull { it.occurrenceKey == current.activeChapterKey }
+        val liveCheckpoint = playingChapter?.let { chapter ->
+            audioCacheKey(chapter)?.let { AudiobookCheckpoint(chapter.occurrenceKey, it, current.positionMs) }
+        }
+        val saved = liveCheckpoint ?: resume.load(detail.summary.coordinate)
+        val selection = audiobookSelection(tracks, requestedChapterKey, saved, ::audioCacheKey)
+        val hasSelection = tracks.any { it.occurrenceKey == requestedChapterKey || it.occurrenceKey == saved?.chapterKey }
+        if (hasSelection || AppGraph.connectivity.isOnline) return selection
+        return tracks.firstOrNull(AppGraph.audiobookDownloads::isDownloaded)
+            ?.let { AudiobookSelection(it.occurrenceKey) } ?: selection
+    }
+
+    fun play(detail: BookDetail, chapterKey: String? = null, positionMs: Long? = null) {
+        val selection = initialSelection(detail, chapterKey).let {
+            if (positionMs == null) it else it.copy(positionMs = positionMs.coerceAtLeast(0L))
+        }
+        val chapter = playableTracks(detail).firstOrNull { it.occurrenceKey == selection.chapterKey } ?: return
+        if (!canAccess(chapter) && book != null && book?.summary?.coordinate != detail.summary.coordinate) return
+        val request = PlayRequest(detail, selection)
+        if (player != null && controller != null) {
+            setQueue(detail, selection, playImmediately = true)
+        } else {
+            pendingRequest = request
+            connect()
+        }
+    }
+
+    fun toggle() {
+        if (mutableState.value.playWhenReady) pause() else resumePlayback()
+    }
+
+    fun pause() {
+        player?.pause()
+    }
+
+    fun seekTo(positionMs: Long) {
+        val current = mutableState.value
+        if (!current.canSeek) return
+        val duration = current.durationMs ?: return
+        player?.seekTo(positionMs.coerceIn(0L, duration))
+    }
+
+    fun skipBy(deltaMs: Long) = seekTo(mutableState.value.positionMs + deltaMs)
+
+    fun previous() = moveChapter(-1)
+
+    fun next() = moveChapter(1)
+
+    fun setSpeed(speed: Float) {
+        if (!speed.isFinite()) return
+        val selected = speed.coerceIn(0.5f, 3f)
+        mutableState.value = mutableState.value.copy(speed = selected)
+        player?.setPlaybackSpeed(selected)
+    }
+
+    fun retry() = resumePlayback()
+
+    internal fun resumePlayback() {
+        val detail = book ?: return
+        val exo = player
+        val current = mutableState.value
+        if (current.isEnded) {
+            val first = playableTracks(detail).firstOrNull(::canAccess) ?: return
+            play(detail, first.occurrenceKey, 0L)
+        } else if (exo == null) {
+            play(detail, current.activeChapterKey, current.positionMs)
+        } else if (error != null || blockedSelection != null || exo.playbackState == Player.STATE_IDLE) {
+            setQueue(detail, AudiobookSelection(current.activeChapterKey, current.positionMs), true)
+        } else {
+            exo.play()
+        }
+    }
+
+    internal fun attach(servicePlayer: ExoPlayer) {
+        player = servicePlayer
+        servicePlayer.setPlaybackSpeed(mutableState.value.speed)
+        servicePlayer.addListener(listener)
+        online = AppGraph.connectivity.isOnline
+        ticker = scope.launch {
+            while (isActive) {
+                delay(500L)
+                if (servicePlayer.isPlaying) {
+                    publish()
+                    if (SystemClock.elapsedRealtime() - lastCheckpointAt >= 5_000L) checkpoint()
+                }
+            }
+        }
+        connectivityWatcher = scope.launch {
+            AppGraph.connectivity.online.collect { isOnline ->
+                val lostAccess = online && !isOnline
+                online = isOnline
+                if (lostAccess) switchToOfflineQueue()
+            }
+        }
+        downloadWatcher = scope.launch {
+            AppGraph.audiobookDownloads.state.collect {
+                if (AppGraph.connectivity.isOnline || blockedSelection != null || book == null) return@collect
+                val chapter = activeChapter() ?: return@collect
+                if (!canAccess(chapter)) waitForInternet(AudiobookSelection(chapter.occurrenceKey, servicePlayer.currentPosition))
+            }
+        }
+    }
+
+    internal fun detach(servicePlayer: ExoPlayer) {
+        if (player !== servicePlayer) return
+        publish()
+        checkpoint()
+        servicePlayer.removeListener(listener)
+        ticker?.cancel()
+        connectivityWatcher?.cancel()
+        downloadWatcher?.cancel()
+        player = null
+        mutableState.value = mutableState.value.copy(
+            isPlaying = false, playWhenReady = false, isBuffering = false, canSeek = false,
+        )
+    }
+
+    private fun connect() {
+        if (connection != null) return
+        val token = SessionToken(appContext, ComponentName(appContext, AudiobookPlaybackService::class.java))
+        val future = MediaController.Builder(appContext, token)
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(mediaController: MediaController) {
+                    if (controller === mediaController) {
+                        controller = null
+                        connection = null
+                    }
+                }
+            })
+            .buildAsync()
+        connection = future
+        future.addListener({
+            if (connection !== future) return@addListener
+            controller = runCatching { future.get() }.getOrNull()
+            val request = pendingRequest
+            pendingRequest = null
+            if (controller != null && player != null && request != null) {
+                setQueue(request.detail, request.selection, playImmediately = true)
+            } else if (request != null) {
+                MediaController.releaseFuture(future)
+                controller = null
+                connection = null
+                book = request.detail
+                blockedSelection = request.selection
+                error = "Could not start the audiobook player. Try again."
+                publish()
+            }
+        }, { main.post(it) })
+    }
+
+    private fun setQueue(detail: BookDetail, selection: AudiobookSelection, playImmediately: Boolean) {
+        val exo = player ?: return
+        val tracks = playableTracks(detail)
+        val start = tracks.indexOfFirst { it.occurrenceKey == selection.chapterKey }
+        if (start < 0) return
+        // A network callback or download removal can change availability while constructing the queue.
+        val downloadedKeys = if (AppGraph.connectivity.isOnline) null else {
+            tracks.filter(AppGraph.audiobookDownloads::isDownloaded).mapTo(HashSet()) { it.occurrenceKey }
+        }
+        if (downloadedKeys != null && tracks[start].occurrenceKey !in downloadedKeys) {
+            if (book == null || book?.summary?.coordinate == detail.summary.coordinate) {
+                publish()
+                checkpoint()
+                book = detail
+                waitForInternet(selection)
+            }
+            return
+        }
+        val window = if (downloadedKeys == null) tracks.indices else {
+            audiobookQueueWindow(tracks, start) { it.occurrenceKey in downloadedKeys }
+        }
+        val items = window.map { index -> mediaItem(detail, tracks[index]) }
+        publish()
+        checkpoint()
+        queueChanging = true
+        try {
+            book = detail
+            error = null
+            blockedSelection = null
+            nextAfterOfflineQueue = tracks.getOrNull(window.last + 1)
+            exo.setMediaItems(items, start - window.first, selection.positionMs)
+            exo.playWhenReady = playImmediately
+            exo.prepare()
+        } finally {
+            queueChanging = false
+        }
+        publish()
+        checkpoint()
+    }
+
+    private fun moveChapter(delta: Int) {
+        val detail = book ?: return
+        val tracks = playableTracks(detail)
+        val index = tracks.indexOfFirst { it.occurrenceKey == mutableState.value.activeChapterKey }
+        if (index < 0) return
+        val next = tracks.getOrNull(index + delta) ?: return
+        setQueue(detail, AudiobookSelection(next.occurrenceKey), mutableState.value.playWhenReady)
+    }
+
+    private fun switchToOfflineQueue() {
+        if (blockedSelection != null || mutableState.value.isEnded) return
+        val detail = book ?: return
+        val chapter = activeChapter() ?: return
+        val selection = AudiobookSelection(chapter.occurrenceKey, player?.currentPosition ?: 0L)
+        if (canAccess(chapter)) setQueue(detail, selection, mutableState.value.playWhenReady)
+        else waitForInternet(selection)
+    }
+
+    private fun waitForInternet(selection: AudiobookSelection) {
+        blockedSelection = selection
+        nextAfterOfflineQueue = null
+        error = OFFLINE_MESSAGE
+        player?.pause()
+        player?.stop()
+        publish()
+        checkpoint()
+    }
+
+    private fun activeChapter(): BookChapter? {
+        val key = blockedSelection?.chapterKey ?: player?.currentMediaItem?.mediaId ?: mutableState.value.activeChapterKey
+        return book?.chapters?.firstOrNull { it.occurrenceKey == key }
+    }
+
+    private fun publish() {
+        val detail = book ?: return
+        val exo = player?.takeIf { it.currentMediaItem != null }
+        val chapter = activeChapter()
+        val blocked = blockedSelection
+        val ended = exo?.playbackState == Player.STATE_ENDED && blocked == null
+        val duration = exo?.duration?.takeIf { blocked == null && it > 0L }
+            ?: chapter?.audio?.durationSeconds?.times(1_000L)
+        val playingPosition = exo?.currentPosition ?: mutableState.value.positionMs
+        mutableState.value = AudiobookPlaybackState(
+            activeBook = detail,
+            activeChapterKey = chapter?.occurrenceKey,
+            positionMs = (blocked?.positionMs ?: playingPosition).coerceAtLeast(0L),
+            durationMs = duration,
+            isPlaying = exo?.isPlaying == true && blocked == null,
+            playWhenReady = exo?.playWhenReady == true && !ended && blocked == null,
+            isBuffering = exo?.playbackState == Player.STATE_BUFFERING && blocked == null,
+            isEnded = ended,
+            canSeek = exo?.isCurrentMediaItemSeekable == true && blocked == null && duration != null,
+            speed = exo?.playbackParameters?.speed ?: mutableState.value.speed,
+            error = error,
+        )
+    }
+
+    private fun checkpoint() {
+        val snapshot = mutableState.value
+        val detail = snapshot.activeBook ?: return
+        val chapter = detail.chapters.firstOrNull { it.occurrenceKey == snapshot.activeChapterKey } ?: return
+        val revision = audioCacheKey(chapter) ?: return
+        lastCheckpointAt = SystemClock.elapsedRealtime()
+        if (snapshot.isEnded && detail.summary.sectionStreamKnown && !detail.truncated && detail.missingChapterCount == 0) {
+            resume.remove(detail.summary.coordinate)
+        } else {
+            resume.save(detail.summary.coordinate, AudiobookCheckpoint(chapter.occurrenceKey, revision, snapshot.positionMs))
+        }
+    }
+
+    private fun canAccess(chapter: BookChapter): Boolean =
+        AppGraph.connectivity.isOnline || AppGraph.audiobookDownloads.isDownloaded(chapter)
+
+    private fun playableTracks(detail: BookDetail): List<BookChapter> =
+        detail.chapters.filter { it.available && it.audio != null && it.id != null }
+
+    private fun mediaItem(detail: BookDetail, chapter: BookChapter): MediaItem {
+        val audio = checkNotNull(chapter.audio)
+        return MediaItem.Builder()
+            .setMediaId(chapter.occurrenceKey)
+            .setUri(audio.url)
+            .setMimeType(audio.mimeType)
+            .setCustomCacheKey(checkNotNull(audioCacheKey(chapter)))
+            .setMediaMetadata(MediaMetadata.Builder()
+                .setTitle(chapter.title)
+                .setArtist(audio.narrator ?: detail.summary.authors.joinToString(", ").ifBlank { null })
+                .setAlbumTitle(detail.summary.title)
+                .setTrackNumber(chapter.position)
+                .build())
+            .build()
+    }
+
+    private data class PlayRequest(val detail: BookDetail, val selection: AudiobookSelection)
+
+    companion object {
+        const val OPEN_PLAYER_ACTION = "eu.decentnewsroom.bookshelf.OPEN_AUDIOBOOK_PLAYER"
+        private const val OFFLINE_MESSAGE = "Connect to the internet to play this chapter."
+    }
+}

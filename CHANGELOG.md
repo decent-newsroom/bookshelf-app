@@ -7,6 +7,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Add audiobook playlists from Nostr media tags, with chapter narrators and durations, background playback, listening bookmarks, and on-demand downloads for offline listening.
 - Exclude directly contained publication indexes from More like this, including other revisions of those indexes and previously cached recommendations.
 
 

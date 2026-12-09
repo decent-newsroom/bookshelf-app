@@ -2,6 +2,9 @@
 
 package eu.decentnewsroom.bookshelf.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -114,6 +117,8 @@ import eu.decentnewsroom.bookshelf.data.reader.ReaderTheme
 import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.domain.BookDetail
+import eu.decentnewsroom.bookshelf.ui.audiobook.AudiobookMiniPlayer
+import eu.decentnewsroom.bookshelf.ui.audiobook.AudiobookScreen
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.ui.theme.BookshelfTheme
 import eu.decentnewsroom.bookshelf.ui.books.BookActionsSheet
@@ -146,6 +151,19 @@ import kotlin.time.Duration.Companion.milliseconds
 @Composable
 fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val audioDownloads by viewModel.audiobookDownloadState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var requestedDownloadNotifications by rememberSaveable { mutableStateOf(false) }
+    val requestDownloadNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val startAudioDownload: (BookDetail) -> Unit = { book ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !requestedDownloadNotifications &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestedDownloadNotifications = true
+            requestDownloadNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        viewModel.downloadAudiobook(book)
+    }
     val activeReading = activeReadingState(state.readingState, state.readingStateAccountPubkey, state.signerSession?.pubkey)
     val presentations = bookReadingPresentations(
         state.readingProgress, activeReading,
@@ -199,10 +217,13 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (state.selectedBook == null) {
-                    BookshelfBottomBar(
-                        selected = state.tab,
-                        onSelected = viewModel::selectTab,
-                    )
+                    Column {
+                        AudiobookMiniPlayer(viewModel.audiobookPlayback, viewModel::reopenActiveAudiobook)
+                        BookshelfBottomBar(
+                            selected = state.tab,
+                            onSelected = viewModel::selectTab,
+                        )
+                    }
                 }
             },
         ) { padding ->
@@ -214,6 +235,26 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
             ) {
                 val selectedBook = state.selectedBook
                 when {
+                    selectedBook != null && selectedBook.summary.isAudiobook -> key(state.readerOpenRequestId) {
+                        val coordinate = selectedBook.summary.coordinate
+                        AudiobookScreen(
+                            detail = selectedBook,
+                            initialChapterIndex = state.readerInitialChapterIndex,
+                            playback = viewModel.audiobookPlayback,
+                            download = audioDownloads[coordinate],
+                            isDownloaded = viewModel::isAudiobookChapterDownloaded,
+                            isOnline = state.isOnline,
+                            isRefreshingPlaylist = state.isRefreshingAudiobook,
+                            onBack = viewModel::returnHome,
+                            onBookActions = { viewModel.showBookActions(selectedBook.summary) },
+                            onDownload = { startAudioDownload(selectedBook) },
+                            onRetryDownload = { viewModel.retryAudiobookDownload(coordinate) },
+                            onCancelDownload = { viewModel.cancelAudiobookDownload(coordinate) },
+                            onRemoveDownload = { viewModel.removeAudiobookDownload(coordinate) },
+                            onRefreshPlaylist = viewModel::refreshAudiobookPlaylist,
+                        )
+                    }
+
                     selectedBook != null -> key(state.readerOpenRequestId) {
                         ReaderScreen(
                             detail = selectedBook,
@@ -301,8 +342,13 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
 
                         state.tab == BookshelfTab.MyBooks -> MyBooksScreen(
                             books = state.savedBooks,
+                            audiobookDownloads = audioDownloads.values.sortedBy { it.book.title },
                             savedCoordinates = state.savedCoordinates,
                             onOpen = viewModel::openBook,
+                            onOpenDownload = viewModel::openDownloadedAudiobook,
+                            onCancelDownload = viewModel::cancelAudiobookDownload,
+                            onRetryDownload = viewModel::retryAudiobookDownload,
+                            onRemoveDownload = viewModel::removeAudiobookDownload,
                             error = state.error,
                             onLongPress = viewModel::showBookActions,
                         )

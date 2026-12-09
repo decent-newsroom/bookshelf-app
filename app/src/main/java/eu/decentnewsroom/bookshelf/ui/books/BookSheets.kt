@@ -78,7 +78,7 @@ fun BookActionsSheet(
             }
             BookActionRow(if (isSaved) Icons.Outlined.BookmarkRemove else Icons.Outlined.BookmarkAdd, if (isSaved) "Remove from My Books" else "Add to My Books", onToggleSaved)
             if (isSaved) {
-                BookActionRow(Icons.Outlined.Refresh, "Refresh downloaded copy", onRefresh, enabled = isOnline)
+                BookActionRow(Icons.Outlined.Refresh, if (book.isAudiobook) "Refresh playlist" else "Refresh downloaded copy", onRefresh, enabled = isOnline)
             }
             BookActionRow(Icons.Outlined.Info, "See details", onDetails)
             BookActionRow(Icons.Outlined.Star, "Rate and review", onRateReview)
@@ -179,9 +179,15 @@ private fun PublicationReadingCard(book: BookSummary, onRead: () -> Unit) {
                 Text(book.type.uppercase(java.util.Locale.ROOT), modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                 Text(if (book.sectionStreamKnown) "${book.chapterCount} ${if (book.chapterCount == 1) "chapter" else "chapters"}" else "Nested contents", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
             }
-            Button(onClick = onRead, enabled = canRead, modifier = Modifier.fillMaxWidth()) { Text("Read") }
+            Button(onClick = onRead, enabled = canRead, modifier = Modifier.fillMaxWidth()) {
+                Text(if (book.isAudiobook) "Listen" else "Read")
+            }
             if (!canRead) {
-                Text("This publication has no readable chapters.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (book.isAudiobook) "This audiobook has no chapters to open." else "This publication has no readable chapters.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
