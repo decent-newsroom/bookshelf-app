@@ -1,8 +1,14 @@
 package eu.decentnewsroom.bookshelf.ui.reader
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
@@ -10,13 +16,18 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.RoundedCornerShape
 import eu.decentnewsroom.bookshelf.data.highlights.ReaderHighlight
 import eu.decentnewsroom.bookshelf.data.onboarding.OnboardingTip
 import eu.decentnewsroom.bookshelf.data.reader.*
@@ -123,6 +134,9 @@ internal fun ReaderScreen(
     val coroutineScope = rememberCoroutineScope(); val colors = preferences.theme.readerColors
     var showSettings by rememberSaveable { mutableStateOf(false) }; var showContents by rememberSaveable(detail.summary.coordinate) { mutableStateOf(false) }
     var showHighlights by rememberSaveable(detail.summary.coordinate) { mutableStateOf(false) }; var showNavigationMenus by rememberSaveable(detail.summary.coordinate) { mutableStateOf(false) }
+    LaunchedEffect(showNavigationMenus, listState) {
+        if (showNavigationMenus) listState.stopScroll(MutatePriority.PreventUserInput)
+    }
     var showReaderMenusTip by rememberSaveable(detail.summary.coordinate) {
         mutableStateOf(OnboardingTip.ReaderMenus !in seenTips)
     }
@@ -326,7 +340,20 @@ internal fun ReaderScreen(
         val bottomNavigationHeight = with(LocalDensity.current) { bottomNavigationHeightPx.toDp() }
         val menuMaxHeight = minOf(maxHeight * 0.75f, (maxHeight - bottomNavigationHeight).coerceAtLeast(0.dp))
         OnboardingTooltip(showReaderMenusTip, "Tap anywhere while reading to show menus for navigation and reader settings.", { showReaderMenusTip = false }) {
-            LazyColumn(state = listState, modifier = Modifier.fillMaxSize().pointerInput(detail.summary.coordinate) { detectTapGestures { showNavigationMenus = !showNavigationMenus } }, contentPadding = PaddingValues(horizontal = 22.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            val readerInput = if (showNavigationMenus) {
+                Modifier.focusProperties { canFocus = false }.clearAndSetSemantics {}
+            } else {
+                Modifier.pointerInput(detail.summary.coordinate) {
+                    detectTapGestures { showNavigationMenus = true }
+                }
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().then(readerInput),
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+                userScrollEnabled = !showNavigationMenus,
+            ) {
                 item(key = "reader-header") {
                     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         ReaderHeader(
@@ -369,6 +396,19 @@ internal fun ReaderScreen(
             }
         }
         if (showNavigationMenus) {
+            Box(
+                Modifier.matchParentSize()
+                    .background(Color.Black.copy(alpha = 0.4f))
+                    .clickable(
+                        interactionSource = null,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = { showNavigationMenus = false },
+                    )
+                    // A swipe on the dimmed page must cancel the dismiss tap.
+                    .draggable(rememberDraggableState {}, Orientation.Vertical)
+                    .semantics { contentDescription = "Dismiss reader menu" },
+            )
             ReaderControlsMenu(
                 isSaved = isSaved,
                 colors = colors,

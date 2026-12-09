@@ -23,6 +23,7 @@ Back uses accessible `BackCloseButton`; other actions have theme-aware filled tr
 - Paper/Sepia/Night: card contrast, progress, filled/disabled actions. TalkBack order matches visual order and reaches individual controls.
 - Untracked/tracked, guest/signed-in, device/public, unknown order, syncing/pending/error: visibility and callbacks retain behavior.
 - Contents/Aa/Save/Highlights, highlight jumps, Reset/Stop, footer position, explicit Finish, and durable onboarding all work without resetting chapter scroll.
-- Touches/scrolling on cards, gaps, and exposed content preserve expected reader/menu gestures.
+- Opening the menu dims the book in each reader theme and stops any active fling. Swiping the dimmed area leaves the reading position fixed. Menu cards remain independently scrollable, and bottom navigation stays interactive.
+- Tapping the dimmed area closes the menu without activating the book beneath it. Book scrolling resumes at the same position, and TalkBack can dismiss the menu using the dimmed area.
 
 No Gradle or device verification was performed during implementation. Follow [owner-run verification](../DEVELOPMENT.md#build-and-test-ownership); do not add implementation-mirroring spacing tests or dependencies for this layout.
