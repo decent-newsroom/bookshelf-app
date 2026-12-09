@@ -4,6 +4,8 @@ Status: Accepted
 
 Date: 2026-12-09
 
+[ADR 0065](0065-audiobooks-navigation.md) moves the download library to the Audiobooks tab.
+
 ## Decision
 
 - Treat a verified kind-30040 index with `type=audiobook` as a playlist. Use the existing depth-first publication resolver and occurrence identities. Read verified chapter `imeta` URL and audio MIME values alongside optional `reader` and positive, whole-second `duration` tags. The first valid audio attachment wins. The player bypasses the AsciiDoc pipeline.
@@ -15,5 +17,5 @@ Date: 2026-12-09
 ## Owner verification
 
 - Use the Alice publication to confirm publisher order, Chapter 8 narrator Kristen McQuillin, and the `13:18` duration. Play into the next chapter and check media controls from the lock screen.
-- Download an audiobook, close the app, enable airplane mode, and reopen it from My Books. Check rebinding the player, resuming after restart, seeking, and paused playback at an unavailable chapter.
+- Download an audiobook, close the app, enable airplane mode, and reopen it from Audiobooks. Check rebinding the player, resuming after restart, seeking, and paused playback at an unavailable chapter.
 - Interrupt and retry a download, cancel with completed chapters, refresh and replace an offline edition, then clear the separate audiobook cache. Verify listening bookmarks and ordinary text-book downloads through these operations.

@@ -53,9 +53,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
@@ -119,6 +116,7 @@ import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.domain.BookDetail
 import eu.decentnewsroom.bookshelf.ui.audiobook.AudiobookMiniPlayer
 import eu.decentnewsroom.bookshelf.ui.audiobook.AudiobookScreen
+import eu.decentnewsroom.bookshelf.ui.audiobook.AudiobooksScreen
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.ui.theme.BookshelfTheme
 import eu.decentnewsroom.bookshelf.ui.books.BookActionsSheet
@@ -126,6 +124,7 @@ import eu.decentnewsroom.bookshelf.ui.books.BookDetailsSheet
 import eu.decentnewsroom.bookshelf.ui.books.BookOpeningScreen
 import eu.decentnewsroom.bookshelf.ui.home.HomeScreen
 import eu.decentnewsroom.bookshelf.ui.books.LocalBookReadingPresentations
+import eu.decentnewsroom.bookshelf.ui.components.BookshelfBottomBar
 import eu.decentnewsroom.bookshelf.ui.library.MyBooksScreen
 import eu.decentnewsroom.bookshelf.ui.ratings.RatingComposerSheet
 import eu.decentnewsroom.bookshelf.ui.ratings.RatingsSheet
@@ -194,7 +193,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
             state.isSearchOpen ||
             state.tab != BookshelfTab.Home,
     ) {
-        viewModel.returnHome()
+        if (state.selectedBook != null || state.isLoadingBook) viewModel.closeBook() else viewModel.returnHome()
     }
     val signerActions = rememberExternalSignerActions(state, viewModel)
     val signerAvailable = signerActions.signerAvailable
@@ -245,7 +244,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             isDownloaded = viewModel::isAudiobookChapterDownloaded,
                             isOnline = state.isOnline,
                             isRefreshingPlaylist = state.isRefreshingAudiobook,
-                            onBack = viewModel::returnHome,
+                            onBack = viewModel::closeBook,
                             onBookActions = { viewModel.showBookActions(selectedBook.summary) },
                             onDownload = { startAudioDownload(selectedBook) },
                             onRetryDownload = { viewModel.retryAudiobookDownload(coordinate) },
@@ -266,7 +265,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                                     chapterCount = selectedBook.chapters.size,
                                 ),
                             selectedTab = state.tab,
-                            onBack = viewModel::returnHome,
+                            onBack = viewModel::closeBook,
                             onTabSelected = viewModel::selectTab,
                             onToggleSaved = { viewModel.toggleSaved(selectedBook.summary) },
                             onReaderObservation = { book, observation, persist ->
@@ -342,15 +341,22 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
 
                         state.tab == BookshelfTab.MyBooks -> MyBooksScreen(
                             books = state.savedBooks,
-                            audiobookDownloads = audioDownloads.values.sortedBy { it.book.title },
                             savedCoordinates = state.savedCoordinates,
                             onOpen = viewModel::openBook,
+                            error = state.error,
+                            onLongPress = viewModel::showBookActions,
+                        )
+
+                        state.tab == BookshelfTab.Audiobooks -> AudiobooksScreen(
+                            downloads = audioDownloads.values,
+                            savedCoordinates = state.savedCoordinates,
+                            error = state.error,
+                            onOpen = viewModel::openBook,
                             onOpenDownload = viewModel::openDownloadedAudiobook,
+                            onBookActions = viewModel::showBookActions,
                             onCancelDownload = viewModel::cancelAudiobookDownload,
                             onRetryDownload = viewModel::retryAudiobookDownload,
                             onRemoveDownload = viewModel::removeAudiobookDownload,
-                            error = state.error,
-                            onLongPress = viewModel::showBookActions,
                         )
 
                         state.tab == BookshelfTab.Settings -> {
@@ -481,31 +487,6 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
     }
     }
 }
-
-@Composable
-private fun BookshelfBottomBar(
-    selected: BookshelfTab,
-    onSelected: (BookshelfTab) -> Unit,
-) {
-    NavigationBar {
-        BookshelfTab.entries.forEach { tab ->
-            NavigationBarItem(
-                selected = selected == tab,
-                onClick = { onSelected(tab) },
-                label = { Text(tab.label) },
-                icon = {},
-            )
-        }
-    }
-}
-
-private val BookshelfTab.label: String
-    get() =
-        when (this) {
-            BookshelfTab.Home -> "Home"
-            BookshelfTab.MyBooks -> "My Books"
-            BookshelfTab.Settings -> "Settings"
-        }
 
 private fun Double.formatOneDecimal(): String = ((this * 10.0).roundToInt() / 10.0).toString()
 

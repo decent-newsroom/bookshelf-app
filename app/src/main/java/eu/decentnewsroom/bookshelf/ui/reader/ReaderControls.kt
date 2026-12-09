@@ -35,6 +35,7 @@ import eu.decentnewsroom.bookshelf.ui.BookshelfTab
 import eu.decentnewsroom.bookshelf.ui.books.BookCover
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
 import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
+import eu.decentnewsroom.bookshelf.ui.components.BookshelfBottomBar
 import eu.decentnewsroom.bookshelf.ui.components.ReaderNotice
 import eu.decentnewsroom.bookshelf.ui.onboarding.OnboardingTooltip
 import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
@@ -145,11 +146,17 @@ private fun ReaderProgressCard(colors: ReaderColors, progressControls: @Composab
 
 @Composable
 internal fun ReaderBottomNavigationMenu(selected: BookshelfTab, colors: ReaderColors, onSelected: (BookshelfTab) -> Unit, modifier: Modifier = Modifier) {
-    NavigationBar(modifier.fillMaxWidth(), containerColor = colors.controls) {
-        BookshelfTab.entries.forEach { tab ->
-            NavigationBarItem(selected == tab, { onSelected(tab) }, label = { Text(tab.label) }, icon = {}, colors = NavigationBarItemDefaults.colors(selectedTextColor = colors.accent, selectedIconColor = colors.accent, indicatorColor = colors.track, unselectedTextColor = colors.muted, unselectedIconColor = colors.muted))
-        }
-    }
+    BookshelfBottomBar(
+        selected = selected,
+        onSelected = onSelected,
+        modifier = modifier.fillMaxWidth(),
+        containerColor = colors.controls,
+        itemColors = NavigationBarItemDefaults.colors(
+            selectedIconColor = colors.accent,
+            indicatorColor = colors.track,
+            unselectedIconColor = colors.muted,
+        ),
+    )
 }
 
 @Composable
@@ -295,6 +302,5 @@ internal fun ReaderDivision(entry: PublicationOutlineNode, preferences: ReaderPr
     }
 }
 
-private val BookshelfTab.label: String get() = when (this) { BookshelfTab.Home -> "Home"; BookshelfTab.MyBooks -> "My Books"; BookshelfTab.Settings -> "Settings" }
 private fun Float.formatOneDecimal(): String = ((this * 10f).roundToInt() / 10f).toString()
 private val ReaderTheme.label: String get() = when (this) { ReaderTheme.Paper -> "Paper"; ReaderTheme.Sepia -> "Sepia"; ReaderTheme.Night -> "Night" }

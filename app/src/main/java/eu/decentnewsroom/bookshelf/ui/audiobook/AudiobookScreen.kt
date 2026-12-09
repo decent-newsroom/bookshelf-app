@@ -384,7 +384,7 @@ private fun AudiobookDownloadPanel(
                 )
             }
             if (download.previousCopyAvailable) {
-                Text("The previous download is available in My Books.", style = MaterialTheme.typography.bodySmall)
+                Text("The previous download is available in Audiobooks.", style = MaterialTheme.typography.bodySmall)
             }
         }
         Column(horizontalAlignment = Alignment.Start) {

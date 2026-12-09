@@ -519,7 +519,7 @@ class BookshelfViewModel(
     fun reopenActiveAudiobook() {
         val active = audiobookPlayback.state.value.activeBook ?: return
         if (_uiState.value.selectedBook == active) return
-        returnHome()
+        if (_uiState.value.tab == BookshelfTab.Audiobooks) selectTab(BookshelfTab.Audiobooks) else returnHome()
         _uiState.update { it.copy(selectedBook = active, readerOpenRequestId = UUID.randomUUID().toString()) }
     }
 
@@ -710,7 +710,7 @@ class BookshelfViewModel(
     }
 
     fun closeBook() {
-        returnHome()
+        if (_uiState.value.tab == BookshelfTab.Audiobooks) selectTab(BookshelfTab.Audiobooks) else returnHome()
     }
 
     private suspend fun reportBookOpenFailure(message: String, showFeedback: Boolean) {
@@ -1958,6 +1958,7 @@ class BookshelfViewModel(
 enum class BookshelfTab {
     Home,
     MyBooks,
+    Audiobooks,
     Settings,
 }
 

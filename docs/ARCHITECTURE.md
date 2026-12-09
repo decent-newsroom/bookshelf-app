@@ -23,7 +23,7 @@ Bookshelf is a native Kotlin/Jetpack Compose Android app. `AppGraph` owns proces
 
 Shared controls and contextual tooltips live in `ui/components` and `ui/onboarding`. Settings and tutorials have dedicated UI packages.
 
-System Back returns reader, loading, search, My Books, or Settings to Home. Returning Home clears transient navigation and cancels book opening; request guards prevent dismissed work from reopening a reader. The app shell retains Home's list position across reader visits.
+The app shell and reader menu share four icon destinations with accessible names: Home, My Books, Audiobooks, and Settings. System Back from a player or loading screen opened from Audiobooks returns to that tab. Back from top-level destinations, search, and other reader openings returns to Home. Returning Home clears transient navigation and cancels book opening; request guards prevent dismissed work from reopening a reader. The app shell retains Home's list position across reader visits.
 
 ## Nostr Event Trust Boundary
 
@@ -170,7 +170,7 @@ A verified kind-30040 index with `type=audiobook` opens a Compose playlist in pu
 
 One Media3 service owns playback, audio focus, and Android media controls. Browsing the app and locking the screen can leave playback running. A separate listening bookmark records the occurrence, recording revision, and offset. A changed recording starts at its beginning. Offline playback uses complete local chapters and pauses at the next chapter that requires internet.
 
-Explicit **Download audiobook** queues progressive audio on any validated connection. The download service persists its queue and stores a separate, ordered playlist for reopening from **My Books**. The writer downloads one recording at a time and enforces a 2 GiB audio budget. Complete recordings are keyed by chapter event revision and normalized URL so shared recordings reuse bytes. Updates retain the current offline edition until the replacement finishes. A failed transfer can be retried, and canceling keeps completed tracks. Streaming and download requests use public HTTPS with validated connectivity and guarded redirects. See [ADR 0064](decisions/0064-audiobook-playback-and-downloads.md).
+Explicit **Download audiobook** queues progressive audio on any validated connection. The download service persists its queue and stores a separate, ordered playlist for reopening from **Audiobooks**. This tab opens complete or partial offline copies directly and shows download activity for titles still awaiting a playable chapter. The writer downloads one recording at a time and enforces a 2 GiB audio budget. Complete recordings are keyed by chapter event revision and normalized URL so shared recordings reuse bytes. Updates retain the current offline edition until the replacement finishes. A failed transfer can be retried, and canceling keeps completed tracks. Streaming and download requests use public HTTPS with validated connectivity and guarded redirects. See ADRs [0064](decisions/0064-audiobook-playback-and-downloads.md) and [0065](decisions/0065-audiobooks-navigation.md).
 
 ## Incoming Nostr Book Links
 

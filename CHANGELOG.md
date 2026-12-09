@@ -7,6 +7,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## v0.2.0
+
+- Add an Audiobooks tab for offline listening and download management, and use icons for Home, My Books, Audiobooks, and Settings.
 - Dim the book and pause reader scrolling while the tap-to-show menu is open. Tap the dimmed area to close the menu and resume reading.
 - Add audiobook playlists from Nostr media tags, with chapter narrators and durations, background playback, listening bookmarks, and on-demand downloads for offline listening.
 - Exclude directly contained publication indexes from More like this, including other revisions of those indexes and previously cached recommendations.
