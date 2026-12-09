@@ -7,6 +7,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## v0.2.1
+
+- Keep audiobook playback controls visible while scrolling and use icons for offline actions, with a themed button for downloading.
 - Show the saved listening position, progress bar, and finished status on audiobook download cards.
 - Show download counts inside audiobook cards and move removal to a trash icon on each card.
 

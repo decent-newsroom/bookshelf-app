@@ -1,8 +1,11 @@
 package eu.decentnewsroom.bookshelf.ui.audiobook
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FastForward
@@ -24,20 +29,30 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -64,6 +79,7 @@ import eu.decentnewsroom.bookshelf.ui.books.BookCover
 import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
 import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AudiobookScreen(
     detail: BookDetail,
@@ -132,103 +148,113 @@ internal fun AudiobookScreen(
                 Icon(Icons.Default.MoreVert, contentDescription = "Book actions")
             }
         }
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BookCover(detail.summary, Modifier.size(width = 94.dp, height = 132.dp), readingPresentation = null)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(detail.summary.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                        detail.summary.authors.takeIf { it.isNotEmpty() }?.let {
-                            Text(it.joinToString(", "), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        totalTime?.let {
-                            Text("${audioTime(it)} total", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
-            }
-            if (current != null) {
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val playerMaxHeight = maxHeight * 0.65f
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 item {
-                    AudiobookControls(
-                        chapter = current,
-                        title = chapterTitle(detail.summary.title, current.title),
-                        positionMs = positionMs,
-                        durationMs = durationMs,
-                        isPlaying = controlsActive && player.playWhenReady,
-                        isBuffering = controlsActive && player.isBuffering,
-                        isEnded = controlsActive && player.isEnded,
-                        speed = player.speed,
-                        canToggle = canToggle,
-                        canSeek = controlsActive && player.canSeek && currentPlayable,
-                        previousEnabled = controlsActive && currentIndex > 0,
-                        nextEnabled = controlsActive && currentIndex >= 0 && currentIndex < tracks.lastIndex,
-                        onToggle = {
-                            when {
-                                canReplay -> {
-                                    val first = tracks.firstOrNull { isOnline || it.occurrenceKey in downloadedKeys }
-                                    if (first != null) playback.play(detail, first.occurrenceKey, 0)
-                                }
-                                playbackError != null -> playback.retry()
-                                controlsActive -> playback.toggle()
-                                else -> playback.play(detail, current.occurrenceKey, selection.positionMs)
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BookCover(detail.summary, Modifier.size(width = 94.dp, height = 132.dp), readingPresentation = null)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(detail.summary.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                            detail.summary.authors.takeIf { it.isNotEmpty() }?.let {
+                                Text(it.joinToString(", "), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                        },
-                        onSeek = playback::seekTo,
-                        onSkip = playback::skipBy,
-                        onPrevious = playback::previous,
-                        onNext = playback::next,
-                        onSpeed = playback::setSpeed,
-                    )
-                }
-            }
-            if (playbackError != null || current != null && !currentPlayable) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            playbackError ?: "Connect to the internet to play this chapter.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        if (playbackError != null) {
-                            TextButton(onClick = playback::retry, enabled = currentPlayable) { Text("Retry playback") }
+                            totalTime?.let {
+                                Text("${audioTime(it)} total", style = MaterialTheme.typography.labelLarge)
+                            }
                         }
                     }
                 }
-            }
-            if (tracks.isNotEmpty() || download != null) {
+                if (current != null) {
+                    stickyHeader(key = "audiobook-player") {
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.background)
+                                .padding(vertical = 4.dp),
+                        ) {
+                            AudiobookControls(
+                                chapter = current,
+                                title = chapterTitle(detail.summary.title, current.title),
+                                positionMs = positionMs,
+                                durationMs = durationMs,
+                                isPlaying = controlsActive && player.playWhenReady,
+                                isBuffering = controlsActive && player.isBuffering,
+                                isEnded = controlsActive && player.isEnded,
+                                speed = player.speed,
+                                canToggle = canToggle,
+                                canSeek = controlsActive && player.canSeek && currentPlayable,
+                                previousEnabled = controlsActive && currentIndex > 0,
+                                nextEnabled = controlsActive && currentIndex >= 0 && currentIndex < tracks.lastIndex,
+                                onToggle = {
+                                    when {
+                                        canReplay -> {
+                                            val first = tracks.firstOrNull { isOnline || it.occurrenceKey in downloadedKeys }
+                                            if (first != null) playback.play(detail, first.occurrenceKey, 0)
+                                        }
+                                        playbackError != null -> playback.retry()
+                                        controlsActive -> playback.toggle()
+                                        else -> playback.play(detail, current.occurrenceKey, selection.positionMs)
+                                    }
+                                },
+                                onSeek = playback::seekTo,
+                                onSkip = playback::skipBy,
+                                onPrevious = playback::previous,
+                                onNext = playback::next,
+                                onSpeed = playback::setSpeed,
+                                modifier = Modifier.heightIn(max = playerMaxHeight),
+                            )
+                        }
+                    }
+                }
+                if (playbackError != null || current != null && !currentPlayable) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                playbackError ?: "Connect to the internet to play this chapter.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            if (playbackError != null) {
+                                TextButton(onClick = playback::retry, enabled = currentPlayable) { Text("Retry playback") }
+                            }
+                        }
+                    }
+                }
+                if (tracks.isNotEmpty() || download != null) {
+                    item {
+                        AudiobookDownloadPanel(
+                            detail, download, isOnline, isRefreshingPlaylist, onDownload, onRetryDownload,
+                            onCancelDownload, onRemoveDownload, onRefreshPlaylist,
+                        )
+                    }
+                }
                 item {
-                    AudiobookDownloadPanel(
-                        detail, download, isOnline, isRefreshingPlaylist, onDownload, onRetryDownload,
-                        onCancelDownload, onRemoveDownload, onRefreshPlaylist,
+                    Text("Chapters", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    if (tracks.isEmpty()) {
+                        Text("No playable audio is available for this audiobook.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else if (detail.truncated || !detail.summary.sectionStreamKnown) {
+                        Text("Some chapters could not be loaded.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                items(detail.chapters, key = { it.occurrenceKey }) { chapter ->
+                    val local = chapter.occurrenceKey in downloadedKeys
+                    ChapterRow(
+                        chapter = chapter,
+                        title = chapterTitle(detail.summary.title, chapter.title),
+                        isCurrent = current?.occurrenceKey == chapter.occurrenceKey,
+                        isDownloaded = local,
+                        isEnabled = chapter.audio != null && (isOnline || local),
+                        onClick = { selectTrack(chapter) },
                     )
                 }
-            }
-            item {
-                Text("Chapters", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                if (tracks.isEmpty()) {
-                    Text("No playable audio is available for this audiobook.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else if (detail.truncated || !detail.summary.sectionStreamKnown) {
-                    Text("Some chapters could not be loaded.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            items(detail.chapters, key = { it.occurrenceKey }) { chapter ->
-                val local = chapter.occurrenceKey in downloadedKeys
-                ChapterRow(
-                    chapter = chapter,
-                    title = chapterTitle(detail.summary.title, chapter.title),
-                    isCurrent = current?.occurrenceKey == chapter.occurrenceKey,
-                    isDownloaded = local,
-                    isEnabled = chapter.audio != null && (isOnline || local),
-                    onClick = { selectTrack(chapter) },
-                )
             }
         }
     }
@@ -254,6 +280,7 @@ private fun AudiobookControls(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onSpeed: (Float) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var isSeeking by remember(chapter.occurrenceKey) { mutableStateOf(false) }
     var seekFraction by remember(chapter.occurrenceKey) { mutableFloatStateOf(0f) }
@@ -264,9 +291,9 @@ private fun AudiobookControls(
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             chapter.audio?.narrator?.let {
                 Text("Read by $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -358,10 +385,43 @@ private fun AudiobookDownloadPanel(
     val canDownload = detail.chapters.any { it.audio != null }
     val canUpdate = canDownload && detail.summary.sectionStreamKnown && !detail.truncated && detail.missingChapterCount == 0
     val isCurrent = remember(download?.playlistRevision, detail) { download?.isCurrent(detail) == true }
+    val offersUpdate = download != null && !isCurrent && canUpdate
     val completedPlayable = download?.completedTrackCount ?: 0
     val remaining = detail.chapters.count { it.audio != null } - completedPlayable
     val playlistComplete = detail.summary.sectionStreamKnown && !detail.truncated && detail.chapters.all { it.audio != null }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Offline listening", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            if (!inProgress && (download == null && canDownload || offersUpdate)) {
+                OfflineAction(
+                    icon = Icons.Outlined.Download,
+                    label = if (offersUpdate) "Update download" else "Download audiobook",
+                    enabled = !offersUpdate || isOnline,
+                    emphasized = true,
+                    onClick = onDownload,
+                )
+            }
+            if (download != null) {
+                OfflineAction(
+                    icon = Icons.Outlined.Refresh,
+                    label = if (isRefreshing) "Refreshing playlist…" else "Refresh playlist",
+                    enabled = isOnline && !inProgress && !isRefreshing,
+                    showSpinner = isRefreshing,
+                    onClick = onRefresh,
+                )
+                if (!inProgress) {
+                    OfflineAction(
+                        icon = Icons.Outlined.Delete,
+                        label = "Remove download",
+                        onClick = { confirmRemove = true },
+                    )
+                }
+            }
+        }
         if (download != null) {
             val label = when (download.phase) {
                 AudiobookDownloadPhase.QUEUED -> "Download queued"
@@ -387,23 +447,12 @@ private fun AudiobookDownloadPanel(
                 Text("The previous download is available in Audiobooks.", style = MaterialTheme.typography.bodySmall)
             }
         }
-        Column(horizontalAlignment = Alignment.Start) {
-            when {
-                inProgress -> TextButton(onClick = onCancel) { Text("Cancel download") }
-                download == null && canDownload -> Button(onClick = onDownload) { Text("Download audiobook") }
-                !isCurrent && canUpdate -> Button(onClick = onDownload, enabled = isOnline) { Text("Update download") }
-                download?.phase == AudiobookDownloadPhase.FAILED ||
-                    download?.phase == AudiobookDownloadPhase.PARTIAL && remaining > 0 ->
-                    Button(onClick = onRetry) { Text("Retry download") }
-            }
-            if (download != null) {
-                TextButton(onClick = onRefresh, enabled = isOnline && !inProgress && !isRefreshing) {
-                    Text(if (isRefreshing) "Refreshing playlist…" else "Refresh playlist")
-                }
-                if (!inProgress) {
-                    TextButton(onClick = { confirmRemove = true }) { Text("Remove download") }
-                }
-            }
+        if (inProgress) {
+            TextButton(onClick = onCancel) { Text("Cancel download") }
+        } else if (!offersUpdate && (download?.phase == AudiobookDownloadPhase.FAILED ||
+                download?.phase == AudiobookDownloadPhase.PARTIAL && remaining > 0)
+        ) {
+            Button(onClick = onRetry) { Text("Retry download") }
         }
     }
     if (confirmRemove) {
@@ -414,6 +463,40 @@ private fun AudiobookDownloadPanel(
                 onRemove()
             },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OfflineAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    emphasized: Boolean = false,
+    showSpinner: Boolean = false,
+) {
+    val content: @Composable () -> Unit = {
+        if (showSpinner) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp).semantics { contentDescription = label },
+                strokeWidth = 2.dp,
+            )
+        } else {
+            Icon(icon, contentDescription = label)
+        }
+    }
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(positioning = TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+    ) {
+        val modifier = Modifier.size(48.dp)
+        if (emphasized) {
+            FilledTonalIconButton(onClick = onClick, modifier = modifier, enabled = enabled, content = content)
+        } else {
+            IconButton(onClick = onClick, modifier = modifier, enabled = enabled, content = content)
+        }
     }
 }
 
