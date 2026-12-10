@@ -122,6 +122,26 @@ class OfflineBookCacheTest {
     }
 
     @Test
+    fun publicationLabelsRoundTripAndLegacySnapshotsKeepTheirLanguage() {
+        val book = bookDetail()
+        val labels = mapOf("ISO-639-1" to listOf("en", "es"), "license" to listOf("CC0-1.0"))
+        val withLabels = book.copy(summary = book.summary.copy(labelsByNamespace = labels))
+        val encoded = OfflineBookCache.encodeDetail(withLabels)
+        val loaded = requireNotNull(OfflineBookCache.decodeDetail(encoded, book.summary.coordinate))
+        assertEquals(labels, loaded.summary.labelsByNamespace)
+        assertEquals(listOf("en", "es"), loaded.summary.languages)
+
+        val snapshot = Json.parseToJsonElement(encoded.decodeToString()).jsonObject
+        val legacySummary = JsonObject(snapshot.getValue("summary").jsonObject - "labelsByNamespace")
+        val legacySnapshot = JsonObject(snapshot + ("summary" to legacySummary))
+        val legacy = requireNotNull(
+            OfflineBookCache.decodeDetail(legacySnapshot.toString().encodeToByteArray(), book.summary.coordinate),
+        )
+        assertTrue(legacy.summary.labelsByNamespace.isEmpty())
+        assertEquals(listOf("en"), legacy.summary.languages)
+    }
+
+    @Test
     fun corruptDataIsAnUnreadableCacheMiss() = runBlocking {
         val root = Files.createTempDirectory("reader-cache-corrupt").toFile()
         try {

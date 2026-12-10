@@ -724,6 +724,56 @@ class MercuryBookRepositorySearchTest {
     }
 
     @Test
+    fun searchGroupsNip32PublicationLabelsByNamespace() = runBlocking {
+        val licenseNamespace = listOf("L", "license")
+        val license = listOf("l", "MIT", "license")
+        val languageNamespace = listOf("L", "ISO-639-1")
+        val english = listOf("l", "en", "ISO-639-1")
+        val spanish = listOf("l", "es", "ISO-639-1")
+        val tagsByBook = mapOf(
+            "mixed" to listOf(
+                licenseNamespace, license, listOf("l", "CC0-1.0", "license"),
+                languageNamespace, listOf("l", "", "ISO-639-1"), english, spanish, english,
+                listOf("L", "example.genre"), listOf("l", "fiction", "example.genre"),
+                listOf("l", "missing mark"),
+            ),
+            "undeclared" to listOf(licenseNamespace, license, english),
+            "marked" to listOf(license, spanish),
+            "unmarked" to listOf(listOf("l", "en")),
+            "license" to listOf(licenseNamespace, license, languageNamespace),
+        )
+        val books = tagsByBook.map { (id, tags) ->
+            publicationEvent(testPubkey(1), id, "Example book", "Writer", emptyList(), extraTags = tags)
+        }
+        RecordingHttpServer { request ->
+            if (request.path == "/api/publications/search") eventListJson(*books.toTypedArray()) else "[]"
+        }.use { server ->
+            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
+            val results = repository.search("Example book").associateBy { it.identifier }
+
+            assertEquals(
+                mapOf(
+                    "mixed" to listOf("en", "es"),
+                    "undeclared" to emptyList(),
+                    "marked" to listOf("es"),
+                    "unmarked" to emptyList(),
+                    "license" to emptyList(),
+                ),
+                results.mapValues { (_, book) -> book.languages },
+            )
+            assertEquals(
+                mapOf(
+                    "license" to listOf("MIT", "CC0-1.0"),
+                    "ISO-639-1" to listOf("en", "es"),
+                    "example.genre" to listOf("fiction"),
+                ),
+                results.getValue("mixed").labelsByNamespace,
+            )
+            assertEquals(mapOf("ugc" to listOf("en")), results.getValue("unmarked").labelsByNamespace)
+        }
+    }
+
+    @Test
     fun searchInfersGutenbergCoverFromSourceMetadata() = runBlocking {
         val pubkey = testPubkey(4)
         val book = publicationEvent(

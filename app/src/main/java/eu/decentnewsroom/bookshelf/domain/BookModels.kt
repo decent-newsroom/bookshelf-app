@@ -42,14 +42,20 @@ data class BookSummary(
     val childRefs: List<PublicationChildReference> = emptyList(),
     val structureFingerprint: String? = null,
     val audioDurationSeconds: Long? = null,
+    val labelsByNamespace: Map<String, List<String>> = emptyMap(),
 ) {
     val isAudiobook: Boolean get() = type.equals(AUDIOBOOK_TYPE, ignoreCase = true)
     val canOpen: Boolean get() = childRefs.isNotEmpty() || chapterRefs.isNotEmpty()
     val directChildren: List<PublicationChildReference>
         get() = childRefs.ifEmpty { chapterRefs.map { PublicationChildReference.fromChapter(it) } }
+    val languages: List<String>
+        get() = labelsByNamespace[LANGUAGE_LABEL_NAMESPACE].orEmpty()
+            .ifEmpty { listOfNotNull(language?.takeIf(String::isNotBlank)) }
 
     companion object {
         internal const val AUDIOBOOK_TYPE = "audiobook"
+        internal const val LANGUAGE_LABEL_NAMESPACE = "ISO-639-1"
+        internal const val LICENSE_LABEL_NAMESPACE = "license"
     }
 }
 

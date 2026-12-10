@@ -558,6 +558,7 @@ class MercuryBookRepository(
             )
 
         val type = firstTagValue(event.tags, "type").orEmpty().ifBlank { "book" }
+        val labelsByNamespace = publicationLabels(event.tags)
         return BookSummary(
             id = event.id.lowercase(),
             coordinate = "${BookKinds.PUBLICATION_INDEX}:${event.pubkey.lowercase()}:$identifier",
@@ -568,7 +569,7 @@ class MercuryBookRepository(
             authors = tagValues(event.tags, "author").ifEmpty { tagValues(event.tags, "N") },
             coverImageUrl = coverImageUrl,
             sourceUrl = sourceUrl,
-            language = firstTagValue(event.tags, "l"),
+            language = labelsByNamespace[BookSummary.LANGUAGE_LABEL_NAMESPACE]?.firstOrNull(),
             releaseDate = firstNonEmptyTagValue(event.tags, listOf("release_date", "published_on")),
             version = firstTagValue(event.tags, "version"),
             type = type,
@@ -582,6 +583,7 @@ class MercuryBookRepository(
             audioDurationSeconds = if (type.equals(BookSummary.AUDIOBOOK_TYPE, ignoreCase = true)) {
                 AudiobookMetadata.duration(event.tags)
             } else null,
+            labelsByNamespace = labelsByNamespace,
         )
     }
 
@@ -661,6 +663,20 @@ class MercuryBookRepository(
             createdAt = event.createdAt,
             audio = if (audiobook) AudiobookMetadata.parseTrack(event.tags) else null,
         )
+    }
+
+    private fun publicationLabels(tags: List<List<String>>): Map<String, List<String>> {
+        val declaredNamespaces = tags.filter { it.firstOrNull() == "L" }.map { it.getOrNull(1) }.toSet()
+        val labels = tags.mapNotNull { tag ->
+            if (tag.firstOrNull() != "l") return@mapNotNull null
+            val value = tag.getOrNull(1)?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
+            val mark = tag.getOrNull(2)
+            if (declaredNamespaces.isNotEmpty() && (mark == null || mark !in declaredNamespaces)) {
+                return@mapNotNull null
+            }
+            (mark ?: "ugc") to value
+        }
+        return labels.groupBy({ it.first }, { it.second }).mapValues { (_, values) -> values.distinct() }
     }
 
     private fun firstTagValue(tags: List<List<String>>, name: String): String? =

@@ -29,6 +29,10 @@ The app shell and reader menu share four icon destinations with accessible names
 
 Mercury, relay, profile-cache, and signer-returned events cross `NostrEventVerifier` before use. It bounds fields/timestamps, recomputes the canonical NIP-01 ID, and verifies the Schnorr signature through Quartz. Callers check requested kind, author, event ID, `d` coordinate, and subscription context where applicable. Replaceable-event selection uses deterministic timestamp/event-ID ordering. Signer responses must match the pending draft and active account. Private-key operations remain in the external signer. See ADRs [0005](decisions/0005-verified-nostr-event-boundary.md) and [0006](decisions/0006-bound-untrusted-content-resource-use.md).
 
+## Publication Metadata
+
+The shared kind-30040 mapper groups nonblank NIP-32 labels by namespace and keeps distinct values in publisher order. When the index has `L` tags, each label must match a declared namespace. Book details show `ISO-639-1` labels as languages, `license` labels as licenses, and a row for each other namespace. Cached summaries can retain the legacy single language until their metadata is refreshed. See [ADR 0070](decisions/0070-publication-labels-in-book-details.md).
+
 ## Mercury Search
 
 `BookSearchQuery` produces transient `BookSearchResult` values and complete, partial, or unavailable `BookSearchOutcome`s. Search has one field and a session-only **Search book contents** toggle, off by default. Changing it affects the next explicit Search/IME submission only.

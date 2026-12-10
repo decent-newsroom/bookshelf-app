@@ -153,7 +153,7 @@ fun BookDetailsSheet(
                 Text("Publication", style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                 DetailRow("Type", book.type)
                 DetailRow("Chapters", if (book.sectionStreamKnown) book.chapterCount.toString() else "Count available after loading contents")
-                book.language?.let { DetailRow("Language", it) }
+                PublicationLabelRows(book)
                 book.releaseDate?.let { DetailRow("Published", it) }
                 book.version?.let { DetailRow("Version", it) }
                 if (book.topics.isNotEmpty()) DetailRow("Topics", book.topics.joinToString(", "))
@@ -166,6 +166,23 @@ fun BookDetailsSheet(
                 DetailRow("Event ID", book.id)
                 Spacer(Modifier.height(16.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun PublicationLabelRows(book: BookSummary) {
+    val languages = book.languages
+    if (languages.isNotEmpty()) {
+        DetailRow(if (languages.size == 1) "Language" else "Languages", languages.joinToString(", "))
+    }
+    val licenses = book.labelsByNamespace[BookSummary.LICENSE_LABEL_NAMESPACE].orEmpty()
+    if (licenses.isNotEmpty()) {
+        DetailRow(if (licenses.size == 1) "License" else "Licenses", licenses.joinToString("\n"))
+    }
+    book.labelsByNamespace.forEach { (namespace, labels) ->
+        if (namespace != BookSummary.LANGUAGE_LABEL_NAMESPACE && namespace != BookSummary.LICENSE_LABEL_NAMESPACE) {
+            DetailRow("Labels ($namespace)", labels.joinToString("\n"))
         }
     }
 }
