@@ -1,13 +1,26 @@
 repository: https://github.com/decent-newsroom/bookshelf-app
-description: 'Bookshelf is a calm e-reader for discovering, saving, and enjoying books. It turns an open publishing network into a personal pocket library: browse curated shelves or search the public catalog, open a book, settle into a comfortable chapter view, and keep the titles you care about close at hand.'
-summary: E-reader for Nostr books.
-icon: app/src/main/ic_launcher-playstore.png
+release_source: https://github.com/decent-newsroom/bookshelf-app
+release_filter: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+match: '^bookshelf-v[0-9]+\.[0-9]+\.[0-9]+\.apk$'
 release_notes: ./CHANGELOG.md
+
+name: Bookshelf
+summary: Read Nostr books and listen to audiobooks, even offline.
+description: |
+  Bookshelf is an e-reader for books and audiobooks published on Nostr.
+  Browse curated shelves or search the catalog to find your next read.
+
+  - Save books in My Books and download them for offline reading.
+  - Adjust text size, line spacing, and theme, and resume where you left off.
+  - Stream audiobooks or download them for offline listening. Playback continues
+    in the background, and Bookshelf remembers your listening position.
+  - Highlight passages and connect a Nostr signer to publish ratings and reviews.
+icon: ./app/src/main/ic_launcher-playstore.png
 tags:
-    - books
-    - reading
-    - ereader
-    - library
+  - books
+  - reading
+  - ereader
+  - library
+  - audiobooks
 metadata_sources:
-    - github
-pubkey: npub1ez09adke4vy8udk3y2skwst8q5chjgqzym9lpq4u58zf96zcl7kqyry2lz
+  - github
