@@ -7,10 +7,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-- Declare the Media3 opt-in for audiobook download-state checks.
-
 ## [v0.2.4]
 
+- Remove compiler warnings from audiobook download actions and offline playlist selection.
+- Declare the Media3 opt-in for audiobook download-state checks.
 - Show AsciiDoc blockquotes, verse, scene breaks, code and literal blocks, tables, admonitions, and numbered code callouts in the chapter reader. Preserve inline formatting while restoring verse whitespace, and use row numbers for legacy callouts without labels.
 - Show AsciiDoc images in their original chapter positions, including block captions and images within paragraphs.
 - Play embedded AsciiDoc audio in regular book chapters, with play, pause, and seeking on supported recordings.

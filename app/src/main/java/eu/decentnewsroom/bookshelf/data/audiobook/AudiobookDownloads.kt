@@ -133,7 +133,7 @@ class AudiobookDownloads(context: Context, private val isOnline: () -> Boolean) 
         detail
     }
 
-    suspend fun enqueue(detail: BookDetail): Unit = onDisk {
+    suspend fun enqueue(detail: BookDetail) = onDisk<Unit> {
         require(detail.summary.isAudiobook && detail.chapters.any { it.downloadUrl() != null }) {
             "This audiobook has no downloadable chapters."
         }
@@ -166,20 +166,18 @@ class AudiobookDownloads(context: Context, private val isOnline: () -> Boolean) 
         }
         catalog.save(albums + (coordinate to album))
         reconcile(start = true, retryCoordinate = coordinate)
-        Unit
     }
 
-    suspend fun retry(coordinate: String): Unit = onDisk {
+    suspend fun retry(coordinate: String) = onDisk<Unit> {
         val albums = catalog.load()
         val album = albums[coordinate] ?: return@onDisk
         val updated = if (album.pending == null) album.copy(current = album.current.copy(paused = false))
         else album.copy(pending = album.pending.copy(paused = false))
         catalog.save(albums + (coordinate to updated))
         reconcile(start = true, retryCoordinate = coordinate)
-        Unit
     }
 
-    suspend fun cancel(coordinate: String): Unit = onDisk {
+    suspend fun cancel(coordinate: String) = onDisk<Unit> {
         val albums = catalog.load()
         val album = albums[coordinate] ?: return@onDisk
         catalog.save(albums + (coordinate to album.copy(
@@ -187,7 +185,6 @@ class AudiobookDownloads(context: Context, private val isOnline: () -> Boolean) 
             pending = album.pending?.copy(paused = true),
         )))
         reconcile()
-        Unit
     }
 
     suspend fun remove(coordinate: String) {
@@ -256,18 +253,18 @@ class AudiobookDownloads(context: Context, private val isOnline: () -> Boolean) 
                 if (coordinate == retryCoordinate) replay.addAll(keys)
             }
             val count = focus.chapters.count { audioCacheKey(it) in completed }
-            val previousAvailable = current?.chapters?.any { audioCacheKey(it) in completed } == true
+            val playableCurrent = current?.takeIf { detail -> detail.chapters.any { audioCacheKey(it) in completed } }
             coordinate to AudiobookDownloadStatus(
                 book = focus.summary,
                 completedTrackCount = count,
                 totalTrackCount = maxOf(focus.chapters.size, focus.summary.chapterCount),
                 phase = downloadPhase(focus, focusEdition, keys, completed, downloads, start),
                 sizeBytes = tracked.sumOf(::cachedBytes),
-                previousCopyAvailable = album.pending != null && previousAvailable,
-                canOpenOffline = previousAvailable,
+                previousCopyAvailable = album.pending != null && playableCurrent != null,
+                canOpenOffline = playableCurrent != null,
                 failureMessage = keys.firstNotNullOfOrNull(failures::get),
                 playlistRevision = audioPlaylistRevision(focus),
-                playbackPlaylist = if (previousAvailable) current ?: focus else focus,
+                playbackPlaylist = playableCurrent ?: focus,
             )
         }.toMap()
         completedKeys = completed.intersect(retainedKeys)
