@@ -7,6 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Update the GitHub release workflow to use Node.js 24 versions of the checkout and Java setup actions.
+
 ## [v0.2.5]
 
 - Keep AsciiDoc attribute-unset entries such as `:figure-caption!:` out of chapter text.
