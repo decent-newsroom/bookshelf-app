@@ -7,6 +7,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Remove the Relay field from book details.
 - Show all NIP-32 language labels, separate licenses, and other labels by namespace in book details.
 - Use a playback speed slider with 0.25× increments from 0.75× to 2×.
 

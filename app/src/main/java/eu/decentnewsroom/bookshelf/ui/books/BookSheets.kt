@@ -158,7 +158,6 @@ fun BookDetailsSheet(
                 book.version?.let { DetailRow("Version", it) }
                 if (book.topics.isNotEmpty()) DetailRow("Topics", book.topics.joinToString(", "))
                 book.sourceUrl?.let { DetailRow("Source", it) }
-                book.relay?.let { DetailRow("Relay", it) }
                 DetailRow("Index created", java.text.DateFormat.getDateTimeInstance().format(java.util.Date(book.createdAt * 1_000)))
                 Text("Event metadata", style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                 DetailRow("Identifier", book.identifier)
