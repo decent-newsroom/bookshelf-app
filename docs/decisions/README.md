@@ -73,5 +73,7 @@ Two existing records share number 0015. Their descriptive filenames remain stabl
 | [ADR 0064: Audiobook playback and downloads](0064-audiobook-playback-and-downloads.md) | Accepted; download library location superseded by 0065 |
 | [ADR 0065: Audiobooks navigation](0065-audiobooks-navigation.md) | Accepted; extends 0064 |
 | [ADR 0066: Audiobook listening progress](0066-audiobook-listening-progress.md) | Accepted; extends 0064/0065 |
+| [ADR 0067: Audiobook auto-play and tutorial](0067-audiobook-autoplay-and-tutorial.md) | Accepted; extends 0049/0064/0066 |
+| [ADR 0068: Shared audiobook playback settings](0068-shared-playback-settings.md) | Accepted; extends 0067 |
 
 Update supersession links when revising a decision. Proposed/deferred slices are not implementation claims, and acceptance checklists are not evidence that runtime verification passed.

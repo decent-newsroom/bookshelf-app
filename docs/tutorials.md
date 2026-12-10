@@ -1,8 +1,8 @@
 # Tutorials and authoring
 
-The Tutorials feature supplies an offline catalog and a reusable viewer. The user approved the eight tutorials on 2026-10-09; all 22 steps are integrated into the app. Readers can choose a short lesson for the task they need. Start reading is the suggested starting point; account connection is optional.
+The Tutorials feature supplies an offline catalog and a reusable viewer. The eight lessons approved on 2026-10-09 and the new Listen to audiobooks lesson provide 25 steps. Readers can choose a short lesson for the task they need. Start reading is the suggested starting point. Account connection is optional.
 
-## Approved copy
+## Lesson copy
 
 | Tutorial | Outcome | Steps | Topic ID |
 | --- | --- | --- | --- |
@@ -10,6 +10,7 @@ The Tutorials feature supplies an offline catalog and a reusable viewer. The use
 | [Search](tutorials/search.md) | Find books or chapter text and open a match | 3 | `search` |
 | [Save a book and return to it](tutorials/save-and-resume.md) | Keep a book and resume reading | 2 | `save_and_resume` |
 | [Read offline](tutorials/offline-reading.md) | Prepare and check stored chapters | 3 | `offline_reading` |
+| [Listen to audiobooks](tutorials/listen-to-audiobooks.md) | Start playback, choose chapter auto-play, and listen offline | 3 | `listen_to_audiobooks` |
 | [Keep the lines you love](tutorials/highlights.md) | Save, revisit, and optionally publish highlights | 3 | `highlights` |
 | [Share your take on a book](tutorials/reviews.md) | Rate, review, and update your opinion | 3 | `reviews` |
 | [Track a book](tutorials/tracking-progress.md) | Start, understand, and stop tracking | 3 | `tracking_progress` |
@@ -21,7 +22,7 @@ The catalog API is in `ui/tutorials/TutorialCatalog.kt`. `TutorialTopic` owns ea
 
 For additions or revisions, draft the copy for user review before integrating it. Keep each tutorial focused on one task, with a friendly invitation and exact action labels. Update its Markdown source, localized topic title/summary strings, and step title/body strings in `res/values/tutorial_strings.xml` (and corresponding locale files where available) together. English is currently the only resource locale. Use `tutorial_<topic_id>_<step_id>_title` and `tutorial_<topic_id>_<step_id>_body` for step resources; encode paragraph breaks as `\n\n` and escape Android string literals and XML characters.
 
-Add ordered `TutorialStep` entries with stable, topic-local IDs and resource references. All 22 current steps select a bundled `TutorialExample`. Each enum entry owns a localized description resource; the shared frame announces it as an illustration and hides pictured action semantics. `TutorialStep.illustrationRes` remains available for local drawables with a required `descriptionRes`. A step cannot select both a drawable and a component example. Review catalog expansions as architectural decisions and document the accepted changes.
+Add ordered `TutorialStep` entries with stable, topic-local IDs and resource references. All current steps select a bundled `TutorialExample`. Each enum entry owns a localized description resource; the shared frame announces it as an illustration and hides pictured action semantics. `TutorialStep.illustrationRes` remains available for local drawables with a required `descriptionRes`. A step cannot select both a drawable and a component example. Review catalog expansions as architectural decisions and document the accepted changes.
 
 Component illustrations appear between the title and lesson body in a labelled, rounded frame. Feature composables receive deterministic fictional data from `TutorialSamples`, with no live account, repository, cache, or delivery state. Cover URLs are null and cover progress composition locals are isolated. Text fields are read-only; a transparent hit-test shield blocks pictured controls while leaving ancestor swipe/scroll gestures unconsumed, and inherited focus properties exclude pictured controls from keyboard traversal. Keep examples free of modal sheets and independent scroll containers. Reuse small production presentation pieces rather than duplicating their appearance or invoking full screens. See [ADR 0059](decisions/0059-tutorial-component-illustrations.md) and the [step mapping](plans/tutorial-component-illustrations.md).
 
@@ -35,6 +36,7 @@ Each topic supplies a localized final-page action and a typed `TutorialDestinati
 | Search | Search now | Search |
 | Save a book and return to it | Open My Books | My Books |
 | Read offline | Check offline storage | Settings: Storage & Offline |
+| Listen to audiobooks | Open Audiobooks | Audiobooks, to find downloads |
 | Keep the lines you love | Start reading | Home, to choose a book |
 | Share your take on a book | Start reading | Home, to choose a book |
 | Track a book | Open reading progress | Settings: Reading progress & privacy |

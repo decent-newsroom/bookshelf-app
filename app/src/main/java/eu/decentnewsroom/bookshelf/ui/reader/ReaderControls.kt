@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -43,33 +44,50 @@ import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 @Composable
 internal fun ReaderControlsMenu(
     isSaved: Boolean,
-    colors: ReaderColors, onBack: () -> Unit, onToggleSaved: () -> Unit,
+    colors: ReaderColors, onBack: () -> Unit, onToggleSaved: () -> Unit, onBookActions: () -> Unit,
     onShowContents: () -> Unit, onShowSettings: () -> Unit, onShowHighlights: () -> Unit,
     progressControls: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth().padding(12.dp).verticalScroll(rememberScrollState())) {
-        ReaderNavigationCard(colors, onBack, onShowContents, onShowSettings) {
+        ReaderControlCards(colors, onBack, onBookActions, onShowContents, onShowSettings, onShowHighlights, progressControls) {
             ReaderSaveAction(isSaved, onToggleSaved)
         }
+    }
+}
+
+@Composable
+private fun ReaderControlCards(
+    colors: ReaderColors,
+    onBack: () -> Unit,
+    onBookActions: () -> Unit,
+    onShowContents: () -> Unit,
+    onShowSettings: () -> Unit,
+    onShowHighlights: () -> Unit,
+    progressControls: @Composable () -> Unit,
+    saveAction: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        ReaderNavigationCard(
+            colors, onBack, onBookActions,
+            settingsAction = { ReaderDisplaySettingsAction(onShowSettings) },
+            saveAction = saveAction,
+        )
         Spacer(Modifier.height(12.dp))
-        ReaderMenuCard(colors) {
-            Column {
-                ReaderSocialMenuItem("Highlights", colors, onShowHighlights)
-            }
-        }
+        ReaderChapterActionsCard(colors, onShowContents, onShowHighlights)
         Spacer(Modifier.height(24.dp))
         ReaderProgressCard(colors, progressControls)
     }
 }
 
 @Composable
-private fun ReaderMenuCard(
+internal fun ReaderMenuCard(
     colors: ReaderColors,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = colors.controls,
         contentColor = colors.text,
@@ -82,11 +100,12 @@ private fun ReaderMenuCard(
 internal fun ReaderNavigationCard(
     colors: ReaderColors,
     onBack: () -> Unit,
-    onShowContents: () -> Unit,
-    onShowSettings: () -> Unit,
+    onBookActions: () -> Unit,
+    settingsAction: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
     saveAction: @Composable () -> Unit,
 ) {
-    ReaderMenuCard(colors) {
+    ReaderMenuCard(colors, modifier) {
         Row(
             Modifier.fillMaxWidth().padding(14.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -98,18 +117,28 @@ internal fun ReaderNavigationCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                SecondaryButton(onClick = onShowContents, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Contents")
-                }
-                SecondaryButton(
-                    onClick = onShowSettings,
-                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Reader settings" },
+                settingsAction()
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Aa", fontWeight = FontWeight.SemiBold)
+                    Box(Modifier.weight(1f, fill = false)) { saveAction() }
+                    FilledTonalIconButton(onClick = onBookActions, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Book actions")
+                    }
                 }
-                saveAction()
             }
         }
+    }
+}
+
+@Composable
+internal fun ReaderDisplaySettingsAction(onClick: () -> Unit) {
+    SecondaryButton(
+        onClick = onClick,
+        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Reader settings" },
+    ) {
+        Text("Aa", fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -121,7 +150,22 @@ internal fun ReaderSaveAction(isSaved: Boolean, onToggleSaved: () -> Unit) {
 }
 
 @Composable
-private fun ReaderSocialMenuItem(label: String, colors: ReaderColors, onClick: () -> Unit) {
+internal fun ReaderChapterActionsCard(
+    colors: ReaderColors,
+    onShowContents: () -> Unit,
+    onShowHighlights: () -> Unit,
+) {
+    ReaderMenuCard(colors) {
+        Column {
+            ReaderChapterAction("Contents", colors, onShowContents)
+            HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = colors.track)
+            ReaderChapterAction("Highlights", colors, onShowHighlights)
+        }
+    }
+}
+
+@Composable
+private fun ReaderChapterAction(label: String, colors: ReaderColors, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
@@ -163,22 +207,20 @@ internal fun ReaderBottomNavigationMenu(selected: BookshelfTab, colors: ReaderCo
 internal fun ReaderHeader(
     detail: eu.decentnewsroom.bookshelf.domain.BookDetail, isSaved: Boolean,
     colors: ReaderColors,
-    onBack: () -> Unit, onToggleSaved: () -> Unit, onShowContents: () -> Unit, onShowSettings: () -> Unit,
+    onBack: () -> Unit, onToggleSaved: () -> Unit, onBookActions: () -> Unit,
+    onShowContents: () -> Unit, onShowSettings: () -> Unit, onShowHighlights: () -> Unit,
     showBookListTip: Boolean, onBookListTipDismissed: () -> Unit,
     progressControls: @Composable () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            ReaderNavigationCard(colors, onBack, onShowContents, onShowSettings) {
-                OnboardingTooltip(
-                    visible = showBookListTip,
-                    text = "Save adds this book to your personal My Books list. Remove takes it out again.",
-                    onDismissed = onBookListTipDismissed,
-                ) {
-                    ReaderSaveAction(isSaved, onToggleSaved)
-                }
+        ReaderControlCards(colors, onBack, onBookActions, onShowContents, onShowSettings, onShowHighlights, progressControls) {
+            OnboardingTooltip(
+                visible = showBookListTip,
+                text = "Save adds this book to your personal My Books list. Remove takes it out again.",
+                onDismissed = onBookListTipDismissed,
+            ) {
+                ReaderSaveAction(isSaved, onToggleSaved)
             }
-            ReaderProgressCard(colors, progressControls)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             BookCover(

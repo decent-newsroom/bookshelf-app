@@ -3,7 +3,7 @@
     <string name="tutorial_example_label">Example</string>
     <string name="tutorial_example_accessibility">Example, illustration only. %1$s</string>
     <string name="tutorial_example_open_and_read">A book card for The Lantern Path and a short passage from its first chapter.</string>
-    <string name="tutorial_example_reader_controls">Reader controls with Contents, Aa, and Save, followed by a chapter list with the current chapter selected.</string>
+    <string name="tutorial_example_reader_controls">Reader navigation with Back, Aa, Save, and Book actions. Contents appears above Highlights in the next card. The chapter list shows the current chapter selected.</string>
     <string name="tutorial_example_reading_comfort">Reader settings with font size, line height, theme, and text alignment choices above a sample passage.</string>
     <string name="tutorial_example_search_books">A book search with a sample query and Search book contents turned off.</string>
     <string name="tutorial_example_search_chapters">A chapter-text search with a sample phrase and Search book contents turned on.</string>
@@ -13,6 +13,11 @@
     <string name="tutorial_example_prepare_book">A saved book with chapters available after being loaded online. Saving alone does not download chapters.</string>
     <string name="tutorial_example_check_offline">Contents showing two available chapters and one chapter marked Not saved on this device.</string>
     <string name="tutorial_example_restore_downloads">Storage settings with only Offline reading cache selected and Clear selected caches. Clearing removes stored book content.</string>
+    <string name="tutorial_example_start_listening">A card for The Lantern Path marked Audiobook with three chapters.</string>
+    <string name="tutorial_example_choose_auto_play">Playback settings with 1.0× speed selected and Auto-play next chapter turned on.</string>
+    <string name="tutorial_example_download_audiobook">Offline listening with a Download audiobook button.</string>
+    <string name="tutorial_example_offline_listening">Offline listening</string>
+    <string name="tutorial_example_download_action">Download audiobook</string>
     <string name="tutorial_example_create_highlight">A short passage with one sentence highlighted, showing the result of creating a private highlight.</string>
     <string name="tutorial_example_revisit_highlights">A private saved highlight with Open passage, Publish, and Delete actions.</string>
     <string name="tutorial_example_share_highlight">A highlight publication form with the quoted passage, an optional comment, and Publish highlight. Publication shares it publicly.</string>

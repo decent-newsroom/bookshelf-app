@@ -9,9 +9,9 @@ class TutorialCatalogTest {
     @Test
     fun everyStepHasExactlyOneBundledExample() {
         val tutorials = TutorialCatalog.topics.map(TutorialCatalog::get)
-        assertEquals(8, tutorials.size)
+        assertEquals(9, tutorials.size)
         val steps = tutorials.flatMap { it.steps }
-        assertEquals(22, steps.size)
+        assertEquals(25, steps.size)
         tutorials.forEach { tutorial ->
             assertEquals(tutorial.steps.size, tutorial.steps.map { it.id }.distinct().size)
         }

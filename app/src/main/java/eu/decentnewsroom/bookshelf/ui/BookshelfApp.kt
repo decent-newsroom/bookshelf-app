@@ -238,6 +238,8 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                         val coordinate = selectedBook.summary.coordinate
                         AudiobookScreen(
                             detail = selectedBook,
+                            colors = state.readerPreferences.theme.readerColors,
+                            isSaved = coordinate in state.savedCoordinates,
                             initialChapterIndex = state.readerInitialChapterIndex,
                             playback = viewModel.audiobookPlayback,
                             download = audioDownloads[coordinate],
@@ -245,6 +247,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             isOnline = state.isOnline,
                             isRefreshingPlaylist = state.isRefreshingAudiobook,
                             onBack = viewModel::closeBook,
+                            onToggleSaved = { viewModel.toggleSaved(selectedBook.summary) },
                             onBookActions = { viewModel.showBookActions(selectedBook.summary) },
                             onDownload = { startAudioDownload(selectedBook) },
                             onRetryDownload = { viewModel.retryAudiobookDownload(coordinate) },
@@ -268,6 +271,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             onBack = viewModel::closeBook,
                             onTabSelected = viewModel::selectTab,
                             onToggleSaved = { viewModel.toggleSaved(selectedBook.summary) },
+                            onBookActions = { viewModel.showBookActions(selectedBook.summary) },
                             onReaderObservation = { book, observation, persist ->
                                 viewModel.observeReaderProgress(state.readerOpenRequestId, book, observation, persist)
                             },
@@ -366,6 +370,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             LaunchedEffect(settingsViewModel) { settingsViewModel.refreshStats() }
                             SettingsScreen(
                                 state = settingsState,
+                                audiobookPlayback = viewModel.audiobookPlayback,
                                 actions = SettingsActions(
                                     setFontSize = settingsViewModel::setFontSize,
                                     setLineHeight = settingsViewModel::setLineHeight,
@@ -409,6 +414,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                                         TutorialDestination.Home -> viewModel.returnHome()
                                         TutorialDestination.Search -> viewModel.openSearch()
                                         TutorialDestination.MyBooks -> viewModel.selectTab(BookshelfTab.MyBooks)
+                                        TutorialDestination.Audiobooks -> viewModel.selectTab(BookshelfTab.Audiobooks)
                                         TutorialDestination.Storage,
                                         TutorialDestination.ReadingProgress,
                                         TutorialDestination.Account -> Unit // Handled inside SettingsScreen.

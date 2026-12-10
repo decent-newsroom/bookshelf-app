@@ -7,30 +7,36 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-- Update the Zapstore listing.
+## [v0.2.2]
 
-## v0.2.1
+- Update the Zapstore listing.
+- Make versioned changelog headings readable by Zapstore so publications include release notes.
+- Use the same controls at the top of a book and in the reading menu. Contents appears above Highlights in one card, and the three-dot menu beside Save or Remove opens the existing book actions.
+- Bring reader-style Back, Save or Remove, and book actions to audiobooks. Keep chapter selection in the inline chapter list and remove the Audiobook label beside Back.
+- Move audiobook speed and auto-play into the Playback settings panel, opened with the speedometer icon, and add a Playback page in Settings. Bookshelf remembers both choices across titles and app restarts.
+- Add an offline audiobook tutorial for finding titles, playing chapters, and listening to downloads.
+
+## [v0.2.1]
 
 - Keep audiobook playback controls visible while scrolling and use icons for offline actions, with a themed button for downloading.
 - Show the saved listening position, progress bar, and finished status on audiobook download cards.
 - Show download counts inside audiobook cards and move removal to a trash icon on each card.
 
-## v0.2.0
+## [v0.2.0]
 
 - Add an Audiobooks tab for offline listening and download management, and use icons for Home, My Books, Audiobooks, and Settings.
 - Dim the book and pause reader scrolling while the tap-to-show menu is open. Tap the dimmed area to close the menu and resume reading.
 - Add audiobook playlists from Nostr media tags, with chapter narrators and durations, background playback, listening bookmarks, and on-demand downloads for offline listening.
 - Exclude directly contained publication indexes from More like this, including other revisions of those indexes and previously cached recommendations.
 
-C:\Users\Public\Android\bookshelf\keystores\bookshelf-release.jks
-## v0.1.28
+## [v0.1.28]
 
 - Add Refresh downloaded copy to saved-book actions. Fetch current book, nested-index, and chapter revisions by coordinate, update saved metadata and rendered offline content, and recover the existing bookmark. Keep the previous download when a refresh is incomplete, fails, or would replace it with older content; require an internet connection.
 - Load nested kind-30040 publication indexes with mixed chapter/index children in publisher order.
 - Show hierarchical Contents and titled Books/Parts/Acts story breaks, preserve occurrence-aware bookmarks and offline structure, and recursively broadcast original signed descendants. Bound cycles and expansion, retain readable partial branches, and prevent incomplete structure or bodies from claiming complete reading progress.
 
 
-## v0.1.27
+## [v0.1.27]
 
 - Add Clear pending beside Retry now in Settings > Storage & Offline to mark pending highlights and reviews as delivered, clear their delivery errors/counts, and stop retries while retaining signed events. Preserve unreadable review queues instead of treating them as empty.
 - Make the reader's highlight action jump immediately to the chapter containing the saved passage instead of animating through the book, and label it "Jump to passage".
@@ -66,7 +72,7 @@ C:\Users\Public\Android\bookshelf\keystores\bookshelf-release.jks
 - Keep scrolling publication windows fixed at three seconds, request signer interaction only through explicit actions when background permission is unavailable, and preserve reading state when caches are cleared.
 
 
-## v0.1.26
+## [v0.1.26]
 
 - Hide the More like this Retry button when the book edition is not indexed for recommendations.
 - Fit the opening cover card to the artwork's proportions and fill it edge to edge, preventing the fallback background from peeking around the image.
@@ -91,7 +97,7 @@ C:\Users\Public\Android\bookshelf\keystores\bookshelf-release.jks
 - Include profile aggregator alongside the current read relays, to improve publisher and reviewer profile lookup.
 
 
-## v0.1.25
+## [v0.1.25]
 
 - Let signed-in readers edit their own book rating and written review from Community ratings. Prefill the composer from their current review, save the signed revision to the durable review outbox, and show the updated rating from the local cache.
 - Show cached community ratings immediately, refresh them in the background when online, and replace older revisions by the newest `kind:pubkey:d` event in both the list and rating cache. Compact old cached revisions locally in the background at app startup, including offline.
@@ -100,7 +106,7 @@ C:\Users\Public\Android\bookshelf\keystores\bookshelf-release.jks
 - Keep validated online/offline status stable while Android hands the default network between Wi-Fi, cellular, and VPN transports.
 
 
-## v0.1.24
+## [v0.1.24]
 
 - Improve reader resume precision by persisting the in-chapter pixel offset, and make fresh reading progress start at 0% instead of counting the first chapter as complete.
 - Move the Reading & Display preview beneath its controls, give it a theme-aware border, and add text alignment to the in-reader controls.
@@ -113,50 +119,46 @@ C:\Users\Public\Android\bookshelf\keystores\bookshelf-release.jks
 - Publish highlights with NIP-22 root tags for their kind `30040` book index and parent tags for the kind `30041` chapter containing the quote.
 
 
-## v0.1.23
+## [v0.1.23]
 
 - Treat relay duplicate acknowledgements as successful immutable-highlight delivery so retries can complete.
 - Change Settings behavior, so Back gesture from details navigates to main settings list.
 
 
-## v0.1.22
+## [v0.1.22]
 
 - Align Settings headers with the main app content and use the edge Back gesture to return Home.
 - Improve highlights context menu.
 
 
-## v0.1.21
+## [v0.1.21]
 
 - Reorganize Settings into dedicated Reading, Account, Sources, Relays, Storage, and About screens.
 - Add persistent reader font and paragraph alignment controls with a live preview.
 - Show pending publications, offline state, and safe cache actions alongside the existing account and relay configuration.
 
 
-## v0.1.20
+## [v0.1.20]
 
 - Highlights
 - Add validated-offline rating reads, durable locally saved review delivery, optional local Citrine publication, and automatic deferred relay synchronization.
 - Resolve cached and refreshed Nostr author profiles in community review details, displaying reviewer names when available.
-
-
-## v0.1.20
-
 - Look up verified reviews for library cards and full books exclusively through interoperable `a`/`A` publication-address tags; publication emits its namespaced `d` convention plus companion `k=30040` and publication-author `p` tags.
 
 
-## v0.1.19
+## [v0.1.19]
 
 - Clarify Mercury book-opening APIs by naming the resolved-index operation `openBook`.
 - Keep zero-chapter kind `30040` publication indexes discoverable as library cards, label them as full text unavailable, and prevent them from opening the reader.
 - Publish and read rating events using each publication index's declared type for the namespaced d target and m tag, defaulting to `book` when unset.
 
 
-## v0.1.18
+## [v0.1.18]
 
 - Accept pasted NIP-19 publication `naddr` references in Search, resolve their exact coordinates through secure relay hints and configured read relays, and retain the API fallback.
 
 
-## v0.1.17
+## [v0.1.17]
 
 - Expose transient community-rating summaries on book summaries, hydrated through the dedicated ratings repository.
 - Add verified R1 book-rating parsing, aggregation, Quartz relay reads, and the Community ratings details flow.
@@ -165,7 +167,7 @@ C:\Users\Public\Android\bookshelf\keystores\bookshelf-release.jks
 - Show rating-cache size, event count, and last successful sync in Settings, with an independent safe clear action.
 
 
-## v0.1.16
+## [v0.1.16]
 
 - Display the current app version beneath the Settings sections.
 - Open books by tapping the card and show My Books, publication details, and configured local-relay actions on long press.
@@ -174,14 +176,14 @@ C:\Users\Public\Android\bookshelf\keystores\bookshelf-release.jks
 - Replace the deprecated plain-tooltip position provider with the positioned Material 3 tooltip API.
 
 
-## v0.1.15
+## [v0.1.15]
 
 - Move bookshelf synchronization actions from Account to the Relays Settings section.
 - Confirm when the optional local relay is saved or disabled from Settings.
 - Add persistent contextual tooltips for saving books to My Books and revealing reader navigation and settings menus by tapping the reading view.
 
 
-## v0.1.14
+## [v0.1.14]
 
 - Make the system Back gesture return every non-Home page to Home, including cancelling a pending book open.
 - Reorganize Settings into collapsible Appearance, Account, Relays, and Cache sections, including read-only NIP-65 relay visibility and an optional local Citrine relay.
@@ -189,20 +191,20 @@ C:\Users\Public\Android\bookshelf\keystores\bookshelf-release.jks
 - Make Sepia the default theme for new reader preferences.
 
 
-## v0.1.13
+## [v0.1.13]
 
 - Discover verified NIP-65 user relay lists and route reads and directory publishing to the account's read and write relays.
 - Migrate directory, profile, and known-relay publication-index traffic to Quartz's shared Nostr relay client.
 - Show relay-specific directory sync outcomes and bounded rejection reasons instead of a generic no-acceptance error.
 - Move persistent chapter retrieval to Quartz relay subscriptions, preserving relay hints and Mercury fallback.
 
-## v0.1.12
+## [v0.1.12]
 
 - Add a Home **Continue reading** card for the most recently opened saved book, including durable chapter progress and resume behavior.
 - Fix signed local bookshelf directories being rejected before publication because their required publish-only metadata was compared as an editable collection tag.
 - Add an explicit, retryable **Sync to relays** action for publishing the current local My Books directory after signer or relay failures, while retaining a separate pull action.
 
-## v0.1.11
+## [v0.1.11]
 
 - Open saved independently published books from their resolved kind `30040` index, including its chapter relay hints, when Mercury does not mirror that index event.
 - Show book-opening errors on the My Books screen instead of silently returning to the saved-books list.

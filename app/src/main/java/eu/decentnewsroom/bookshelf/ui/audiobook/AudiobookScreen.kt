@@ -24,19 +24,17 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -58,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,13 +75,18 @@ import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.domain.BookDetail
 import eu.decentnewsroom.bookshelf.playback.AudiobookPlayback
 import eu.decentnewsroom.bookshelf.ui.books.BookCover
-import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
+import eu.decentnewsroom.bookshelf.ui.reader.ReaderMenuCard
+import eu.decentnewsroom.bookshelf.ui.reader.ReaderNavigationCard
+import eu.decentnewsroom.bookshelf.ui.reader.ReaderSaveAction
+import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 import java.util.Locale
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AudiobookScreen(
     detail: BookDetail,
+    colors: ReaderColors,
+    isSaved: Boolean,
     initialChapterIndex: Int?,
     playback: AudiobookPlayback,
     download: AudiobookDownloadStatus?,
@@ -90,6 +94,7 @@ internal fun AudiobookScreen(
     isOnline: Boolean,
     isRefreshingPlaylist: Boolean,
     onBack: () -> Unit,
+    onToggleSaved: () -> Unit,
     onBookActions: () -> Unit,
     onDownload: () -> Unit,
     onRetryDownload: () -> Unit,
@@ -98,6 +103,7 @@ internal fun AudiobookScreen(
     onRefreshPlaylist: () -> Unit,
 ) {
     val player by playback.state.collectAsStateWithLifecycle()
+    var showPlaybackSettings by rememberSaveable { mutableStateOf(false) }
     val controlsActive = remember(detail, player.activeBook) {
         val active = player.activeBook
         active != null && active.summary.id == detail.summary.id && active.summary.coordinate == detail.summary.coordinate &&
@@ -137,17 +143,34 @@ internal fun AudiobookScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    if (showPlaybackSettings) {
+        PlaybackSettingsSheet(
+            speed = player.speed,
+            autoPlay = player.autoPlay,
+            onSpeedChanged = playback::setSpeed,
+            onAutoPlayChanged = playback::setAutoPlay,
+            onDismiss = { showPlaybackSettings = false },
+        )
+    }
+
+    Column(Modifier.fillMaxSize().background(colors.background)) {
+        ReaderNavigationCard(
+            colors = colors,
+            onBack = onBack,
+            onBookActions = onBookActions,
+            settingsAction = {
+                FilledTonalIconButton(
+                    onClick = { showPlaybackSettings = true },
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(Icons.Filled.Speed, contentDescription = "Playback settings")
+                }
+            },
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
         ) {
-            BackCloseButton(onClick = onBack)
-            Text("Audiobook", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleMedium)
-            IconButton(onClick = onBookActions) {
-                Icon(Icons.Default.MoreVert, contentDescription = "Book actions")
-            }
+            ReaderSaveAction(isSaved, onToggleSaved)
         }
+
         BoxWithConstraints(Modifier.weight(1f)) {
             val playerMaxHeight = maxHeight * 0.65f
             LazyColumn(
@@ -177,10 +200,11 @@ internal fun AudiobookScreen(
                     stickyHeader(key = "audiobook-player") {
                         Box(
                             Modifier.fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.background)
+                                .background(colors.background)
                                 .padding(vertical = 4.dp),
                         ) {
                             AudiobookControls(
+                                colors = colors,
                                 chapter = current,
                                 title = chapterTitle(detail.summary.title, current.title),
                                 positionMs = positionMs,
@@ -188,7 +212,6 @@ internal fun AudiobookScreen(
                                 isPlaying = controlsActive && player.playWhenReady,
                                 isBuffering = controlsActive && player.isBuffering,
                                 isEnded = controlsActive && player.isEnded,
-                                speed = player.speed,
                                 canToggle = canToggle,
                                 canSeek = controlsActive && player.canSeek && currentPlayable,
                                 previousEnabled = controlsActive && currentIndex > 0,
@@ -208,7 +231,6 @@ internal fun AudiobookScreen(
                                 onSkip = playback::skipBy,
                                 onPrevious = playback::previous,
                                 onNext = playback::next,
-                                onSpeed = playback::setSpeed,
                                 modifier = Modifier.heightIn(max = playerMaxHeight),
                             )
                         }
@@ -238,11 +260,12 @@ internal fun AudiobookScreen(
                 }
                 item {
                     Text("Chapters", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    if (tracks.isEmpty()) {
-                        Text("No playable audio is available for this audiobook.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else if (detail.truncated || !detail.summary.sectionStreamKnown) {
-                        Text("Some chapters could not be loaded.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val message = when {
+                        tracks.isEmpty() -> "No playable audio is available for this audiobook."
+                        detail.truncated || !detail.summary.sectionStreamKnown -> "Some chapters could not be loaded."
+                        else -> null
                     }
+                    message?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 items(detail.chapters, key = { it.occurrenceKey }) { chapter ->
                     val local = chapter.occurrenceKey in downloadedKeys
@@ -262,6 +285,7 @@ internal fun AudiobookScreen(
 
 @Composable
 private fun AudiobookControls(
+    colors: ReaderColors,
     chapter: BookChapter,
     title: String,
     positionMs: Long,
@@ -269,7 +293,6 @@ private fun AudiobookControls(
     isPlaying: Boolean,
     isBuffering: Boolean,
     isEnded: Boolean,
-    speed: Float,
     canToggle: Boolean,
     canSeek: Boolean,
     previousEnabled: Boolean,
@@ -279,21 +302,15 @@ private fun AudiobookControls(
     onSkip: (Long) -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
-    onSpeed: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isSeeking by remember(chapter.occurrenceKey) { mutableStateOf(false) }
     var seekFraction by remember(chapter.occurrenceKey) { mutableFloatStateOf(0f) }
     val duration = durationMs?.takeIf { it > 0 }
     val displayPosition = if (isSeeking && duration != null) (seekFraction * duration).toLong() else positionMs
-    var speedMenu by remember { mutableStateOf(false) }
 
-    Surface(
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    ReaderMenuCard(colors, modifier) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             chapter.audio?.narrator?.let {
                 Text("Read by $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -344,17 +361,6 @@ private fun AudiobookControls(
                 }
                 PlaybackControl(Icons.Default.FastForward, "Forward 15 seconds", canSeek) { onSkip(15_000) }
                 PlaybackControl(Icons.Default.SkipNext, "Next chapter", nextEnabled, onNext)
-            }
-            Box(Modifier.align(Alignment.CenterHorizontally)) {
-                TextButton(onClick = { speedMenu = true }) { Text("${speed}× speed") }
-                DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
-                    listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { option ->
-                        DropdownMenuItem(text = { Text("${option}×") }, onClick = {
-                            onSpeed(option)
-                            speedMenu = false
-                        })
-                    }
-                }
             }
         }
     }
@@ -468,7 +474,7 @@ private fun AudiobookDownloadPanel(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OfflineAction(
+internal fun OfflineAction(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,

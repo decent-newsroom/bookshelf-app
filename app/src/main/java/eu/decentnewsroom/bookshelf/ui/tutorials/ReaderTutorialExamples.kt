@@ -17,7 +17,9 @@ import eu.decentnewsroom.bookshelf.data.reading.TrackedBook
 import eu.decentnewsroom.bookshelf.ui.ContinueReadingBook
 import eu.decentnewsroom.bookshelf.ui.books.BookCard
 import eu.decentnewsroom.bookshelf.ui.home.ContinueReadingCard
+import eu.decentnewsroom.bookshelf.ui.reader.ReaderChapterActionsCard
 import eu.decentnewsroom.bookshelf.ui.reader.ReaderContentsItem
+import eu.decentnewsroom.bookshelf.ui.reader.ReaderDisplaySettingsAction
 import eu.decentnewsroom.bookshelf.ui.reader.ReaderNavigationCard
 import eu.decentnewsroom.bookshelf.ui.reader.ReaderProgressControls
 import eu.decentnewsroom.bookshelf.ui.reader.ReaderSaveAction
@@ -44,7 +46,10 @@ internal fun ReaderTutorialExample(example: TutorialExample) {
                 Text(TutorialSamples.passage(), style = readerTextStyle(preferences), color = colors.text)
             }
             TutorialExample.ReaderControls -> {
-                ReaderNavigationCard(colors, {}, {}, {}) { ReaderSaveAction(false, {}) }
+                ReaderNavigationCard(colors, {}, {}, settingsAction = { ReaderDisplaySettingsAction {} }) {
+                    ReaderSaveAction(false, {})
+                }
+                ReaderChapterActionsCard(colors, {}, onShowHighlights = {})
                 TutorialContents()
             }
             TutorialExample.ReadingComfort -> {
@@ -52,7 +57,9 @@ internal fun ReaderTutorialExample(example: TutorialExample) {
                 ReaderSettingsControls(preferences, {}, {}, {}, {})
             }
             TutorialExample.SaveBook ->
-                ReaderNavigationCard(colors, {}, {}, {}) { ReaderSaveAction(false, {}) }
+                ReaderNavigationCard(colors, {}, {}, settingsAction = { ReaderDisplaySettingsAction {} }) {
+                    ReaderSaveAction(false, {})
+                }
             TutorialExample.ResumeReading -> ContinueReadingCard(
                 ContinueReadingBook(book, progress), onOpen = {}, onLongPress = {},
                 modifier = Modifier.fillMaxWidth(),

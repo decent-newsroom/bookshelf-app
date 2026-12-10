@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import eu.decentnewsroom.bookshelf.AppGraph
 import eu.decentnewsroom.bookshelf.BuildConfig
 import eu.decentnewsroom.bookshelf.R
@@ -71,6 +73,8 @@ import eu.decentnewsroom.bookshelf.data.reader.ParagraphAlignment
 import eu.decentnewsroom.bookshelf.data.reader.ReaderFont
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPreferences
 import eu.decentnewsroom.bookshelf.data.reader.ReaderTheme
+import eu.decentnewsroom.bookshelf.playback.AudiobookPlayback
+import eu.decentnewsroom.bookshelf.ui.audiobook.PlaybackSettingsControls
 import eu.decentnewsroom.bookshelf.ui.reader.readerTextStyle
 import eu.decentnewsroom.bookshelf.ui.tutorials.TutorialCatalog
 import eu.decentnewsroom.bookshelf.ui.tutorials.TutorialDestination
@@ -120,12 +124,13 @@ data class SettingsActions(
     val setReadingPrivacy: (Boolean?, Boolean?, Set<String>) -> Unit = { _, _, _ -> },
 )
 
-private enum class SettingsSection { Index, Reading, ReadingProgress, Tutorials, Account, Sources, Relays, Storage, About }
+private enum class SettingsSection { Index, Reading, Playback, ReadingProgress, Tutorials, Account, Sources, Relays, Storage, About }
 
 @Composable
 fun SettingsScreen(
     state: SettingsUiState,
     actions: SettingsActions,
+    audiobookPlayback: AudiobookPlayback,
     account: AccountSettingsState,
     accountActions: AccountSettingsActions,
     onBackFromSettings: () -> Unit,
@@ -152,7 +157,8 @@ fun SettingsScreen(
                     TutorialDestination.Account -> section = SettingsSection.Account
                     TutorialDestination.Home,
                     TutorialDestination.Search,
-                    TutorialDestination.MyBooks -> onTutorialDestination(destination)
+                    TutorialDestination.MyBooks,
+                    TutorialDestination.Audiobooks -> onTutorialDestination(destination)
                 }
             },
         )
@@ -164,6 +170,7 @@ fun SettingsScreen(
                     when (section) {
                         SettingsSection.Index -> SettingsIndex(state, account) { section = it }
                         SettingsSection.Reading -> ReadingSettings(state, actions)
+                        SettingsSection.Playback -> PlaybackSettings(audiobookPlayback)
                         SettingsSection.ReadingProgress -> ReadingProgressSettings(
                             state, actions, account, onRetryReading,
                             onOpenTrackingTutorial = {
@@ -217,6 +224,7 @@ private fun SettingsIndex(state: SettingsUiState, account: AccountSettingsState,
             onClick = { navigate(SettingsSection.Reading) },
         )
     }
+    item { IndexRow(Icons.Filled.Headphones, "Playback", "Playback speed · Auto-play next chapter") { navigate(SettingsSection.Playback) } }
     item { IndexRow(Icons.Outlined.Book, "Reading progress & privacy", "Track progress · Reading lists · Sharing") { navigate(SettingsSection.ReadingProgress) } }
     item { IndexRow(Icons.Outlined.AccountCircle, "Account & Sync", account.profileName ?: if (account.pubkey == null) "Not connected" else account.pubkey.take(12) + "…") { navigate(SettingsSection.Account) } }
     item { IndexRow(Icons.Outlined.Search, "Discovery Sources", "${state.chapterSources.size} chapter relays") { navigate(SettingsSection.Sources) } }
@@ -514,6 +522,19 @@ private fun RelaySettings(state: SettingsUiState, account: AccountSettingsState,
     detail("Read", account.userReadRelays.joinToString("\n").ifEmpty { "No account read relays loaded" })
     detail("Write", account.userWriteRelays.joinToString("\n").ifEmpty { "No account write relays loaded" })
     item { if (!state.isOnline) Text("Offline: remote relay work is paused; local configuration remains available.") }
+}
+
+@Composable
+private fun PlaybackSettings(playback: AudiobookPlayback) = SettingsScaffold("Playback") {
+    item {
+        val player by playback.state.collectAsStateWithLifecycle()
+        PlaybackSettingsControls(
+            speed = player.speed,
+            autoPlay = player.autoPlay,
+            onSpeedChanged = playback::setSpeed,
+            onAutoPlayChanged = playback::setAutoPlay,
+        )
+    }
 }
 
 @Composable

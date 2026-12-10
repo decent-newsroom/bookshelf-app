@@ -4,7 +4,7 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import eu.decentnewsroom.bookshelf.R
 
-enum class TutorialDestination { Home, Search, MyBooks, Storage, ReadingProgress, Account }
+enum class TutorialDestination { Home, Search, MyBooks, Storage, Audiobooks, ReadingProgress, Account }
 
 val TutorialTopic.destination: TutorialDestination
     get() = when (this) {
@@ -12,6 +12,7 @@ val TutorialTopic.destination: TutorialDestination
         TutorialTopic.Search -> TutorialDestination.Search
         TutorialTopic.SaveAndResume -> TutorialDestination.MyBooks
         TutorialTopic.OfflineReading -> TutorialDestination.Storage
+        TutorialTopic.ListenToAudiobooks -> TutorialDestination.Audiobooks
         TutorialTopic.TrackingProgress -> TutorialDestination.ReadingProgress
         TutorialTopic.ConnectAccount -> TutorialDestination.Account
     }
@@ -22,6 +23,7 @@ val TutorialTopic.actionLabelRes: Int
         TutorialDestination.Search -> R.string.tutorial_action_search
         TutorialDestination.MyBooks -> R.string.tutorial_action_my_books
         TutorialDestination.Storage -> R.string.tutorial_action_storage
+        TutorialDestination.Audiobooks -> R.string.tutorial_action_audiobooks
         TutorialDestination.ReadingProgress -> R.string.tutorial_action_tracking
         TutorialDestination.Account -> R.string.tutorial_action_account
     }
@@ -50,6 +52,11 @@ enum class TutorialTopic(
         id = "offline_reading",
         titleRes = R.string.tutorial_topic_offline_reading_title,
         summaryRes = R.string.tutorial_topic_offline_reading_summary,
+    ),
+    ListenToAudiobooks(
+        id = "listen_to_audiobooks",
+        titleRes = R.string.tutorial_topic_listen_to_audiobooks_title,
+        summaryRes = R.string.tutorial_topic_listen_to_audiobooks_summary,
     ),
     Highlights(
         id = "highlights",
@@ -101,7 +108,7 @@ data class Tutorial(
 object TutorialCatalog {
     val topics: List<TutorialTopic> = TutorialTopic.entries
 
-    // Approved copy is bundled in localized resources; topic and step IDs remain stable.
+    // Copy is bundled in localized resources. Topic and step IDs remain stable.
     private val tutorials: Map<TutorialTopic, Tutorial> = mapOf(
         TutorialTopic.GettingStarted to Tutorial(
             topic = TutorialTopic.GettingStarted,
@@ -186,6 +193,29 @@ object TutorialCatalog {
                     titleRes = R.string.tutorial_offline_reading_restore_downloads_title,
                     bodyRes = R.string.tutorial_offline_reading_restore_downloads_body,
                     example = TutorialExample.RestoreDownloads,
+                ),
+            ),
+        ),
+        TutorialTopic.ListenToAudiobooks to Tutorial(
+            topic = TutorialTopic.ListenToAudiobooks,
+            steps = listOf(
+                TutorialStep(
+                    id = "start_listening",
+                    titleRes = R.string.tutorial_listen_to_audiobooks_start_listening_title,
+                    bodyRes = R.string.tutorial_listen_to_audiobooks_start_listening_body,
+                    example = TutorialExample.StartListening,
+                ),
+                TutorialStep(
+                    id = "choose_auto_play",
+                    titleRes = R.string.tutorial_listen_to_audiobooks_choose_auto_play_title,
+                    bodyRes = R.string.tutorial_listen_to_audiobooks_choose_auto_play_body,
+                    example = TutorialExample.ChooseAutoPlay,
+                ),
+                TutorialStep(
+                    id = "download_audiobook",
+                    titleRes = R.string.tutorial_listen_to_audiobooks_download_audiobook_title,
+                    bodyRes = R.string.tutorial_listen_to_audiobooks_download_audiobook_body,
+                    example = TutorialExample.DownloadAudiobook,
                 ),
             ),
         ),

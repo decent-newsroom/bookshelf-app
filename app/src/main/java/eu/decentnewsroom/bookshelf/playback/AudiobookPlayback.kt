@@ -41,6 +41,7 @@ data class AudiobookPlaybackState(
     val isEnded: Boolean = false,
     val canSeek: Boolean = false,
     val speed: Float = 1f,
+    val autoPlay: Boolean = true,
     val error: String? = null,
 )
 
@@ -49,9 +50,15 @@ data class AudiobookPlaybackState(
 class AudiobookPlayback(context: Context) {
     private val appContext = context.applicationContext
     private val resume = AudiobookResumeStore(appContext)
+    private val preferences = appContext.getSharedPreferences("bookshelf_audiobook_preferences", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val main = Handler(Looper.getMainLooper())
-    private val mutableState = MutableStateFlow(AudiobookPlaybackState())
+    private val mutableState = MutableStateFlow(
+        AudiobookPlaybackState(
+            speed = preferences.getFloat(SPEED_KEY, 1f),
+            autoPlay = preferences.getBoolean(AUTO_PLAY_KEY, true),
+        ),
+    )
     val state: StateFlow<AudiobookPlaybackState> = mutableState.asStateFlow()
     internal val listeningProgressChanges = resume.changes
 
@@ -77,18 +84,11 @@ class AudiobookPlayback(context: Context) {
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             if (queueChanging) return
-            if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && player.playbackState == Player.STATE_ENDED) {
-                val next = nextAfterOfflineQueue
-                if (next != null) {
-                    nextAfterOfflineQueue = null
-                    val detail = book ?: return
-                    if (canAccess(next)) {
-                        setQueue(detail, AudiobookSelection(next.occurrenceKey), playImmediately = true)
-                    } else {
-                        waitForInternet(AudiobookSelection(next.occurrenceKey))
-                    }
-                    return
-                }
+            if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && player.playbackState == Player.STATE_ENDED &&
+                player.playWhenReady && mutableState.value.autoPlay && nextAfterOfflineQueue != null
+            ) {
+                continueAfterOfflineQueue()
+                return
             }
             publish()
             if (events.containsAny(
@@ -163,8 +163,17 @@ class AudiobookPlayback(context: Context) {
     fun setSpeed(speed: Float) {
         if (!speed.isFinite()) return
         val selected = speed.coerceIn(0.5f, 3f)
+        if (mutableState.value.speed == selected) return
+        preferences.edit().putFloat(SPEED_KEY, selected).apply()
         mutableState.value = mutableState.value.copy(speed = selected)
         player?.setPlaybackSpeed(selected)
+    }
+
+    fun setAutoPlay(enabled: Boolean) {
+        if (mutableState.value.autoPlay == enabled) return
+        preferences.edit().putBoolean(AUTO_PLAY_KEY, enabled).apply()
+        mutableState.value = mutableState.value.copy(autoPlay = enabled)
+        player?.setPauseAtEndOfMediaItems(!enabled)
     }
 
     fun retry() = resumePlayback()
@@ -173,7 +182,9 @@ class AudiobookPlayback(context: Context) {
         val detail = book ?: return
         val exo = player
         val current = mutableState.value
-        if (current.isEnded) {
+        if (exo?.playbackState == Player.STATE_ENDED && nextAfterOfflineQueue != null) {
+            continueAfterOfflineQueue()
+        } else if (current.isEnded) {
             val first = playableTracks(detail).firstOrNull(::canAccess) ?: return
             play(detail, first.occurrenceKey, 0L)
         } else if (exo == null) {
@@ -188,6 +199,7 @@ class AudiobookPlayback(context: Context) {
     internal fun attach(servicePlayer: ExoPlayer) {
         player = servicePlayer
         servicePlayer.setPlaybackSpeed(mutableState.value.speed)
+        servicePlayer.setPauseAtEndOfMediaItems(!mutableState.value.autoPlay)
         servicePlayer.addListener(listener)
         online = AppGraph.connectivity.isOnline
         ticker = scope.launch {
@@ -208,7 +220,9 @@ class AudiobookPlayback(context: Context) {
         }
         downloadWatcher = scope.launch {
             AppGraph.audiobookDownloads.state.collect {
-                if (AppGraph.connectivity.isOnline || blockedSelection != null || book == null) return@collect
+                if (AppGraph.connectivity.isOnline || blockedSelection != null ||
+                    servicePlayer.playbackState == Player.STATE_ENDED
+                ) return@collect
                 val chapter = activeChapter() ?: return@collect
                 if (!canAccess(chapter)) waitForInternet(AudiobookSelection(chapter.occurrenceKey, servicePlayer.currentPosition))
             }
@@ -312,11 +326,19 @@ class AudiobookPlayback(context: Context) {
     }
 
     private fun switchToOfflineQueue() {
-        if (blockedSelection != null || mutableState.value.isEnded) return
+        if (blockedSelection != null || player?.playbackState == Player.STATE_ENDED) return
         val detail = book ?: return
         val chapter = activeChapter() ?: return
         val selection = AudiobookSelection(chapter.occurrenceKey, player?.currentPosition ?: 0L)
         if (canAccess(chapter)) setQueue(detail, selection, mutableState.value.playWhenReady)
+        else waitForInternet(selection)
+    }
+
+    private fun continueAfterOfflineQueue() {
+        val detail = book ?: return
+        val next = nextAfterOfflineQueue ?: return
+        val selection = AudiobookSelection(next.occurrenceKey)
+        if (canAccess(next)) setQueue(detail, selection, playImmediately = true)
         else waitForInternet(selection)
     }
 
@@ -340,21 +362,22 @@ class AudiobookPlayback(context: Context) {
         val exo = player?.takeIf { it.currentMediaItem != null }
         val chapter = activeChapter()
         val blocked = blockedSelection
-        val ended = exo?.playbackState == Player.STATE_ENDED && blocked == null
+        // A downloaded run can end while the book still has chapters ahead.
+        val queueEnded = exo?.playbackState == Player.STATE_ENDED
+        val ended = queueEnded && nextAfterOfflineQueue == null && blocked == null
         val duration = exo?.duration?.takeIf { blocked == null && it > 0L }
             ?: chapter?.audio?.durationSeconds?.times(1_000L)
         val playingPosition = exo?.currentPosition ?: mutableState.value.positionMs
-        mutableState.value = AudiobookPlaybackState(
+        mutableState.value = mutableState.value.copy(
             activeBook = detail,
             activeChapterKey = chapter?.occurrenceKey,
             positionMs = (blocked?.positionMs ?: playingPosition).coerceAtLeast(0L),
             durationMs = duration,
             isPlaying = exo?.isPlaying == true && blocked == null,
-            playWhenReady = exo?.playWhenReady == true && !ended && blocked == null,
+            playWhenReady = exo?.playWhenReady == true && !queueEnded && blocked == null,
             isBuffering = exo?.playbackState == Player.STATE_BUFFERING && blocked == null,
             isEnded = ended,
             canSeek = exo?.isCurrentMediaItemSeekable == true && blocked == null && duration != null,
-            speed = exo?.playbackParameters?.speed ?: mutableState.value.speed,
             error = error,
         )
     }
@@ -400,6 +423,8 @@ class AudiobookPlayback(context: Context) {
 
     companion object {
         const val OPEN_PLAYER_ACTION = "eu.decentnewsroom.bookshelf.OPEN_AUDIOBOOK_PLAYER"
+        private const val AUTO_PLAY_KEY = "auto_play"
+        private const val SPEED_KEY = "speed"
         private const val OFFLINE_MESSAGE = "Connect to the internet to play this chapter."
     }
 }

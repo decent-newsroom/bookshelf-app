@@ -6,10 +6,11 @@
     <string name="tutorial_action_search">Search now</string>
     <string name="tutorial_action_my_books">Open My Books</string>
     <string name="tutorial_action_storage">Check offline storage</string>
+    <string name="tutorial_action_audiobooks">Open Audiobooks</string>
     <string name="tutorial_action_tracking">Open reading progress</string>
     <string name="tutorial_action_account">Connect your account</string>
     <string name="tutorial_title">Tutorials</string>
-    <string name="tutorial_index_summary">Read, discover, highlight, and share</string>
+    <string name="tutorial_index_summary">Read, listen, highlight, and share</string>
     <string name="tutorial_tracking_help">How tracking works</string>
     <string name="tutorial_preserves_reading">Both keep your reading position and finished history.</string>
     <string name="tutorial_topic_getting_started_title">Start reading</string>
@@ -47,6 +48,14 @@
     <string name="tutorial_offline_reading_check_offline_body">Before you head out, check Contents for unavailable chapters and try reopening the book without an internet connection. If the pages you want are there, you are ready to settle in. Only stored chapters will be readable offline.</string>
     <string name="tutorial_offline_reading_restore_downloads_title">Refill your offline shelf</string>
     <string name="tutorial_offline_reading_restore_downloads_body">Clearing the Offline reading cache in Settings &gt; Storage &amp; Offline removes stored book content. Your saved-book list and reading position remain.\n\nOpen your saved books online again before relying on them offline.</string>
+    <string name="tutorial_topic_listen_to_audiobooks_title">Listen to audiobooks</string>
+    <string name="tutorial_topic_listen_to_audiobooks_summary">Find an audiobook, choose how chapters play, and download it for offline listening.</string>
+    <string name="tutorial_listen_to_audiobooks_start_listening_title">Start listening</string>
+    <string name="tutorial_listen_to_audiobooks_start_listening_body">Browse Home or use Search to find a title marked Audiobook. Open it and tap Play. To jump to another chapter, scroll to Chapters and tap an available chapter.\n\nBookshelf remembers where you stopped on this device.</string>
+    <string name="tutorial_listen_to_audiobooks_choose_auto_play_title">Set your playback preferences</string>
+    <string name="tutorial_listen_to_audiobooks_choose_auto_play_body">Tap the speedometer at the top of the audiobook to open Playback settings. Choose a speed and leave Auto-play next chapter on to keep listening when a chapter ends. Turn it off to pause after each chapter.\n\nYou can also find these controls in Settings &gt; Playback. Bookshelf remembers both choices across audiobooks.</string>
+    <string name="tutorial_listen_to_audiobooks_download_audiobook_title">Take an audiobook offline</string>
+    <string name="tutorial_listen_to_audiobooks_download_audiobook_body">While online, open the audiobook and tap Download audiobook under Offline listening. Before heading out, check which chapters have downloaded.\n\nOpen the Audiobooks tab to find your downloads, including books you have not saved to My Books.</string>
     <string name="tutorial_topic_highlights_title">Keep the lines you love</string>
     <string name="tutorial_topic_highlights_summary">Save a passage that makes you smile, think, or want to read it twice.</string>
     <string name="tutorial_highlights_create_highlight_title">Catch a favourite line</string>

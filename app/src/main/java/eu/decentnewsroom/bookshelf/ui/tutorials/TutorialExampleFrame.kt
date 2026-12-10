@@ -89,5 +89,9 @@ private fun TutorialExampleContent(example: TutorialExample) {
         TutorialExample.RestoreDownloads,
         TutorialExample.ConnectSigner,
         TutorialExample.ReviewSharing -> SearchSettingsTutorialExample(example)
+
+        TutorialExample.StartListening,
+        TutorialExample.ChooseAutoPlay,
+        TutorialExample.DownloadAudiobook -> AudiobookTutorialExample(example)
     }
 }
