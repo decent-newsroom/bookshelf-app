@@ -13,6 +13,39 @@ import org.junit.Test
 
 class AsciidoctorChapterRendererTest {
     @Test
+    fun hidesAttributeUnsetsOutsideVerbatimBlocks() = runBlocking {
+        val source = """
+            = Chapter title
+            :old-label: unwanted value
+            :!old-label:
+            :book-name: The Orchard
+
+            Welcome to {book-name}. Removed value: {old-label}.
+
+            :figure-caption!:
+
+            .Apple blossom
+            image::https://example.com/blossom.jpg[Apple blossom]
+
+            ----
+            :figure-caption!:
+            :!old-label:
+            ----
+        """.trimIndent()
+
+        val rendered = AsciidoctorChapterRenderer().render(source) as RenderedChapter.Html
+        val parts = parseChapterContent(rendered.html) { AnnotatedString(it) }
+        val example = parts.filterIsInstance<ReaderChapterPart.Verbatim>().single()
+
+        assertTrue(rendered.html.contains("Welcome to The Orchard."))
+        assertFalse(rendered.html.contains("unwanted value"))
+        assertEquals(":figure-caption!:\n:!old-label:", example.text.text)
+        assertEquals(1, Regex(Regex.escape(":figure-caption!:")).findAll(rendered.html).count())
+        assertEquals(1, Regex(Regex.escape(":!old-label:")).findAll(rendered.html).count())
+        assertEquals("Apple blossom", parts.filterIsInstance<ReaderChapterPart.Figure>().single().caption?.text)
+    }
+
+    @Test
     fun exposesOrderedAudioBlocksAndLeavesListingExamplesAsText() = runBlocking {
         val source = """
             Before the first clip.

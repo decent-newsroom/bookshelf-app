@@ -28,7 +28,12 @@ class PlainTextChapterRenderer : ChapterRenderer {
 class AsciidoctorChapterRenderer : ChapterRenderer {
     override suspend fun render(source: String): RenderedChapter =
         withContext(Dispatchers.Default) {
-            val document = DefaultAsciidocParser().parse(source).document.withChapterBlocks(source)
+            val parser = DefaultAsciidocParser()
+            val parsed = parser.parse(source).document.withChapterBlocks(source)
+            val normalizedSource = parsed.withoutLeakedAttributeUnsets(source)
+            val document = if (normalizedSource == source) parsed else {
+                parser.parse(normalizedSource).document.withChapterBlocks(normalizedSource)
+            }
             val builder = DefaultHtmlBuilder(DefaultHtmlEscaper())
             val inlineRenderer = DefaultInlineRenderer(builder)
             val renderer = DefaultHtmlRenderer(DefaultBlockRenderer(builder, inlineRenderer), inlineRenderer)

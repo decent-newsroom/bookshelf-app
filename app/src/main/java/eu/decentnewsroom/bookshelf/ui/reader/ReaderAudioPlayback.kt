@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -131,7 +132,7 @@ internal fun InlineChapterAudio(id: ReaderAudioId, playback: ReaderAudioPlayback
     val url = remember(id.source) { id.source.toHttpUrlOrNull()?.takeIf(HttpUrl::isPublicMediaUrl) }
     val active = playback.state?.takeIf { it.clip == id }
     var offline by remember(id) { mutableStateOf(false) }
-    Column {
+    Column(Modifier.padding(vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SecondaryButton(
                 enabled = url != null,

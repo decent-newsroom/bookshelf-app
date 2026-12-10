@@ -144,14 +144,25 @@ private class ChapterPartRenderer(
         path: String,
         preferences: ReaderPreferences,
         colors: ReaderColors,
+        trimTrailingWhitespace: Boolean = false,
     ) {
+        val lastVisiblePart = if (trimTrailingWhitespace) {
+            parts.indexOfLast { it !is ReaderChapterPart.Text || it.text.isNotBlank() }
+        } else -1
         var start = offset
         parts.forEachIndexed { index, part ->
             val partPath = "$path/$index"
             when (part) {
-                is ReaderChapterPart.Text -> ChapterTextPart(
-                    chapter, part, displayedText, start, ranges, highlights, preferences, colors, onSaveHighlight,
-                )
+                is ReaderChapterPart.Text -> {
+                    // Keep the original text length for chapter-wide highlight offsets.
+                    val visible = if (index == lastVisiblePart) remember(part) {
+                        val end = part.text.text.indexOfLast { !it.isWhitespace() } + 1
+                        part.copy(text = part.text.subSequence(0, end))
+                    } else part
+                    ChapterTextPart(
+                        chapter, visible, displayedText, start, ranges, highlights, preferences, colors, onSaveHighlight,
+                    )
+                }
                 is ReaderChapterPart.Figure -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ChapterFigureImage(part.image, colors)
                     part.caption?.let { caption ->
@@ -179,14 +190,14 @@ private class ChapterPartRenderer(
     private fun Block(part: ReaderChapterPart.Block, offset: Int, path: String, preferences: ReaderPreferences, colors: ReaderColors) {
         when (part.kind) {
             ChapterBlockKind.Quote -> Column(
-                modifier = Modifier.fillMaxWidth().drawBehind {
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).drawBehind {
                     val stroke = 2.dp.toPx()
                     val x = if (layoutDirection == LayoutDirection.Ltr) stroke / 2 else size.width - stroke / 2
                     drawLine(colors.accent, Offset(x, 0f), Offset(x, size.height), stroke)
-                }.padding(start = 14.dp, top = 4.dp, bottom = 4.dp),
+                }.padding(start = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Parts(part.parts, offset, path, preferences, colors)
+                Parts(part.parts, offset, path, preferences, colors, trimTrailingWhitespace = true)
             }
             ChapterBlockKind.Attribution -> Column(Modifier.padding(start = 8.dp)) {
                 Parts(part.parts, offset, path, preferences, colors.copy(text = colors.muted))

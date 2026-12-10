@@ -7,6 +7,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.2.5]
+
+- Keep AsciiDoc attribute-unset entries such as `:figure-caption!:` out of chapter text.
+- Add matching space above and below inline audio controls in the chapter reader.
+- Keep blockquote borders from extending into trailing blank lines.
+
 ## [v0.2.4]
 
 - Remove compiler warnings from audiobook download actions and offline playlist selection.

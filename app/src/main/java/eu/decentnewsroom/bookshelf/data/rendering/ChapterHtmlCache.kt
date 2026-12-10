@@ -52,7 +52,10 @@ class ChapterHtmlCache private constructor(
     internal suspend fun renderNormalizedBlocks(book: BookDetail): BookDetail =
         withContext(Dispatchers.IO) {
             book.copy(chapters = book.chapters.map { chapter ->
-                if (chapter.content?.needsBlockNormalization() == true) renderChapter(chapter) else chapter
+                val source = chapter.content
+                if (source != null && (source.needsBlockNormalization() || source.hasAttributeUnsetLines())) {
+                    renderChapter(chapter)
+                } else chapter
             })
         }
 
@@ -177,7 +180,7 @@ class ChapterHtmlCache private constructor(
 
     private companion object {
         const val CACHE_DIRECTORY = "chapter-html"
-        const val CACHE_VERSION = "asciidoc-kmp-fragment-v4"
+        const val CACHE_VERSION = "asciidoc-kmp-fragment-v5"
         const val MAX_SOURCE_BYTES = 2 * 1024 * 1024
         const val MAX_ENTRY_BYTES = 4 * 1024 * 1024
         const val MAX_CACHE_SIZE_BYTES = 64L * 1024 * 1024
