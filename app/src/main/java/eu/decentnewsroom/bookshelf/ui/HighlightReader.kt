@@ -71,16 +71,11 @@ internal fun HighlightableChapterText(
     preferences: ReaderPreferences,
     colors: ReaderColors,
     onSaveHighlight: (chapter: BookChapter, displayedText: String, start: Int, end: Int) -> Unit,
+    highlightRanges: List<IntRange>? = null,
 ) {
     val selectionState = rememberSelectionState()
     val displayedText = text.text
-    val ranges = remember(highlights, displayedText, chapter.reference.coordinate) {
-        highlights
-            .asSequence()
-            .filter { it.chapterCoordinate == chapter.reference.coordinate }
-            .mapNotNull { HighlightAnchors.resolve(it, displayedText) }
-            .toList()
-    }
+    val ranges = highlightRanges ?: rememberChapterHighlightRanges(chapter, highlights, displayedText)
     val selectedText = selectionState.selectedTexts.singleOrNull()?.text
     val selectedRange = selectedText?.let { uniquelySelectedRange(displayedText, it) }
     val textLayoutResult = remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -149,6 +144,19 @@ internal fun HighlightableChapterText(
             )
         }
     }
+}
+
+@Composable
+internal fun rememberChapterHighlightRanges(
+    chapter: BookChapter,
+    highlights: List<ReaderHighlight>,
+    displayedText: String,
+): List<IntRange> = remember(highlights, displayedText, chapter.reference.coordinate) {
+    highlights
+        .asSequence()
+        .filter { it.chapterCoordinate == chapter.reference.coordinate }
+        .mapNotNull { HighlightAnchors.resolve(it, displayedText) }
+        .toList()
 }
 
 /** Shared read-only text presentation; selection belongs to the reader wrapper. */

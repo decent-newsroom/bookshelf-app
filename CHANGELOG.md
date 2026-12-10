@@ -7,6 +7,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Play embedded AsciiDoc audio in regular book chapters, with play, pause, and seeking on supported recordings.
 - Keep audiobook chapters from successful fetch batches and retry missing chapters from the playlist, including for audiobooks without downloads.
 
 ## [v0.2.3]

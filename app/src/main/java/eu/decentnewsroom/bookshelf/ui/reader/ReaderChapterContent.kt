@@ -4,12 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -25,8 +25,9 @@ import eu.decentnewsroom.bookshelf.data.highlights.ReaderHighlight
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPreferences
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.ui.HighlightableChapterText
+import eu.decentnewsroom.bookshelf.ui.rememberChapterHighlightRanges
 import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
-import eu.decentnewsroom.bookshelf.ui.reader.readerTextStyle
+import java.util.UUID
 
 @Composable
 internal fun ChapterSection(
@@ -36,6 +37,7 @@ internal fun ChapterSection(
     onLinkClick: (String) -> Unit,
     highlights: List<ReaderHighlight>,
     onSaveHighlight: (BookChapter, String, Int, Int) -> Unit,
+    audioPlayback: ReaderAudioPlayback,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -61,7 +63,9 @@ internal fun ChapterSection(
         }
         val renderedHtml = chapter.renderedHtml
         if (renderedHtml != null) {
-            HtmlChapterText(chapter, renderedHtml, preferences, colors, highlights, onSaveHighlight, onLinkClick)
+            HtmlChapterContent(
+                chapter, renderedHtml, preferences, colors, highlights, onSaveHighlight, onLinkClick, audioPlayback,
+            )
         } else {
             HighlightableChapterText(
                 chapter = chapter,
@@ -76,7 +80,7 @@ internal fun ChapterSection(
 }
 
 @Composable
-private fun HtmlChapterText(
+private fun HtmlChapterContent(
     chapter: BookChapter,
     html: String,
     preferences: ReaderPreferences,
@@ -84,19 +88,82 @@ private fun HtmlChapterText(
     highlights: List<ReaderHighlight>,
     onSaveHighlight: (BookChapter, String, Int, Int) -> Unit,
     onLinkClick: (String) -> Unit,
+    audioPlayback: ReaderAudioPlayback,
 ) {
-    val annotatedText = remember(html, colors.accent, onLinkClick) {
-        AnnotatedString.fromHtml(
-            htmlString = html.withReaderParagraphSpacing(),
-            linkStyles = TextLinkStyles(style = SpanStyle(color = colors.accent, textDecoration = TextDecoration.Underline)),
-            linkInteractionListener = { link ->
-                val url = (link as? androidx.compose.ui.text.LinkAnnotation.Url)?.url
-                if (url != null) onLinkClick(url)
-            },
-        )
+    val latestLinkClick = rememberUpdatedState(onLinkClick)
+    val content = remember(html, colors.accent) {
+        parseChapterContent(html) { fragment ->
+            AnnotatedString.fromHtml(
+                htmlString = fragment.withReaderParagraphSpacing(),
+                linkStyles = TextLinkStyles(style = SpanStyle(color = colors.accent, textDecoration = TextDecoration.Underline)),
+                linkInteractionListener = { link ->
+                    val url = (link as? androidx.compose.ui.text.LinkAnnotation.Url)?.url
+                    if (url != null) latestLinkClick.value(url)
+                },
+            )
+        }
     }
-    HighlightableChapterText(chapter, annotatedText, highlights, preferences, colors, onSaveHighlight)
+    val displayedText = remember(content) { content.text.joinToString("") { it.text } }
+    val ranges = rememberChapterHighlightRanges(chapter, highlights, displayedText)
+    var offset = 0
+    content.text.forEachIndexed { index, text ->
+        val start = offset
+        offset += text.length
+        if (text.isNotBlank()) {
+            val localRanges = remember(ranges, start, text.length) {
+                ranges.mapNotNull { range ->
+                    val first = maxOf(range.first, start)
+                    val end = minOf(range.last + 1, start + text.length)
+                    if (first < end) (first - start) until (end - start) else null
+                }
+            }
+            HighlightableChapterText(
+                chapter, text, highlights, preferences, colors,
+                onSaveHighlight = { bookChapter, _, first, end ->
+                    onSaveHighlight(bookChapter, displayedText, start + first, start + end)
+                },
+                highlightRanges = localRanges,
+            )
+        }
+        content.audioSources.getOrNull(index)?.let { source ->
+            InlineChapterAudio(ReaderAudioId(chapter.occurrenceKey, index, source), audioPlayback, colors)
+        }
+    }
 }
+
+internal data class ReaderChapterContent(
+    val text: List<AnnotatedString>,
+    val audioSources: List<String>,
+)
+
+internal fun parseChapterContent(html: String, annotate: (String) -> AnnotatedString): ReaderChapterContent {
+    if (!ChapterAudioTag.containsMatchIn(html)) return ReaderChapterContent(listOf(annotate(html)), emptyList())
+    val audioSources = mutableListOf<String>()
+    // Convert the full fragment so formatting and links around nested audio blocks stay intact.
+    val marker = "chapter-audio-${UUID.randomUUID()}"
+    val annotated = annotate(ChapterAudioTag.replace(html) { match ->
+        audioSources.add(match.groupValues[1].decodeAudioSource())
+        marker
+    })
+    val sections = mutableListOf<AnnotatedString>()
+    var start = 0
+    repeat(audioSources.size) {
+        val end = annotated.indexOf(marker, start)
+        if (end < 0) return ReaderChapterContent(listOf(annotate(html)), emptyList())
+        sections.add(annotated.subSequence(start, end))
+        start = end + marker.length
+    }
+    sections.add(annotated.subSequence(start, annotated.length))
+    return ReaderChapterContent(sections, audioSources)
+}
+
+private fun String.decodeAudioSource(): String =
+    replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+// Both the current renderer and older cached Asciidoctor fragments emit src on the audio element.
+private val ChapterAudioTag = Regex(
+    """<audio\s+(?:controls\s+)?src="([^"<>]*)"(?:\s+[\w-]+(?:="[^"<>]*")?)*\s*>[^<]*</audio\s*>""",
+)
 
 internal fun String.withReaderParagraphSpacing(): String =
     replace(ParagraphClosingTagRegex) { match -> "${match.value}<br>" }

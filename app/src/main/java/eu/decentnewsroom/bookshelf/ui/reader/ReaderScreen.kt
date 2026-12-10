@@ -90,6 +90,7 @@ internal fun ReaderScreen(
     val latestPrepareReview by rememberUpdatedState(onPrepareInlineReview)
     val latestInlineReviewComposer by rememberUpdatedState(inlineReviewComposer)
     val navigation = remember(detail) { ReaderNavigation(detail) }
+    val audioPlayback = rememberReaderAudioPlayback(detail.summary.coordinate)
     val startPosition = readerStartPosition(progress, initialChapterIndex)
     val savedEntryIndex = if (initialChapterIndex == null) navigation.listItemForEntry(progress.readerEntryKey) else null
     val initialEntryOffset = if (savedEntryIndex != null) progress.readerEntryScrollOffsetPx.coerceAtLeast(0) else startPosition.scrollOffsetPx
@@ -383,7 +384,12 @@ internal fun ReaderScreen(
                         Text(entry.title, style = MaterialTheme.typography.titleLarge, color = colors.text)
                         Text(entry.diagnostic ?: "This section was not loaded on this device.", color = colors.muted)
                     }
-                    else if (chapter.available) ChapterSection(chapter, preferences, colors, { url -> ChapterLinkPolicy.parse(url)?.let { pendingChapterLinkUrl = it.url } }, highlights, onSaveHighlight, Modifier.padding(top = if (entry.chapterIndex == 0) 0.dp else 24.dp))
+                    else if (chapter.available) ChapterSection(
+                        chapter, preferences, colors,
+                        { url -> ChapterLinkPolicy.parse(url)?.let { pendingChapterLinkUrl = it.url } },
+                        highlights, onSaveHighlight, audioPlayback,
+                        Modifier.padding(top = if (entry.chapterIndex == 0) 0.dp else 24.dp),
+                    )
                     else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(chapter.title, style = MaterialTheme.typography.titleLarge, color = colors.text)
                         Text("This section is unavailable. Retry opening the book when its relay is reachable.", color = colors.muted)
