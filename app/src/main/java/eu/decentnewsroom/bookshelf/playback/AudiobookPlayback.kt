@@ -139,6 +139,25 @@ class AudiobookPlayback(context: Context) {
         }
     }
 
+    internal fun recoverPlaylist(previous: BookDetail, recovered: BookDetail) {
+        pendingRequest?.takeIf { it.detail == previous }?.let {
+            pendingRequest = it.copy(detail = recovered)
+        }
+        if (book != previous) return
+        val exo = player ?: return
+        val chapter = activeChapter() ?: return
+        val recoveredTracks = playableTracks(recovered)
+        if (recoveredTracks.none { it.occurrenceKey == chapter.occurrenceKey && it.id == chapter.id }) return
+        val previousTracks = playableTracks(previous)
+        if (recoveredTracks.map { it.occurrenceKey to it.id } == previousTracks.map { it.occurrenceKey to it.id }) {
+            book = recovered
+            publish()
+        } else if (exo.playbackState != Player.STATE_ENDED) {
+            val selection = blockedSelection ?: AudiobookSelection(chapter.occurrenceKey, exo.currentPosition)
+            setQueue(recovered, selection, exo.playWhenReady)
+        }
+    }
+
     fun toggle() {
         if (mutableState.value.playWhenReady) pause() else resumePlayback()
     }

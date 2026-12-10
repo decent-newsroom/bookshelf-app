@@ -321,6 +321,9 @@ class MercuryBookRepository(
      */
     suspend fun openBook(book: BookSummary): BookDetail = resolveBook(book).first
 
+    internal suspend fun retryAudiobookChapters(detail: BookDetail): BookDetail =
+        resolveBook(detail.summary, previousChapters = detail.chapters).first
+
     /** Explicit refresh follows coordinates rather than historical event-ID hints. */
     suspend fun refreshBook(book: BookSummary): BookDetail {
         val reference = PublicationChildReference(BookKinds.PUBLICATION_INDEX, book.coordinate,
@@ -380,6 +383,7 @@ class MercuryBookRepository(
         book: BookSummary,
         refresh: Boolean = false,
         includeAudiobookSourceEvents: Boolean = false,
+        previousChapters: List<BookChapter> = emptyList(),
     ): Pair<BookDetail, Map<String, NostrEvent>> {
         val structure = PublicationOutlineResolver(fetchIndex = { reference ->
             if (refresh) fetchLatestIndex(reference.copy(eventId = null)) else fetchIndex(reference)
@@ -387,23 +391,34 @@ class MercuryBookRepository(
         val leafNodes = structure.outline.filter { it.chapterIndex != null }
         val allRefs = leafNodes.map { it.reference.asChapter() }
         val refs = allRefs.take(MAX_CHAPTERS).map { if (refresh) it.copy(eventId = null) else it }
+        val previousByCoordinate = previousChapters.filter(BookChapter::available).associateBy { it.reference.coordinate }
+        val retained = refs.distinctBy { it.coordinate }.mapNotNull { ref ->
+            previousByCoordinate[ref.coordinate]?.takeIf {
+                ref.eventId == null || ref.eventId == it.reference.eventId || ref.eventId.equals(it.id, ignoreCase = true)
+            }?.let { ref.coordinate to it }
+        }.toMap()
+        val unresolved = refs.filterNot { it.coordinate in retained }
         val candidates = mutableListOf<NostrEvent>()
-        chapterEventSource?.let { source ->
-            candidates += captureNonCancellation { source.fetchChapters(refs.distinctBy { it.coordinate }) }.getOrDefault(emptyList())
+        if (unresolved.isNotEmpty()) chapterEventSource?.let { source ->
+            candidates += captureNonCancellation {
+                source.fetchChapters(unresolved.distinctBy { it.coordinate })
+            }.getOrDefault(emptyList())
         }
         fun matching(ref: ChapterReference): List<NostrEvent> = candidates.filter {
             matchesPublicationChild(it, PublicationChildReference.fromChapter(ref))
         }
-        val missingIds = refs.filter { ref ->
+        val missingIds = unresolved.filter { ref ->
             ref.eventId != null && matching(ref).none { it.id.equals(ref.eventId, true) }
         }.mapNotNull { it.eventId }.distinct()
-        if (missingIds.isNotEmpty()) candidates += captureNonCancellation { apiClient.getEventsByIds(missingIds) }.getOrDefault(emptyList())
-        val missingCoordinates = refs.filter { refresh || matching(it).isEmpty() }.map { it.coordinate }.distinct()
+        if (missingIds.isNotEmpty()) candidates += captureNonCancellation {
+            apiClient.getEventsByIds(missingIds, allowPartial = true)
+        }.getOrDefault(emptyList())
+        val missingCoordinates = unresolved.filter { refresh || matching(it).isEmpty() }.map { it.coordinate }.distinct()
         if (missingCoordinates.isNotEmpty()) candidates += captureNonCancellation {
-            apiClient.getChaptersByCoordinates(missingCoordinates)
+            apiClient.getChaptersByCoordinates(missingCoordinates, allowPartial = true)
         }.getOrDefault(emptyList())
         // Freeze one revision per coordinate, even if that coordinate occurs under multiple divisions.
-        val selected = refs.distinctBy { it.coordinate }.associate { ref ->
+        val selected = unresolved.distinctBy { it.coordinate }.associate { ref ->
             val events = matching(ref)
             ref.coordinate to (ref.eventId?.let { id -> events.firstOrNull { it.id.equals(id, true) } }
                 ?: events.maxWithOrNull(compareBy<NostrEvent> { it.createdAt }.thenBy { it.id }))
@@ -411,7 +426,10 @@ class MercuryBookRepository(
         val keepSourceEvents = !book.isAudiobook || includeAudiobookSourceEvents
         val chapters = refs.mapIndexed { index, ref ->
             val event = selected[ref.coordinate]
-            mapChapter(ref, event, index + 1, book.isAudiobook).copy(
+            val chapter = retained[ref.coordinate] ?: mapChapter(ref, event, index + 1, book.isAudiobook)
+            chapter.copy(
+                reference = ref,
+                position = index + 1,
                 sourceEvent = event.takeIf { keepSourceEvents },
                 occurrenceKey = leafNodes[index].occurrenceKey,
             )

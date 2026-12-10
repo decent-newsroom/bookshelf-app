@@ -2,6 +2,7 @@ package eu.decentnewsroom.bookshelf.data.mercury
 
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.utils.Secp256k1InstanceKotlin
+import eu.decentnewsroom.bookshelf.domain.BookKinds
 import eu.decentnewsroom.bookshelf.domain.NostrEvent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -44,6 +45,27 @@ class MercuryApiClientContractTest {
         assertEquals("[\"$identifier\"]", body.getValue("#d").toString())
         assertEquals("[30041]", body.getValue("kinds").toString())
         assertEquals("[\"${"a".repeat(64)}\"]", body.getValue("authors").toString())
+    }
+
+    @Test fun chapterLookupsKeepSuccessfulBatchesBeforeAndAfterAFailure() = runBlocking {
+        val first = signedEvent(BookKinds.PUBLICATION_CONTENT)
+        val last = signedEvent(BookKinds.PUBLICATION_CONTENT, "last")
+        val successful = listOf(first, last)
+        var calls = 0
+        val api = client { request ->
+            when (++calls % 3) {
+                1 -> response(request, Json.encodeToString(listOf(first)))
+                2 -> response(request, "Temporarily rate limited", 429)
+                else -> response(request, Json.encodeToString(listOf(last)))
+            }
+        }
+        val ids = listOf(first.id) + (1..199).map { it.toString(16).padStart(64, '0') } + last.id
+        val identifiers = listOf("test") + (1..199).map { "chapter-$it" } + "last"
+        val coordinates = identifiers.map { "${BookKinds.PUBLICATION_CONTENT}:${first.pubkey}:$it" }
+
+        assertEquals(successful, api.getEventsByIds(ids, allowPartial = true))
+        assertEquals(successful, api.getChaptersByCoordinates(coordinates, allowPartial = true))
+        assertEquals(6, calls)
     }
 
     @Test fun recommendationsUseDocumentedPrimaryUrlAndNormalizedBody() = runBlocking {
@@ -247,10 +269,10 @@ class MercuryApiClientContractTest {
         .request(request).protocol(Protocol.HTTP_1_1).code(code).message("test")
         .header("Retry-After", "2").body(body.toResponseBody("application/json".toMediaType())).build()
 
-    private fun signedEvent(kind: Int): NostrEvent {
+    private fun signedEvent(kind: Int, identifier: String = "test"): NostrEvent {
         val privateKey = ByteArray(32) { 1 }
         val pubkey = Secp256k1InstanceKotlin.compressedPubKeyFor(privateKey).copyOfRange(1, 33).toHex()
-        val tags = listOf(listOf("d", "test"))
+        val tags = listOf(listOf("d", identifier))
         val id = EventHasher.hashId(pubkey, 1L, kind, tags.map { it.toTypedArray() }.toTypedArray(), "")
         val signature = Secp256k1InstanceKotlin.signSchnorr(id.chunked(2).map { it.toInt(16).toByte() }.toByteArray(), privateKey, ByteArray(32)).toHex()
         return NostrEvent(id, pubkey, 1L, kind, tags, "", signature)

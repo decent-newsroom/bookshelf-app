@@ -7,6 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Keep audiobook chapters from successful fetch batches and retry missing chapters from the playlist, including for audiobooks without downloads.
+
 ## [v0.2.3]
 
 - Add Prefer audiobooks to search. It adds librivox to the query even when the field is empty and puts audiobook results first.

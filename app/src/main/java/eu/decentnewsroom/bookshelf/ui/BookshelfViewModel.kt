@@ -607,6 +607,42 @@ class BookshelfViewModel(
         }
     }
 
+    fun retryAudiobookChapters() {
+        val selected = _uiState.value
+        val detail = selected.selectedBook?.takeIf { it.summary.isAudiobook && it.hasRetryableChapters } ?: return
+        if (!connectivity.isOnline || bookOpenJob?.isActive == true) return
+        _uiState.update { it.copy(isRetryingAudiobookChapters = true) }
+        bookOpenJob = viewModelScope.launch {
+            try {
+                val recovered = readerContent.retryAudiobookChapters(detail)
+                currentCoroutineContext().ensureActive()
+                if (_uiState.value.readerOpenRequestId != selected.readerOpenRequestId) return@launch
+                val requestedChapter = selected.readerInitialChapterIndex?.let(detail.chapters::getOrNull)
+                val initialIndex = requestedChapter?.let { chapter ->
+                    recovered.chapters.indexOfFirst { it.occurrenceKey == chapter.occurrenceKey }.takeIf { it >= 0 }
+                }
+                if (recovered != detail) audiobookPlayback.recoverPlaylist(detail, recovered)
+                _uiState.update {
+                    it.copy(
+                        selectedBook = recovered,
+                        readerInitialChapterIndex = initialIndex,
+                        syncMessage = if (recovered.hasRetryableChapters) "Some chapters are still unavailable."
+                            else "Missing chapters loaded.",
+                    )
+                }
+                if (recovered != detail && localBookshelf.isSaved(detail.summary.coordinate)) {
+                    readerContent.cacheOpenedBook(recovered)
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                _uiState.update { it.copy(syncMessage = "Could not retry missing chapters.") }
+            } finally {
+                _uiState.update { it.copy(isRetryingAudiobookChapters = false) }
+            }
+        }
+    }
+
     private fun openBook(
         book: BookSummary,
         target: ReaderOpenTarget?,
@@ -2022,6 +2058,7 @@ data class BookshelfUiState(
     val savedCoordinates: Set<String> = emptySet(),
     val selectedBook: BookDetail? = null,
     val isRefreshingAudiobook: Boolean = false,
+    val isRetryingAudiobookChapters: Boolean = false,
     val readerInitialChapterIndex: Int? = null,
     val readerOpenRequestId: String = "",
     val readingStateAccountPubkey: String? = null,

@@ -93,6 +93,7 @@ internal fun AudiobookScreen(
     isDownloaded: (BookChapter) -> Boolean,
     isOnline: Boolean,
     isRefreshingPlaylist: Boolean,
+    isRetryingChapters: Boolean,
     onBack: () -> Unit,
     onToggleSaved: () -> Unit,
     onBookActions: () -> Unit,
@@ -101,6 +102,7 @@ internal fun AudiobookScreen(
     onCancelDownload: () -> Unit,
     onRemoveDownload: () -> Unit,
     onRefreshPlaylist: () -> Unit,
+    onRetryChapters: () -> Unit,
 ) {
     val player by playback.state.collectAsStateWithLifecycle()
     var showPlaybackSettings by rememberSaveable { mutableStateOf(false) }
@@ -253,16 +255,31 @@ internal fun AudiobookScreen(
                 if (tracks.isNotEmpty() || download != null) {
                     item {
                         AudiobookDownloadPanel(
-                            detail, download, isOnline, isRefreshingPlaylist, onDownload, onRetryDownload,
+                            detail, download, isOnline, isRefreshingPlaylist, isRetryingChapters, onDownload, onRetryDownload,
                             onCancelDownload, onRemoveDownload, onRefreshPlaylist,
                         )
                     }
                 }
                 item {
-                    Text("Chapters", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Chapters", Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                        )
+                        if (detail.hasRetryableChapters) {
+                            OfflineAction(
+                                icon = Icons.Outlined.Refresh,
+                                label = if (isRetryingChapters) "Retrying missing chapters" else "Retry missing chapters",
+                                enabled = isOnline && !isRefreshingPlaylist && !isRetryingChapters,
+                                showSpinner = isRetryingChapters,
+                                onClick = onRetryChapters,
+                            )
+                        }
+                    }
                     val message = when {
+                        detail.hasRetryableChapters || detail.truncated || !detail.summary.sectionStreamKnown ->
+                            "Some chapters could not be loaded."
                         tracks.isEmpty() -> "No playable audio is available for this audiobook."
-                        detail.truncated || !detail.summary.sectionStreamKnown -> "Some chapters could not be loaded."
                         else -> null
                     }
                     message?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -377,6 +394,7 @@ private fun AudiobookDownloadPanel(
     download: AudiobookDownloadStatus?,
     isOnline: Boolean,
     isRefreshing: Boolean,
+    isRetryingChapters: Boolean,
     onDownload: () -> Unit,
     onRetry: () -> Unit,
     onCancel: () -> Unit,
@@ -415,7 +433,7 @@ private fun AudiobookDownloadPanel(
                 OfflineAction(
                     icon = Icons.Outlined.Refresh,
                     label = if (isRefreshing) "Refreshing playlist…" else "Refresh playlist",
-                    enabled = isOnline && !inProgress && !isRefreshing,
+                    enabled = isOnline && !inProgress && !isRefreshing && !isRetryingChapters,
                     showSpinner = isRefreshing,
                     onClick = onRefresh,
                 )
@@ -528,6 +546,7 @@ private fun ChapterRow(
 ) {
     val media = chapter.audio
     val status = when {
+        !chapter.available -> "Chapter not loaded"
         media == null -> "Audio unavailable"
         isDownloaded -> "Downloaded"
         !isEnabled -> "Internet required"

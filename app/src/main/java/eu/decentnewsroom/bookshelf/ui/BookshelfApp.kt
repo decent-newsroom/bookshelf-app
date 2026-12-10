@@ -246,6 +246,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             isDownloaded = viewModel::isAudiobookChapterDownloaded,
                             isOnline = state.isOnline,
                             isRefreshingPlaylist = state.isRefreshingAudiobook,
+                            isRetryingChapters = state.isRetryingAudiobookChapters,
                             onBack = viewModel::closeBook,
                             onToggleSaved = { viewModel.toggleSaved(selectedBook.summary) },
                             onBookActions = { viewModel.showBookActions(selectedBook.summary) },
@@ -254,6 +255,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             onCancelDownload = { viewModel.cancelAudiobookDownload(coordinate) },
                             onRemoveDownload = { viewModel.removeAudiobookDownload(coordinate) },
                             onRefreshPlaylist = viewModel::refreshAudiobookPlaylist,
+                            onRetryChapters = viewModel::retryAudiobookChapters,
                         )
                     }
 

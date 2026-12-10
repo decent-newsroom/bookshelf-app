@@ -74,7 +74,18 @@ data class BookDetail(
     val truncated: Boolean,
     /** Flat preorder representation of the tree, including unresolved divisions. */
     val outline: List<PublicationOutlineNode> = emptyList(),
-)
+) {
+    val hasRetryableChapters: Boolean
+        get() = missingChapterCount > 0 || outline.any { node ->
+            node.isDivision && node.resolution in retryableDivisionResolutions
+        }
+
+    private companion object {
+        val retryableDivisionResolutions = setOf(
+            OutlineResolution.UNAVAILABLE, OutlineResolution.TIMEOUT, OutlineResolution.STALE,
+        )
+    }
+}
 
 @Serializable
 data class ChapterReference(

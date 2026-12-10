@@ -198,8 +198,8 @@ class MercuryApiClient(
             }
         }
 
-    suspend fun getEventsByIds(eventIds: List<String>): List<NostrEvent> =
-        getEventsByIdsAndKind(eventIds, BookKinds.PUBLICATION_CONTENT)
+    suspend fun getEventsByIds(eventIds: List<String>, allowPartial: Boolean = false): List<NostrEvent> =
+        getEventsByIdsAndKind(eventIds, BookKinds.PUBLICATION_CONTENT, allowPartial)
 
     suspend fun getPublicationEventsByIds(eventIds: List<String>): List<NostrEvent> =
         getEventsByIdsAndKind(eventIds, BookKinds.PUBLICATION_INDEX)
@@ -246,7 +246,10 @@ class MercuryApiClient(
     }
 
     /** Resolves only the requested replaceable chapter coordinates. */
-    suspend fun getChaptersByCoordinates(coordinates: List<String>): List<NostrEvent> {
+    suspend fun getChaptersByCoordinates(
+        coordinates: List<String>,
+        allowPartial: Boolean = false,
+    ): List<NostrEvent> {
         val normalized = coordinates.mapNotNull { candidate ->
             val parts = candidate.split(":", limit = 3)
             if (parts.size != 3 || parts[0].toIntOrNull() != BookKinds.PUBLICATION_CONTENT ||
@@ -262,17 +265,19 @@ class MercuryApiClient(
         }.groupBy({ it.first }, { it.second })
         return grouped.flatMap { (pubkey, allDTags) ->
             allDTags.distinct().chunked(FILTER_BATCH_SIZE).flatMap { dTags ->
-                filterEvents(
-                    MercuryFilterRequest(
-                        authors = listOf(pubkey),
-                        kinds = listOf(BookKinds.PUBLICATION_CONTENT),
-                        limit = dTags.size.coerceToMercuryLimit(),
-                        dTags = dTags,
-                    ),
-                    expectedAuthors = listOf(pubkey),
-                    expectedKind = BookKinds.PUBLICATION_CONTENT,
-                    expectedDTags = dTags,
-                )
+                fetchEventBatch(allowPartial) {
+                    filterEvents(
+                        MercuryFilterRequest(
+                            authors = listOf(pubkey),
+                            kinds = listOf(BookKinds.PUBLICATION_CONTENT),
+                            limit = dTags.size.coerceToMercuryLimit(),
+                            dTags = dTags,
+                        ),
+                        expectedAuthors = listOf(pubkey),
+                        expectedKind = BookKinds.PUBLICATION_CONTENT,
+                        expectedDTags = dTags,
+                    )
+                }
             }
         }
     }
@@ -295,7 +300,11 @@ class MercuryApiClient(
     /** API endpoints do not imply a corresponding WebSocket relay. */
     fun getRelayHint(): String? = relayHint
 
-    private suspend fun getEventsByIdsAndKind(eventIds: List<String>, kind: Int): List<NostrEvent> {
+    private suspend fun getEventsByIdsAndKind(
+        eventIds: List<String>,
+        kind: Int,
+        allowPartial: Boolean = false,
+    ): List<NostrEvent> {
         val normalized = eventIds.normalizedHexKeys()
         if (normalized.isEmpty()) {
             return emptyList()
@@ -304,16 +313,27 @@ class MercuryApiClient(
         return normalized
             .chunked(FILTER_BATCH_SIZE)
             .flatMap { batch ->
-                filterEvents(
-                    MercuryFilterRequest(
-                        ids = batch,
-                        kinds = listOf(kind),
-                        limit = batch.size.coerceToMercuryLimit(),
-                    ),
-                    expectedIds = batch,
-                    expectedKind = kind,
-                )
+                fetchEventBatch(allowPartial) {
+                    filterEvents(
+                        MercuryFilterRequest(
+                            ids = batch,
+                            kinds = listOf(kind),
+                            limit = batch.size.coerceToMercuryLimit(),
+                        ),
+                        expectedIds = batch,
+                        expectedKind = kind,
+                    )
+                }
             }
+    }
+
+    private suspend fun fetchEventBatch(
+        allowPartial: Boolean,
+        fetch: suspend () -> List<NostrEvent>,
+    ): List<NostrEvent> = try {
+        fetch()
+    } catch (exception: MercuryApiException) {
+        if (allowPartial) emptyList() else throw exception
     }
 
     private suspend fun filterEvents(

@@ -34,6 +34,11 @@ class ReaderContentCoordinator(
 
     suspend fun cacheOpenedBook(detail: BookDetail) = saveSnapshot(detail)
 
+    suspend fun retryAudiobookChapters(detail: BookDetail): BookDetail {
+        check(isInternetAvailable()) { "Connect to the internet to retry missing chapters." }
+        return mergeReaderSnapshots(detail, repository.retryAudiobookChapters(detail))
+    }
+
     suspend fun refresh(book: BookSummary): BookDetail {
         if (!isInternetAvailable()) throw IllegalStateException("Connect to the internet to refresh this book.")
         val cached = offlineBookCache.load(book.coordinate)
