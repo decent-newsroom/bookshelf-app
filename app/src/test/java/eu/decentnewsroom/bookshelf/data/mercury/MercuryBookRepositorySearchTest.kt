@@ -281,7 +281,7 @@ class MercuryBookRepositorySearchTest {
     }
 
     @Test
-    fun typedFreeTextUsesOneMetadataAndOneEligibleSectionRequest() = runBlocking {
+    fun typedFreeTextUsesMetadataAndSectionSearchWithoutFetchingChapters() = runBlocking {
         val metadataBook = publicationEvent(
             pubkey = testPubkey(1),
             identifier = "metadata-book",
@@ -324,12 +324,12 @@ class MercuryBookRepositorySearchTest {
             )
             val results = repository.search(BookSearchQuery("hidden needle"))
             val requests = server.requests.toList()
-            assertEquals(3, requests.size)
-            assertEquals(1, requests.count { it.path == "/api/publications/search" })
-            assertEquals(1, requests.count { it.path == "/api/publications/sections/search" })
+            assertEquals(5, requests.size)
+            assertEquals(2, requests.count { it.path == "/api/publications/search" })
+            assertEquals(2, requests.count { it.path == "/api/publications/sections/search" })
             assertEquals(1, requests.count { it.path == "/api/events/filter" })
-            assertTrue(requests.single { it.path == "/api/publications/search" }.body.contains("hidden needle"))
-            assertFalse(requests.single { it.path == "/api/publications/search" }.body.contains("title"))
+            assertTrue(requests.any { it.path == "/api/publications/search" && it.body.contains("hidden needle") })
+            assertFalse(requests.any { it.path == "/api/publications/search" && it.body.contains("\"title\"") })
             assertEquals("Prefix hidden needle suffix.", results.last().excerpt)
             assertTrue(results.last().provenance.contains(MatchProvenance.CHAPTER_BODY))
             assertFalse(chapterSourceCalled)
@@ -455,22 +455,50 @@ class MercuryBookRepositorySearchTest {
     }
 
     @Test
-    fun quotedPhrasesRequireContiguousTextWhileUnquotedTermsMayBeSeparated() = runBlocking {
+    fun metadataKeywordSearchChecksAllTermsAndKeepsPrimaryResultsFirst() = runBlocking {
+        val primary = publicationEvent(testPubkey(1), "primary", "Austen Pride", "Writer", emptyList())
+        val separated = publicationEvent(testPubkey(2), "separated", "Pride and Prejudice", "Jane Austen", emptyList())
+        val unrelated = publicationEvent(testPubkey(3), "unrelated", "Persuasion", "Jane Austen", emptyList())
+        val reordered = publicationEvent(testPubkey(4), "reordered", "Pride in the Works of AUSTEN", "Writer", emptyList())
+        val server = RecordingHttpServer { request ->
+            when {
+                request.path != "/api/publications/search" -> "[]"
+                request.body.contains("\"q\":\"Austen Pride\"") -> eventListJson(primary)
+                request.body.contains("\"q\":\"Austen\"") -> eventListJson(unrelated, separated, primary, reordered)
+                else -> "[]"
+            }
+        }
+
+        server.use {
+            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
+            val results = repository.search(BookSearchQuery("Austen Pride", SearchScope.METADATA, language = "en"))
+            assertEquals(listOf("primary", "separated", "reordered"), results.map { it.book.identifier })
+            assertTrue(MatchProvenance.TITLE in results.last().provenance)
+            assertEquals(2, server.requests.size)
+            assertTrue(server.requests.all { it.body.contains("\"language\":\"en\"") })
+        }
+    }
+
+    @Test
+    fun sectionKeywordSearchFindsReorderedTermsAndSkipsQuotedPhrases() = runBlocking {
         val chapterPubkey = testPubkey(4)
         val chapterCoordinate = BookKinds.PUBLICATION_CONTENT.toString() + ":" + chapterPubkey + ":chapter"
         val chapter = eventJson(chapterPubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter"), listOf("title", "Chapter")), "hidden words between needle")
         val book = publicationEvent(testPubkey(5), "book", "Book", "Author", listOf(chapterCoordinate))
         val server = RecordingHttpServer { request ->
-            if (request.path == "/api/publications/sections/search") eventListJson(chapter)
-            else if (request.path == "/api/events/filter") eventListJson(book)
-            else "[]"
+            when {
+                request.path == "/api/publications/sections/search" && request.body.contains("\"q\":\"needle\"") -> eventListJson(chapter)
+                request.path == "/api/events/filter" -> eventListJson(book)
+                else -> "[]"
+            }
         }
         server.use {
             val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val separated = repository.search(BookSearchQuery("hidden needle"))
-            val phrase = repository.search(BookSearchQuery("\"hidden needle\""))
+            val separated = repository.search(BookSearchQuery("needle hidden", SearchScope.CHAPTER_CONTENT))
+            val phrase = repository.search(BookSearchQuery("\"hidden needle\"", SearchScope.CHAPTER_CONTENT))
             assertEquals("hidden words between needle", separated.single().excerpt)
-            assertEquals(null, phrase.singleOrNull()?.excerpt)
+            assertTrue(phrase.isEmpty())
+            assertEquals(3, server.requests.count { it.path == "/api/publications/sections/search" })
         }
     }
 
@@ -869,8 +897,9 @@ class MercuryBookRepositorySearchTest {
         server.use {
             val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
             repository.searchOutcome(BookSearchQuery.from("title: hidden needle", SearchScope.CHAPTER_CONTENT))
-            assertEquals(listOf("/api/publications/sections/search"), server.requests.map { it.path })
-            assertTrue(server.requests.single().body.contains("title: hidden needle"))
+            assertEquals(2, server.requests.size)
+            assertTrue(server.requests.all { it.path == "/api/publications/sections/search" })
+            assertTrue(server.requests.any { it.body.contains("title: hidden needle") })
         }
     }
 
@@ -898,15 +927,15 @@ class MercuryBookRepositorySearchTest {
             val metadata = repository.searchOutcome(metadataQuery)
             assertEquals(BookSearchStatus.COMPLETE, metadata.status)
             assertEquals(listOf("Metadata Book"), metadata.results.map { it.book.title })
-            assertEquals(listOf("/api/publications/search"), server.requests.map { it.path })
+            assertEquals(List(2) { "/api/publications/search" }, server.requests.map { it.path })
             assertEquals(null, repository.cachedSearchOutcome(contentQuery))
 
             val contents = repository.searchOutcome(contentQuery)
             assertEquals(BookSearchStatus.COMPLETE, contents.status)
             assertEquals(setOf("Content Book"), contents.results.map { it.book.title }.toSet())
             assertEquals(chapterCoordinate, contents.results.single { it.book.title == "Content Book" }.matchedChapterCoordinate)
-            assertEquals(1, server.requests.count { it.path == "/api/publications/search" })
-            assertEquals(1, server.requests.count { it.path == "/api/publications/sections/search" })
+            assertEquals(2, server.requests.count { it.path == "/api/publications/search" })
+            assertEquals(2, server.requests.count { it.path == "/api/publications/sections/search" })
             assertEquals(1, server.requests.count { it.path == "/api/events/filter" })
 
             val requestCount = server.requests.size
@@ -935,8 +964,8 @@ class MercuryBookRepositorySearchTest {
             val second = repository.searchOutcome(BookSearchQuery.from("cached book"))
             assertEquals(BookSearchStatus.COMPLETE, first.status)
             assertEquals(first, second)
-            assertEquals(1, server.requests.count { it.path == "/api/publications/search" })
-            assertEquals(1, server.requests.count { it.path == "/api/publications/sections/search" })
+            assertEquals(2, server.requests.count { it.path == "/api/publications/search" })
+            assertEquals(2, server.requests.count { it.path == "/api/publications/sections/search" })
         }
     }
 

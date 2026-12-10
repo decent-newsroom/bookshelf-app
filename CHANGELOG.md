@@ -7,6 +7,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Find books and chapters by multiple search words even when the words appear apart or in a different order.
 - Add an Audiobooks shelf to Home with seven LibriVox recordings.
 - Remove the Relay field from book details.
 - Show all NIP-32 language labels, separate licenses, and other labels by namespace in book details.

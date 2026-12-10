@@ -58,9 +58,12 @@ class MercuryBookRepository(
         val plan = SearchPlan.from(query)
         if (plan.isEmpty) return@supervisorScope BookSearchOutcome(emptyList(), BookSearchStatus.COMPLETE)
 
-        val publicationSearches = plan.publicationSearches
-        val publicationResults = publicationSearches.map { search ->
+        val publicationSearch = plan.publicationSearch
+        val publicationResult = publicationSearch?.let { search ->
             async { runSearchBranch { apiClient.searchPublications(search.request, PUBLICATION_SEARCH_LIMIT) } }
+        }
+        val keywordPublicationResult = publicationSearch?.keywordRequest(plan.keywords)?.let { request ->
+            async { runSearchBranch { apiClient.searchPublications(request, PUBLICATION_SEARCH_LIMIT) } }
         }
         val exactResult = plan.exactEventId?.let { id ->
             async { runSearchBranch { apiClient.getEvent(id)?.let(::listOf).orEmpty() } }
@@ -84,6 +87,11 @@ class MercuryBookRepository(
         val sectionResult = plan.sectionQuery?.let { q ->
             async { runSearchBranch { apiClient.searchPublicationSections(q, SECTION_SEARCH_LIMIT) } }
         }
+        val keywordSectionResult = plan.keywords.firstOrNull()
+            ?.takeIf { plan.sectionQuery != null && canSearchSections(it) }
+            ?.let { keyword ->
+                async { runSearchBranch { apiClient.searchPublicationSections(keyword, SECTION_SEARCH_LIMIT) } }
+            }
         val chapterResult = plan.chapterCoordinate?.let { coordinate ->
             async { runSearchBranch { apiClient.getChaptersByCoordinates(listOf(coordinate.coordinate)) } }
         }
@@ -107,13 +115,25 @@ class MercuryBookRepository(
         }
         val coordinateEvents = events(coordinateResult?.await())
         val naddrRelayEvents = events(naddrRelayResult?.await())
-        val publicationEventLists = publicationResults.map { events(it.await()) }
-        // Sections become a usable channel only after their parents are resolved.
-        val sectionBranch = sectionResult?.await()
-        val sectionEvents = when (sectionBranch) {
-            is SearchBranch.Success -> sectionBranch.value.also { if (it.isEmpty()) attempt.record(sectionBranch) }
-            else -> events(sectionBranch)
+        val primaryPublicationEvents = events(publicationResult?.await())
+        val keywordPublicationEvents = events(keywordPublicationResult?.await()).filter { event ->
+            mapIndexEvent(event)?.let { matchesMetadataKeywords(it, query.scope, plan.keywords) } == true
         }
+        val publicationEvents = (primaryPublicationEvents + keywordPublicationEvents).distinctBy(NostrEvent::id)
+        // Defer successful section branches until we know whether they need parent resolution.
+        fun sectionCandidates(branch: SearchBranch<List<NostrEvent>>?): List<NostrEvent> =
+            if (branch is SearchBranch.Success) branch.value else events(branch)
+
+        val sectionBranch = sectionResult?.await()
+        val keywordSectionBranch = keywordSectionResult?.await()
+        val primarySectionEvents = sectionCandidates(sectionBranch)
+        val keywordSectionEvents = sectionCandidates(keywordSectionBranch).filter { event ->
+            val title = firstTagValue(event.tags, "title") ?: firstTagValue(event.tags, "T").orEmpty()
+            plan.keywords.all { keyword ->
+                title.contains(keyword, ignoreCase = true) || event.content.contains(keyword, ignoreCase = true)
+            }
+        }
+        val sectionEvents = (primarySectionEvents + keywordSectionEvents).distinctBy(NostrEvent::id)
         val chapterBranch = chapterResult?.await()
         val chapterEvents = when (chapterBranch) {
             is SearchBranch.Success -> chapterBranch.value.also { if (it.isEmpty()) attempt.record(chapterBranch) }
@@ -166,11 +186,10 @@ class MercuryBookRepository(
                 record(book, setOf(MatchProvenance.EXACT_COORDINATE), metadataRank = index)
             }
         }
-        publicationEventLists.forEachIndexed { searchIndex, publicationEvents ->
-            val search = publicationSearches[searchIndex]
+        if (publicationSearch != null) {
             publicationEvents.forEachIndexed { index, event ->
                 mapIndexEvent(event)?.let { book ->
-                    record(book, metadataProvenance(book, query.normalizedText, search.provenance), metadataRank = index)
+                    record(book, metadataProvenance(book, query.normalizedText, publicationSearch.provenance), metadataRank = index)
                 }
             }
         }
@@ -186,8 +205,8 @@ class MercuryBookRepository(
             publicationContentCoordinate(event)?.let { sectionRanks.putIfAbsent(it, index) }
         }
 
-        if (sectionBranch is SearchBranch.Success && sectionEvents.isNotEmpty() && sectionRanks.isEmpty()) {
-            attempt.record(sectionBranch)
+        if (sectionEvents.none { publicationContentCoordinate(it) != null }) {
+            listOf(sectionBranch, keywordSectionBranch).firstOrNull { it is SearchBranch.Success }?.let(attempt::record)
         }
         val resolvedPublicationEvents = mutableListOf<NostrEvent>()
         val matchedSectionEvents = (exactEvents + chapterEvents + sectionEvents)
@@ -225,7 +244,7 @@ class MercuryBookRepository(
         }
 
         // Reconcile section context with the final publication revision, including metadata hits.
-        val newestBooks = (exactEvents + coordinateEvents + naddrRelayEvents + publicationEventLists.flatten() + resolvedPublicationEvents)
+        val newestBooks = (exactEvents + coordinateEvents + naddrRelayEvents + publicationEvents + resolvedPublicationEvents)
             .mapNotNull(::mapIndexEvent).groupBy { it.coordinate }.mapValues { (_, revisions) ->
                 revisions.sortedWith(compareByDescending<BookSummary> { it.createdAt }.thenBy { it.id }).first()
             }
@@ -704,14 +723,24 @@ class MercuryBookRepository(
         query: String,
         fallback: MatchProvenance,
     ): Set<MatchProvenance> {
-        val needle = query.trim().trim { it == 34.toChar() || it == 39.toChar() }
+        val quoted = isQuotedPhrase(query)
+        val needle = query.trim('"', '\'')
         if (needle.isBlank()) return setOf(fallback)
         val matches = linkedSetOf<MatchProvenance>()
-        if (book.title.contains(needle, ignoreCase = true)) matches += MatchProvenance.TITLE
-        if (book.authors.any { it.contains(needle, ignoreCase = true) }) matches += MatchProvenance.AUTHOR
-        if (book.topics.any { it.contains(needle, ignoreCase = true) }) matches += MatchProvenance.SUBJECT
+        if (matchesSearchTerms(book.title, needle, quoted)) matches += MatchProvenance.TITLE
+        if (book.authors.any { matchesSearchTerms(it, needle, quoted) }) matches += MatchProvenance.AUTHOR
+        if (book.topics.any { matchesSearchTerms(it, needle, quoted) }) matches += MatchProvenance.SUBJECT
         if (book.identifier.contains(needle, ignoreCase = true)) matches += MatchProvenance.IDENTIFIER
         return matches.ifEmpty { setOf(fallback) }
+    }
+
+    private fun matchesMetadataKeywords(book: BookSummary, scope: SearchScope, keywords: List<String>): Boolean {
+        val fields = when (scope) {
+            SearchScope.TITLE -> listOf(book.title)
+            SearchScope.AUTHOR -> book.authors
+            else -> listOf(book.title, book.identifier) + book.authors + book.topics + listOfNotNull(book.sourceUrl)
+        }
+        return keywords.all { keyword -> fields.any { it.contains(keyword, ignoreCase = true) } }
     }
 
     private fun boundedExcerpt(content: String, query: String?, maxLength: Int = MAX_EXCERPT_LENGTH): String? {
@@ -729,18 +758,13 @@ class MercuryBookRepository(
     }
 
     private fun matchesSearchTerms(value: String, query: String, quoted: Boolean = false): Boolean {
-        val terms = query.split(Regex("\\s+")).filter(String::isNotBlank)
+        val terms = query.split(SEARCH_WHITESPACE).filter(String::isNotBlank)
         return if (terms.size <= 1 || quoted) {
             value.contains(query, ignoreCase = true)
         } else {
             terms.all { value.contains(it, ignoreCase = true) }
         }
     }
-
-    private fun isQuotedPhrase(value: String): Boolean =
-        value.length >= 2 &&
-            ((value.first() == 34.toChar() && value.last() == 34.toChar()) ||
-                (value.first() == 39.toChar() && value.last() == 39.toChar()))
 
     private fun <T : Comparable<T>> minOfNullable(first: T?, second: T?): T? =
         when {
@@ -834,7 +858,17 @@ class MercuryBookRepository(
     private data class PublicationSearch(
         val request: MercuryPublicationSearch,
         val provenance: MatchProvenance,
-    )
+    ) {
+        fun keywordRequest(keywords: List<String>): MercuryPublicationSearch? {
+            val keyword = keywords.firstOrNull() ?: return null
+            return when {
+                request.q != null -> request.copy(q = keyword)
+                request.title != null -> request.copy(title = keyword)
+                request.author != null -> request.copy(author = keyword)
+                else -> null
+            }
+        }
+    }
 
     private data class ParsedCoordinate(
         val coordinate: String,
@@ -844,7 +878,8 @@ class MercuryBookRepository(
     )
 
     private data class SearchPlan(
-        val publicationSearches: List<PublicationSearch>,
+        val publicationSearch: PublicationSearch?,
+        val keywords: List<String>,
         val sectionQuery: String?,
         val exactEventId: String?,
         val publicationCoordinate: ParsedCoordinate?,
@@ -852,7 +887,7 @@ class MercuryBookRepository(
         val naddrRelayHints: List<String>?,
     ) {
         val isEmpty: Boolean =
-            publicationSearches.isEmpty() && sectionQuery == null && exactEventId == null &&
+            publicationSearch == null && sectionQuery == null && exactEventId == null &&
                 publicationCoordinate == null && chapterCoordinate == null
 
         companion object {
@@ -861,7 +896,7 @@ class MercuryBookRepository(
                 val coordinate = parseCoordinate(query.coordinate ?: raw)
                 val eventId = query.eventId ?: raw.lowercase(Locale.US).takeIf { HEX_64.matches(it) }
                 if ((raw.isBlank() && coordinate == null && eventId == null && query.language == null)) {
-                    return SearchPlan(emptyList(), null, eventId, null, null, null)
+                    return SearchPlan(null, emptyList(), null, eventId, null, null, null)
                 }
                 val searchText = raw
                 val metadataSearch = when (query.scope) {
@@ -876,13 +911,14 @@ class MercuryBookRepository(
                     )
                     SearchScope.CHAPTER_CONTENT -> null
                 }
-                val metadata = if (coordinate == null && eventId == null) listOfNotNull(metadataSearch) else emptyList()
+                val metadata = metadataSearch.takeIf { coordinate == null && eventId == null }
                 val section = when (query.scope) {
                     SearchScope.ALL, SearchScope.CHAPTER_CONTENT -> searchText.takeIf(::canSearchSections)
                     else -> null
                 }
                 return SearchPlan(
-                    publicationSearches = metadata,
+                    publicationSearch = metadata,
+                    keywords = if (coordinate == null && eventId == null) searchKeywords(searchText) else emptyList(),
                     sectionQuery = section,
                     exactEventId = eventId,
                     publicationCoordinate = coordinate?.takeIf { it.kind == BookKinds.PUBLICATION_INDEX },
@@ -906,6 +942,7 @@ class MercuryBookRepository(
         const val SECTION_SEARCH_LIMIT = 60
         const val SECTION_PUBLICATION_LIMIT = 100
         val HEX_64 = Regex("^[a-f0-9]{64}$", RegexOption.IGNORE_CASE)
+        val SEARCH_WHITESPACE = Regex("[\\s\\p{Z}]+")
         val ROMAN_NUMERAL = Regex("^[ivxlcdm]+$", RegexOption.IGNORE_CASE)
         val GUTENBERG_IDENTIFIER = Regex("^pg(\\d+)(?:[-_].*)?$", RegexOption.IGNORE_CASE)
         val GUTENBERG_URL_PATH = Regex("/(?:ebooks|files|cache/epub)/(\\d+)(?:/|$)")
@@ -942,6 +979,19 @@ class MercuryBookRepository(
         }
 
         fun canSearchSections(value: String): Boolean = value.trim().length in BookSearchLimits.SECTION_MIN..BookSearchLimits.TEXT
+
+        fun searchKeywords(value: String): List<String> {
+            if (isQuotedPhrase(value)) return emptyList()
+            return value.split(SEARCH_WHITESPACE)
+                .filter(String::isNotBlank)
+                .distinctBy { it.lowercase(Locale.ROOT) }
+                .takeIf { it.size > 1 }
+                .orEmpty()
+                .sortedByDescending(String::length)
+        }
+
+        fun isQuotedPhrase(value: String): Boolean =
+            value.length >= 2 && value.first() == value.last() && (value.first() == '"' || value.first() == '\'')
     }
 }
 private sealed interface SearchBranch<out T> {

@@ -37,12 +37,14 @@ The shared kind-30040 mapper groups nonblank NIP-32 labels by namespace and keep
 
 `BookSearchQuery` produces transient `BookSearchResult` values and complete, partial, or unavailable `BookSearchOutcome`s. Search has one field and a session-only **Search book contents** toggle, off by default. Changing it affects the next explicit Search/IME submission only.
 
-- Default `METADATA` sends one publication `q` request. Structured prefixes select their field; `content:` selects chapter-only search.
+- Default `METADATA` sends a publication `q` request. Structured prefixes select their field, and `content:` selects chapter-only search.
 - With the toggle on, `CHAPTER_CONTENT` requests only sections plus bounded parent resolution. Metadata prefixes become literal content text; an optional `content:` prefix is stripped.
 - Exact IDs, coordinates, and kind-30040 `naddr` references keep dedicated routes. Coordinates use author plus `#d`, never a broad author window. Secure `naddr` relay hints join configured read relays, capped at eight, with parallel HTTP exact lookup.
 - Text fields are bounded to 160 characters, language to 32, identifier to 512; section queries require 4–160 characters. Invalid input produces feedback rather than silently broadening a query.
 
 The preferred base is `https://decentnewsroom.com/books/api`. Transport failures and HTTP 5xx may use the legacy Mercury HTTPS fallback; empty success and 4xx are authoritative. The HTTP base is never converted into a relay URL. Sections use a derived OkHttp client with a 120-second read timeout; other requests retain the shared 20-second read timeout. This is per-read, not an overall search deadline.
+
+Unquoted queries with multiple distinct terms can send one additional request per eligible endpoint using the longest eligible term. Metadata, title, author, and section text searches use this lookup. Additional candidates must contain every term, ignoring case and order, in the selected metadata fields or within one chapter. Primary results keep their rank ahead of added candidates within each channel. Quoted queries and exact references use their existing lookup paths. See [ADR 0071](decisions/0071-multi-word-search.md).
 
 Only verified kind-30040 indexes and kind-30041 sections are mapped. Parents resolve through bounded reverse `#a` queries and must reference the matched section, including after newest-index reconciliation. Parent lookup failure is not successful empty search. Results retain provenance, chapter coordinate/title, and at most 320 excerpt characters from the returned verified section. An analyzed hit without a literal local match uses generic text-match wording. Content cards keep book and chapter context together; changing the toggle cannot relabel existing results.
 
