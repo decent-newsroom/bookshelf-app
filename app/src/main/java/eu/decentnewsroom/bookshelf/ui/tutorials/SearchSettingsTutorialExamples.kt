@@ -29,9 +29,11 @@ internal fun SearchSettingsTutorialExample(example: TutorialExample) {
             query = if (example == TutorialExample.SearchBooks) TutorialSamples.book().title
                 else stringResource(R.string.tutorial_example_search_phrase),
             searchBookContents = example == TutorialExample.SearchChapters,
+            preferAudiobooks = false,
             isSearching = false,
             onQueryChanged = {},
             onSearchBookContentsChanged = {},
+            onPreferAudiobooksChanged = {},
             onSearch = {},
             readOnly = true,
         )

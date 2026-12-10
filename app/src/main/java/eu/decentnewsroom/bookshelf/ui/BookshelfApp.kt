@@ -317,6 +317,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             onQueryChanged = viewModel::updateQuery,
                             onSearch = viewModel::submitSearch,
                             onSearchBookContentsChanged = viewModel::setSearchBookContents,
+                            onPreferAudiobooksChanged = viewModel::setPreferAudiobooks,
                             onOpenMatch = viewModel::openMatchingChapter,
                             onOpen = viewModel::openBook,
                             onLongPress = viewModel::showBookActions,

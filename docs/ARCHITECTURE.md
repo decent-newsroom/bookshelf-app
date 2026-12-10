@@ -35,12 +35,14 @@ The shared kind-30040 mapper groups nonblank NIP-32 labels by namespace and keep
 
 ## Mercury Search
 
-`BookSearchQuery` produces transient `BookSearchResult` values and complete, partial, or unavailable `BookSearchOutcome`s. Search has one field and a session-only **Search book contents** toggle, off by default. Changing it affects the next explicit Search/IME submission only.
+`BookSearchQuery` produces transient `BookSearchResult` values and complete, partial, or unavailable `BookSearchOutcome`s. Search has one field and two session-only toggles, **Search book contents** and **Prefer audiobooks**, both off by default. Changes apply on the next explicit Search/IME submission.
 
 - Default `METADATA` sends a publication `q` request. Structured prefixes select their field, and `content:` selects chapter-only search.
 - With the toggle on, `CHAPTER_CONTENT` requests only sections plus bounded parent resolution. Metadata prefixes become literal content text; an optional `content:` prefix is stripped.
 - Exact IDs, coordinates, and kind-30040 `naddr` references keep dedicated routes. Coordinates use author plus `#d`, never a broad author window. Secure `naddr` relay hints join configured read relays, capped at eight, with parallel HTTP exact lookup.
 - Text fields are bounded to 160 characters, language to 32, identifier to 512; section queries require 4–160 characters. Invalid input produces feedback rather than silently broadening a query.
+
+**Prefer audiobooks** displays and appends `librivox` to ordinary metadata and chapter searches, including empty input, unless it is already present. Explicit field filters, quoted phrases, and exact references retain their existing query text. Language filters can accompany the keyword. Fresh and cached results place audiobooks first while preserving relevance order within both groups. See [ADR 0072](decisions/0072-prefer-audiobooks-search.md).
 
 The preferred base is `https://decentnewsroom.com/books/api`. Transport failures and HTTP 5xx may use the legacy Mercury HTTPS fallback; empty success and 4xx are authoritative. The HTTP base is never converted into a relay URL. Sections use a derived OkHttp client with a 120-second read timeout; other requests retain the shared 20-second read timeout. This is per-read, not an overall search deadline.
 

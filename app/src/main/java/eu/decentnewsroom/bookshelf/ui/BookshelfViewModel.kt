@@ -29,7 +29,10 @@ import eu.decentnewsroom.bookshelf.ui.reader.resolveTrackedReaderChapterIndex
 import eu.decentnewsroom.bookshelf.ui.reader.ReaderObservation
 import eu.decentnewsroom.bookshelf.ui.reader.ReaderTrackingGate
 import eu.decentnewsroom.bookshelf.ui.reader.localReadingCycleTime
+import eu.decentnewsroom.bookshelf.ui.search.parseSearchInput
 import eu.decentnewsroom.bookshelf.ui.search.searchOutcomeMessage
+import eu.decentnewsroom.bookshelf.ui.search.withAudiobookKeyword
+import eu.decentnewsroom.bookshelf.ui.search.withPreferredAudiobooks
 import eu.decentnewsroom.bookshelf.ui.ratings.ratingComposerForBook
 import eu.decentnewsroom.bookshelf.data.discovery.CuratedShelfRepository
 import eu.decentnewsroom.bookshelf.data.bookshelf.LocalBookshelfStore
@@ -362,14 +365,17 @@ class BookshelfViewModel(
         _uiState.update { it.copy(searchBookContents = searchContents) }
     }
 
+    fun setPreferAudiobooks(preferAudiobooks: Boolean) {
+        _uiState.update { it.copy(preferAudiobooks = preferAudiobooks) }
+    }
+
     fun submitSearch() {
         cancelSearchWork()
         val generation = searchGeneration
         val searchState = _uiState.value
-        val query = BookSearchQuery.from(
-            searchState.query,
-            if (searchState.searchBookContents) SearchScope.CHAPTER_CONTENT else SearchScope.METADATA,
-        )
+        val parsedQuery = parseSearchInput(searchState.query, searchState.searchBookContents)
+        val preferAudiobooks = searchState.preferAudiobooks
+        val query = if (preferAudiobooks) parsedQuery.withAudiobookKeyword() else parsedQuery
         val validation = query.validationMessage()
             ?: if (query.eventId == null && query.coordinate == null && query.language == null && query.normalizedText.length < 2)
                 "Enter at least two characters to search." else null
@@ -386,7 +392,7 @@ class BookshelfViewModel(
                     if (generation == searchGeneration) _uiState.update {
                         it.copy(
                             isSearching = false,
-                            searchResults = cached?.results.orEmpty(),
+                            searchResults = cached?.results.orEmpty().withPreferredAudiobooks(preferAudiobooks),
                             searchMessage = "Offline. Search needs internet; available results are from this session.",
                         )
                     }
@@ -395,7 +401,11 @@ class BookshelfViewModel(
                 val outcome = repository.searchOutcome(query)
                 currentCoroutineContext().ensureActive()
                 if (generation == searchGeneration) _uiState.update {
-                    it.copy(isSearching = false, searchResults = outcome.results, searchMessage = searchOutcomeMessage(outcome))
+                    it.copy(
+                        isSearching = false,
+                        searchResults = outcome.results.withPreferredAudiobooks(preferAudiobooks),
+                        searchMessage = searchOutcomeMessage(outcome),
+                    )
                 }
             } catch (exception: CancellationException) {
                 throw exception
@@ -2004,6 +2014,7 @@ data class BookshelfUiState(
     val isSearchOpen: Boolean = false,
     val query: String = "",
     val searchBookContents: Boolean = false,
+    val preferAudiobooks: Boolean = false,
     val isSearching: Boolean = false,
     val searchResults: List<BookSearchResult> = emptyList(),
     val searchMessage: String? = null,

@@ -7,6 +7,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.2.3]
+
+- Add Prefer audiobooks to search. It adds librivox to the query even when the field is empty and puts audiobook results first.
 - Find books and chapters by multiple search words even when the words appear apart or in a different order.
 - Add an Audiobooks shelf to Home with seven LibriVox recordings.
 - Remove the Relay field from book details.
