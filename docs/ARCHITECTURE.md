@@ -150,9 +150,13 @@ Explicit **Finish** after the actual final section confirms inline and removes t
 
 ## Rendering and Cache Invariants
 
-Chapter content is AsciiDoc. Despite its name, `AsciidoctorChapterRenderer` uses Android-compatible `asciidoc-kmp`, producing CSS-free body HTML without JRuby/AsciidoctorJ. The reader converts fragments to native Compose `AnnotatedString`; `renderedHtml` is preferred, raw `content` is fallback. Sources above 2 MiB or fragments above 4 MiB are not cached/exposed as rendered HTML. Writes are atomic/serialized and pruned by access to 64 MiB / 1,000 entries.
+Chapter content is AsciiDoc. Despite its name, `AsciidoctorChapterRenderer` uses Android-compatible `asciidoc-kmp`, producing CSS-free body HTML without JRuby/AsciidoctorJ. The reader prefers `renderedHtml` and falls back to raw `content`. Sources above 2 MiB or fragments above 4 MiB are not cached/exposed as rendered HTML. Writes are atomic/serialized and pruned by access to 64 MiB / 1,000 entries.
 
 The reader places native audio controls at rendered AsciiDoc audio blocks and keeps text highlights anchored to the chapter. Embedded clips stream on demand through the guarded public HTTPS audio transport. The reader owns one foreground player, pauses it when the app stops, and releases it on reader exit. See [ADR 0074](decisions/0074-inline-chapter-audio.md).
+
+The reader renders AsciiDoc image blocks as figures with selectable captions below them and renders inline image macros within their text lines. Chapter images load through a dedicated Coil loader that shares the public HTTPS network checks used for audio. Cached chapter HTML can supply images and captions. See [ADR 0075](decisions/0075-chapter-images-and-captions.md).
+
+The reader parses structural blocks locally with Jsoup and converts formatted text within them to Compose `AnnotatedString`. Native blocks preserve quote attribution, verse and verbatim whitespace, scene breaks, table headers and spans, admonition labels, and code callout numbers. Nested media uses the chapter's existing controls. The renderer normalizes source forms where `asciidoc-kmp` loses block structure. A versioned HTML cache key allows those fragments to regenerate from saved AsciiDoc on offline opens. See [ADR 0076](decisions/0076-structured-chapter-blocks.md).
 
 Highlights select displayed text and persist UTF-16 offsets/contextual anchors. Unsigned, unqueued private highlights can be deleted; signed/queued events cannot be locally deleted while delivering. Publishing retains the private record and sends the immutable NIP-84 event through its outbox. Book-root NIP-22 tags are uppercase `A`/`K`/`P`; chapter-parent tags are lowercase `a`/`k`/`p`. See [threading reference](HIGHLIGHT_THREADING.md) and [ADR 0033](decisions/0033-private-highlight-deletion.md).
 

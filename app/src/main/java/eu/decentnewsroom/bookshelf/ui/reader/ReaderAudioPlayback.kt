@@ -34,7 +34,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import eu.decentnewsroom.bookshelf.AppGraph
 import eu.decentnewsroom.bookshelf.data.audiobook.audiobookNetwork
-import eu.decentnewsroom.bookshelf.data.audiobook.isPublicAudioUrl
+import eu.decentnewsroom.bookshelf.data.connectivity.isPublicMediaUrl
 import eu.decentnewsroom.bookshelf.ui.audiobook.audioTime
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
 import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
@@ -42,7 +42,7 @@ import kotlinx.coroutines.delay
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-internal data class ReaderAudioId(val chapterOccurrence: String, val blockIndex: Int, val source: String)
+internal data class ReaderAudioId(val chapterOccurrence: String, val blockPath: String, val source: String)
 
 internal data class ReaderAudioState(
     val clip: ReaderAudioId,
@@ -128,7 +128,7 @@ internal fun rememberReaderAudioPlayback(bookCoordinate: String): ReaderAudioPla
 
 @Composable
 internal fun InlineChapterAudio(id: ReaderAudioId, playback: ReaderAudioPlayback, colors: ReaderColors) {
-    val url = remember(id.source) { id.source.toHttpUrlOrNull()?.takeIf(HttpUrl::isPublicAudioUrl) }
+    val url = remember(id.source) { id.source.toHttpUrlOrNull()?.takeIf(HttpUrl::isPublicMediaUrl) }
     val active = playback.state?.takeIf { it.clip == id }
     var offline by remember(id) { mutableStateOf(false) }
     Column {

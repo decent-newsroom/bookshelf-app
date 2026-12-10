@@ -5,11 +5,14 @@ import eu.decentnewsroom.bookshelf.playback.AudiobookPlayback
 
 import android.content.Context
 import android.util.Log
+import coil3.ImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightStore
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightOutbox
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightOutboxDispatcher
 import eu.decentnewsroom.bookshelf.data.bookshelf.LocalBookshelfStore
 import eu.decentnewsroom.bookshelf.data.connectivity.ValidatedInternetConnectivity
+import eu.decentnewsroom.bookshelf.data.connectivity.publicMediaClientBuilder
 import eu.decentnewsroom.bookshelf.data.discovery.BookRecommendationCache
 import eu.decentnewsroom.bookshelf.data.discovery.BookRecommendationRepository
 import eu.decentnewsroom.bookshelf.data.discovery.CuratedShelfRepository
@@ -88,6 +91,7 @@ object AppGraph {
     private var relaySyncStore: BookshelfRelaySync? = null
     private var nostrProfileRepositoryStore: NostrProfileRepository? = null
     private var chapterHtmlCacheStore: ChapterHtmlCache? = null
+    private var chapterImageLoaderStore: ImageLoader? = null
     private var offlineBookCacheStore: OfflineBookCache? = null
     private var audiobookDownloadsStore: AudiobookDownloads? = null
     private var audiobookPlaybackStore: AudiobookPlayback? = null
@@ -147,6 +151,8 @@ object AppGraph {
 
     val chapterHtmlCache: ChapterHtmlCache
         get() = chapterHtmlCacheStore ?: error("AppGraph.initialize(context) must be called before using chapter HTML cache.")
+    internal val chapterImageLoader: ImageLoader
+        get() = checkNotNull(chapterImageLoaderStore)
 
     val offlineBookCache: OfflineBookCache
         get() = offlineBookCacheStore ?: error("AppGraph.initialize(context) must be called before using offline book cache.")
@@ -177,6 +183,13 @@ object AppGraph {
 
         if (connectivityStore == null) {
             connectivityStore = ValidatedInternetConnectivity(appContext)
+        }
+        if (chapterImageLoaderStore == null) {
+            chapterImageLoaderStore = ImageLoader.Builder(appContext).components {
+                add(OkHttpNetworkFetcherFactory(callFactory = {
+                    publicMediaClientBuilder { connectivity.isOnline }.build()
+                }))
+            }.build()
         }
         if (audiobookDownloadsStore == null) {
             audiobookDownloadsStore = AudiobookDownloads(appContext) { connectivity.isOnline }

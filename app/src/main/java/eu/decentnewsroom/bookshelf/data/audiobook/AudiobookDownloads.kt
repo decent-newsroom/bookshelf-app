@@ -1,5 +1,6 @@
 package eu.decentnewsroom.bookshelf.data.audiobook
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.system.ErrnoException
@@ -25,6 +26,7 @@ import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.offline.ProgressiveDownloader
 import androidx.media3.exoplayer.scheduler.Requirements
 import eu.decentnewsroom.bookshelf.data.reader.hasOlderChaptersThan
+import eu.decentnewsroom.bookshelf.data.connectivity.isPublicMediaUrl
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.domain.BookDetail
 import eu.decentnewsroom.bookshelf.domain.BookSummary
@@ -367,7 +369,7 @@ private fun trackKeys(detail: BookDetail): Set<String> = detail.chapters.mapNotN
 private fun BookChapter.downloadUrl(): String? {
     val track = audio ?: return null
     return track.url.takeIf { url ->
-        id != null && url.toHttpUrlOrNull()?.isPublicAudioUrl() == true &&
+        id != null && url.toHttpUrlOrNull()?.isPublicMediaUrl() == true &&
             Util.inferContentTypeForUriAndMimeType(Uri.parse(url), track.mimeType) == C.CONTENT_TYPE_OTHER
     }
 }
@@ -395,5 +397,7 @@ private class CapacityLimitedSink(private val cache: SimpleCache, private val de
 private class AudiobookCapacityException : IOException("Audiobook storage is full.")
 private const val AUDIO_CAPACITY = 2L * 1024 * 1024 * 1024
 private val BOOK_REVISION = compareBy<BookSummary> { it.createdAt }.thenBy { it.id }
+@OptIn(markerClass = [UnstableApi::class])
 private val ACTIVE_STATES = setOf(Download.STATE_QUEUED, Download.STATE_DOWNLOADING, Download.STATE_RESTARTING)
+@OptIn(markerClass = [UnstableApi::class])
 private val RETRYABLE_STATES = setOf(Download.STATE_FAILED, Download.STATE_STOPPED, Download.STATE_COMPLETED, Download.STATE_REMOVING)

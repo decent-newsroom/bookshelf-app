@@ -81,5 +81,7 @@ Two existing records share number 0015. Their descriptive filenames remain stabl
 | [ADR 0072: Prefer audiobooks in search](0072-prefer-audiobooks-search.md) | Accepted; extends 0043/0071 |
 | [ADR 0073: Retry missing audiobook chapters](0073-retry-missing-audiobook-chapters.md) | Accepted; extends 0061/0064 |
 | [ADR 0074: Play embedded audio in text chapters](0074-inline-chapter-audio.md) | Accepted; reuses transport from 0064 |
+| [ADR 0075: Render chapter images and captions](0075-chapter-images-and-captions.md) | Accepted; extends 0074 |
+| [ADR 0076: Render structured chapter blocks](0076-structured-chapter-blocks.md) | Accepted; extends 0074/0075 |
 
 Update supersession links when revising a decision. Proposed/deferred slices are not implementation claims, and acceptance checklists are not evidence that runtime verification passed.

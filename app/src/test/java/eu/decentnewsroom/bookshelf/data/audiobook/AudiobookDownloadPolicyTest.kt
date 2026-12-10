@@ -1,5 +1,6 @@
 package eu.decentnewsroom.bookshelf.data.audiobook
 
+import eu.decentnewsroom.bookshelf.data.connectivity.isPublicMediaUrl
 import eu.decentnewsroom.bookshelf.domain.AudiobookTrack
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.domain.ChapterReference
@@ -48,8 +49,8 @@ class AudiobookDownloadPolicyTest {
 
     @Test
     fun restrictsMediaRequestTargetsBeforeConnecting() {
-        assertTrue("https://archive.org/book.mp3".toHttpUrl().isPublicAudioUrl())
-        assertTrue("https://[2606:4700:4700::1111]/book.mp3".toHttpUrl().isPublicAudioUrl())
+        assertTrue("https://archive.org/book.mp3".toHttpUrl().isPublicMediaUrl())
+        assertTrue("https://[2606:4700:4700::1111]/book.mp3".toHttpUrl().isPublicMediaUrl())
         for (invalid in listOf(
             "http://archive.org/book.mp3",
             "https://user:password@archive.org/book.mp3",
@@ -60,6 +61,6 @@ class AudiobookDownloadPolicyTest {
             "https://[::1]/book.mp3",
             "https://[fd00::1]/book.mp3",
             "https://printer.local/book.mp3",
-        )) assertFalse(invalid, invalid.toHttpUrl().isPublicAudioUrl())
+        )) assertFalse(invalid, invalid.toHttpUrl().isPublicMediaUrl())
     }
 }

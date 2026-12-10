@@ -19,7 +19,10 @@ class ReaderContentCoordinator(
 ) {
     suspend fun open(book: BookSummary, isSaved: Boolean): BookDetail {
         val cached = if (isSaved) offlineBookCache.load(book.coordinate) else null
-        if (!isInternetAvailable()) return cached ?: throw OfflineBookUnavailableException
+        if (!isInternetAvailable()) {
+            val saved = cached ?: throw OfflineBookUnavailableException
+            return if (saved.summary.isAudiobook) saved else chapterHtmlCache.renderNormalizedBlocks(saved)
+        }
         val remote = try {
             repository.openBook(book)
         } catch (exception: CancellationException) {

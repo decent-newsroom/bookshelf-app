@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.rememberSelectionState
 import androidx.compose.material3.Button
@@ -72,6 +73,7 @@ internal fun HighlightableChapterText(
     colors: ReaderColors,
     onSaveHighlight: (chapter: BookChapter, displayedText: String, start: Int, end: Int) -> Unit,
     highlightRanges: List<IntRange>? = null,
+    inlineContent: Map<String, InlineTextContent> = emptyMap(),
 ) {
     val selectionState = rememberSelectionState()
     val displayedText = text.text
@@ -89,6 +91,7 @@ internal fun HighlightableChapterText(
                     ranges = ranges,
                     preferences = preferences,
                     colors = colors,
+                    inlineContent = inlineContent,
                     onTextLayout = { textLayoutResult.value = it },
                 )
             }
@@ -151,11 +154,20 @@ internal fun rememberChapterHighlightRanges(
     chapter: BookChapter,
     highlights: List<ReaderHighlight>,
     displayedText: String,
-): List<IntRange> = remember(highlights, displayedText, chapter.reference.coordinate) {
+    legacyText: (() -> String)? = null,
+): List<IntRange> = remember(highlights, displayedText, chapter.reference.coordinate, legacyText) {
+    val previousText by lazy { legacyText?.invoke() }
     highlights
         .asSequence()
         .filter { it.chapterCoordinate == chapter.reference.coordinate }
-        .mapNotNull { HighlightAnchors.resolve(it, displayedText) }
+        .mapNotNull { highlight ->
+            HighlightAnchors.resolve(highlight, displayedText)
+                ?: legacyText?.let {
+                    uniquelySelectedRange(displayedText, highlight.quote)?.takeIf {
+                        previousText?.let { old -> HighlightAnchors.resolve(highlight, old) } != null
+                    }
+                }
+        }
         .toList()
 }
 
@@ -166,6 +178,7 @@ internal fun HighlightedChapterText(
     ranges: List<IntRange>,
     preferences: ReaderPreferences,
     colors: ReaderColors,
+    inlineContent: Map<String, InlineTextContent> = emptyMap(),
     onTextLayout: (TextLayoutResult) -> Unit = {},
 ) {
     val annotatedText = remember(text, ranges, colors.accent) {
@@ -174,6 +187,7 @@ internal fun HighlightedChapterText(
     Text(
         text = annotatedText,
         modifier = Modifier.fillMaxWidth(),
+        inlineContent = inlineContent,
         onTextLayout = onTextLayout,
         style = MaterialTheme.typography.bodyLarge.merge(readerTextStyle(preferences)).copy(color = colors.text),
     )

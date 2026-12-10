@@ -49,6 +49,13 @@ class ChapterHtmlCache private constructor(
             book.copy(chapters = book.chapters.map { chapter -> renderChapter(chapter) })
         }
 
+    internal suspend fun renderNormalizedBlocks(book: BookDetail): BookDetail =
+        withContext(Dispatchers.IO) {
+            book.copy(chapters = book.chapters.map { chapter ->
+                if (chapter.content?.needsBlockNormalization() == true) renderChapter(chapter) else chapter
+            })
+        }
+
     suspend fun stats(): ChapterHtmlCacheStats =
         withContext(Dispatchers.IO) {
             mutex.withLock { readStats() }
@@ -170,7 +177,7 @@ class ChapterHtmlCache private constructor(
 
     private companion object {
         const val CACHE_DIRECTORY = "chapter-html"
-        const val CACHE_VERSION = "asciidoc-kmp-fragment-v3"
+        const val CACHE_VERSION = "asciidoc-kmp-fragment-v4"
         const val MAX_SOURCE_BYTES = 2 * 1024 * 1024
         const val MAX_ENTRY_BYTES = 4 * 1024 * 1024
         const val MAX_CACHE_SIZE_BYTES = 64L * 1024 * 1024
