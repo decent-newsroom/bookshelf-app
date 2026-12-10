@@ -1,8 +1,13 @@
 package eu.decentnewsroom.bookshelf.data.discovery
 
+import com.vitorpamplona.quartz.nip19Bech32.entities.NAddress
+import eu.decentnewsroom.bookshelf.domain.BookKinds
+
 data class CuratedShelfSpec(val id: String, val title: String, val publicationNaddrs: List<String>)
 
 object CuratedShelfCatalog {
+    private const val AUDIOBOOK_PUBLISHER = "bd69dcb1362336cf9666e0980217d5d2d8d12de19eed88ef1ace47dd4e2c8260"
+
     val shelves = listOf(
         CuratedShelfSpec(
             id = "adventure",
@@ -18,6 +23,21 @@ object CuratedShelfCatalog {
                 "naddr1qqd8qeeex5khg6r994c8y6tndahx2u3ddanz67n9dejxzqgawaehxw309akk2unrw4e8jttjv4kxz7fwd9khwctvvshx2agzyqlp458n5hfuzgj9mdmcs4rvgwk78ktudczxck20vqtu6mx5zerfqqcyqqq82kqyulhm4",
                 "naddr1qqdhqee4x5uz6argv5khg6rfwf68jttwd9hx2ttnw3jhqucpr4mhxue69uhk6etjvd6hy7fdwfjkccte9e5k6ampd3jzuet4qgsruxks7wja8sfzghdh0zz5d3p6mc7e03hqgmzefasp0ntv6stydyqrqsqqqa2clkzgw0",
             ),
+        ),
+        CuratedShelfSpec(
+            id = "audiobooks",
+            title = "Audiobooks",
+            publicationNaddrs = listOf(
+                "librivox-200",
+                "librivox-443",
+                "librivox-332",
+                "librivox-1035",
+                "librivox-10043",
+                "librivox-56",
+                "librivox-816",
+            ).map { identifier ->
+                NAddress.create(BookKinds.PUBLICATION_INDEX, AUDIOBOOK_PUBLISHER, identifier, emptyList())
+            },
         ),
         CuratedShelfSpec(
             id = "romance",

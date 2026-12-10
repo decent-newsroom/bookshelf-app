@@ -19,12 +19,12 @@ class CuratedShelfTest {
     @Test
     fun catalogNaddrsDecodeToPublicationCoordinatesInOrder() {
         assertEquals(
-            listOf(9, 10, 10, 10, 7, 8, 8, 10),
+            listOf(9, 7, 10, 10, 10, 7, 8, 8, 10),
             CuratedShelfCatalog.shelves.map { it.publicationNaddrs.size },
         )
 
         val all = CuratedShelfCatalog.shelves.flatMap { it.publicationNaddrs }
-        assertEquals(72, all.size)
+        assertEquals(79, all.size)
         all.forEach { naddr ->
             val reference = NaddrPublicationReferenceDecoder.decode(naddr)
             assertNotNull(naddr, reference)
@@ -35,6 +35,13 @@ class CuratedShelfTest {
             "30040:3e1ad0f3a5d3c12245db7788546c43ade3d97c6e046c594f6017cd6cd4164690:" +
                 "pg27780-treasure-island",
             NaddrPublicationReferenceDecoder.decode(all.first())?.coordinate,
+        )
+        val audiobooks = CuratedShelfCatalog.shelves.single { it.id == "audiobooks" }
+        val audiobookCoordinatePrefix = "30040:bd69dcb1362336cf9666e0980217d5d2d8d12de19eed88ef1ace47dd4e2c8260:"
+        assertEquals("Audiobooks", audiobooks.title)
+        assertEquals(
+            listOf(200, 443, 332, 1035, 10043, 56, 816).map { "${audiobookCoordinatePrefix}librivox-$it" },
+            audiobooks.publicationNaddrs.map { NaddrPublicationReferenceDecoder.decode(it)?.coordinate },
         )
         assertNull(NaddrPublicationReferenceDecoder.decode("not-an-naddr"))
     }
