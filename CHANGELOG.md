@@ -7,6 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Use a playback speed slider with 0.25× increments from 0.75× to 2×.
+
 ## [v0.2.2]
 
 - Update the Zapstore listing.

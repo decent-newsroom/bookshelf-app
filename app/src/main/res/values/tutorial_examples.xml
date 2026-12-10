@@ -14,7 +14,7 @@
     <string name="tutorial_example_check_offline">Contents showing two available chapters and one chapter marked Not saved on this device.</string>
     <string name="tutorial_example_restore_downloads">Storage settings with only Offline reading cache selected and Clear selected caches. Clearing removes stored book content.</string>
     <string name="tutorial_example_start_listening">A card for The Lantern Path marked Audiobook with three chapters.</string>
-    <string name="tutorial_example_choose_auto_play">Playback settings with 1.0× speed selected and Auto-play next chapter turned on.</string>
+    <string name="tutorial_example_choose_auto_play">Playback speed slider set to 1.0× and Auto-play next chapter turned on.</string>
     <string name="tutorial_example_download_audiobook">Offline listening with a Download audiobook button.</string>
     <string name="tutorial_example_offline_listening">Offline listening</string>
     <string name="tutorial_example_download_action">Download audiobook</string>

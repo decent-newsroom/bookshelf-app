@@ -18,7 +18,7 @@ Bookshelf remembers where you stopped on this device.
 
 Step ID: `choose_auto_play`
 
-Tap the speedometer at the top of the audiobook to open Playback settings. Choose a speed and leave Auto-play next chapter on to keep listening when a chapter ends. Turn it off to pause after each chapter.
+Tap the speedometer at the top of the audiobook to open Playback settings. Use the Playback speed slider to adjust how fast the narration plays. Leave Auto-play next chapter on to keep listening when a chapter ends, or turn it off to pause after each chapter.
 
 You can also find these controls in Settings > Playback. Bookshelf remembers both choices across audiobooks.
 
