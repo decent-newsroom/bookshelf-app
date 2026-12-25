@@ -9,6 +9,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [v0.2.6]
 
+- Fix GitHub release verification by pinning the Gradle 9.9.4 distribution checksum.
 - Make nested sections in the reader's Contents menu collapsible.
 - Refresh large downloaded text books in chapter batches while preserving the previous copy if the refresh fails.
 - Load large text books in chapter batches, let readers retry unavailable contents, and download remaining sections for offline reading.

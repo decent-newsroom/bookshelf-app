@@ -17,7 +17,7 @@ grep -Fq '<exclude domain="file" path="bookshelf" />' "$modern"
 grep -Fq '<include domain="file" path="bookshelf/local-v1.json" />' "$modern"
 grep -Fq '<include domain="sharedpref" path="bookshelf_reader.xml" />' "$modern"
 grep -Fq '<include domain="sharedpref" path="bookshelf_chapter_sources.xml" />' "$modern"
-grep -Fq 'distributionSha256Sum=acd53f1edaf02f1a8ff99879f8a34b302661a057d9b063ae9e35b552f804d20a' "$wrapper"
+grep -Fq 'distributionSha256Sum=b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b' "$wrapper"
 test "$(sha256sum "$wrapper_jar" | cut -d' ' -f1)" = \
   7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d
 
