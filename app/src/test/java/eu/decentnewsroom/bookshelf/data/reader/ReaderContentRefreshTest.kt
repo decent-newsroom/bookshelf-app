@@ -33,6 +33,62 @@ class ReaderContentRefreshTest {
     )
 
     @Test
+    fun largeRefreshSavesEveryBatchAndLaterFailurePreservesPreviousCopy() = runBlocking {
+        val root = Files.createTempDirectory("refresh-large-book").toFile()
+        try {
+            val children = (0 until 601).map { index ->
+                listOf("a", coordinate(30041, "leaf-$index"))
+            }
+            val originalIndex = index("root", 1, children)
+            val updatedIndex = index("root", 2, children)
+            var currentIndex = updatedIndex
+            var missingLast = false
+            val requests = mutableListOf<Int>()
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").body("[]".toResponseBody()).build()
+            }.build()
+            val repository = MercuryBookRepository(MercuryApiClient(client, "https://example.test"),
+                chapterEventSource = object : ChapterEventSource {
+                    override suspend fun fetchChapters(references: List<ChapterReference>): List<NostrEvent> {
+                        requests.add(references.size)
+                        return references.filterNot { missingLast && it.identifier == "leaf-600" }.map { reference ->
+                            val number = reference.identifier.removePrefix("leaf-").toInt()
+                            NostrEvent(id = (number + 1_000).toString(16).padStart(64, '0'),
+                                pubkey = author, kind = 30041, createdAt = 2,
+                                tags = listOf(listOf("d", reference.identifier)), content = "Text ${reference.identifier}")
+                        }
+                    }
+                }, publicationIndexRelaySource = PublicationIndexRelaySource { listOf(currentIndex) })
+            val cache = OfflineBookCache(root)
+            val renderer = object : ChapterRenderer {
+                override suspend fun render(source: String) = RenderedChapter.Html("<p>$source</p>")
+            }
+            val coordinator = ReaderContentCoordinator(repository, cache, ChapterHtmlCache(root, renderer)) { true }
+            val summary = requireNotNull(repository.mapIndexEvent(originalIndex))
+
+            val refreshed = coordinator.refresh(summary)
+            assertEquals(601, refreshed.chapters.size)
+            assertEquals(0, refreshed.missingChapterCount)
+            assertTrue(requests.isNotEmpty() && requests.all { it in 1..50 })
+            val saved = requireNotNull(cache.load(summary.coordinate))
+            assertEquals("Text leaf-600", saved.chapters[600].content)
+            assertEquals(updatedIndex.id, saved.summary.id)
+
+            // A late missing batch must never replace the successfully refreshed copy.
+            currentIndex = index("root", 3, children)
+            missingLast = true
+            requests.clear()
+            assertTrue(runCatching { coordinator.refresh(summary) }.isFailure)
+            assertTrue(requests.any { it == 1 })
+            val kept = requireNotNull(cache.load(summary.coordinate))
+            assertEquals(updatedIndex.id, kept.summary.id)
+            assertEquals(601, kept.chapters.size)
+            assertEquals("Text leaf-600", kept.chapters[600].content)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
     fun refreshReplacesRootNestedIndexAndPinnedChapterAndPersistsRenderedCopy() = runBlocking {
         val root = Files.createTempDirectory("refresh-book").toFile()
         try {

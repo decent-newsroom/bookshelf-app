@@ -55,6 +55,42 @@ class ReaderNavigationTest {
         assertTrue(readerShouldPublishPosition(previous, previous.copy(readerEntryKey = "act"), false))
     }
 
+    @Test fun contentsCollapsesNestedDivisionsWithoutChangingOccurrenceTargets() {
+        val navigation = ReaderNavigation(detail())
+        fun visible(expanded: Set<String>) = visibleReaderContents(navigation.entries, expanded).map { it.occurrenceKey }
+        assertEquals(listOf("part"), visible(emptySet()))
+        assertEquals(listOf("part", "first", "act"), visible(setOf("part")))
+        assertEquals(listOf("part", "first", "act", "second"), visible(setOf("part", "act")))
+        assertEquals(listOf("part"), visible(setOf("act")))
+        assertNotEquals(navigation.listItemForEntry("first"), navigation.listItemForEntry("second"))
+    }
+
+    @Test fun contentsOpensActiveAncestorsAndKeepsUserExpansion() {
+        val navigation = ReaderNavigation(detail())
+        val expanded = expandedReaderContentsForActive(navigation.entries, setOf("other"), navigation.activeKeys("second"))
+        assertEquals(setOf("other", "part", "act"), expanded)
+        assertEquals(listOf("part", "first", "act", "second"),
+            visibleReaderContents(navigation.entries, expanded).map { it.occurrenceKey })
+    }
+
+    @Test fun contentsExpandsRepeatedDivisionOccurrencesIndependentlyAndKeepsFlatEntriesVisible() {
+        val original = detail().outline
+        val firstDivision = original[0]
+        val secondDivision = firstDivision.copy(occurrenceKey = "part-again")
+        val entries = listOf(
+            firstDivision,
+            original[1],
+            secondDivision,
+            original[3].copy(parentKey = "part-again", depth = 1),
+            original[1].copy(occurrenceKey = "flat", parentKey = null, depth = 0),
+        )
+        assertEquals(firstDivision.reference.coordinate, secondDivision.reference.coordinate)
+        assertEquals(listOf("part", "first", "part-again", "flat"),
+            visibleReaderContents(entries, setOf("part")).map { it.occurrenceKey })
+        assertEquals(listOf("part", "part-again", "second", "flat"),
+            visibleReaderContents(entries, setOf("part-again")).map { it.occurrenceKey })
+    }
+
     private fun detail(): BookDetail {
         val reference = ChapterReference("30041:author:shared", "author", "shared", null, null)
         val chapters = listOf("first", "second").mapIndexed { i, key ->

@@ -7,6 +7,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.2.6]
+
+- Make nested sections in the reader's Contents menu collapsible.
+- Refresh large downloaded text books in chapter batches while preserving the previous copy if the refresh fails.
+- Load large text books in chapter batches, let readers retry unavailable contents, and download remaining sections for offline reading.
 - Update the GitHub release workflow to use Node.js 24 versions of the checkout and Java setup actions.
 
 ## [v0.2.5]

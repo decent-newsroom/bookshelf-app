@@ -241,7 +241,7 @@ internal fun ReaderHeader(
             }
         }
         detail.summary.summary?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.muted) }
-        if (detail.truncated || detail.missingChapterCount > 0) ReaderNotice("Some referenced chapters are not available on this device.", colors)
+        if (detail.truncated || detail.chapters.any { !it.available && !it.isDeferred }) ReaderNotice("Some referenced chapters are not available on this device.", colors)
     }
 }
 
@@ -297,29 +297,40 @@ internal fun ReaderContentsSheet(chapters: List<BookChapter>, currentChapterInde
 }
 @Composable internal fun ReaderContentsItem(chapter: BookChapter, selected: Boolean, colors: ReaderColors, onClick: () -> Unit) { Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (selected) colors.track else Color.Transparent).clickable(enabled = chapter.available, onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { Text(chapter.title, style = MaterialTheme.typography.titleMedium, color = if (selected) colors.accent else colors.text, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis); if (!chapter.available) Text("Not saved on this device", style = MaterialTheme.typography.labelSmall, color = colors.muted); chapter.summary?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) } } }
 
-/** Expanded preorder list; indentation is bounded, but accessibility retains the true level. */
+/** Collapsible preorder list; indentation is bounded, but accessibility retains the true level. */
 @Composable
 internal fun ReaderOutlineContentsSheet(
-    entries: List<PublicationOutlineNode>, activeKeys: Set<String>, structureKnown: Boolean,
-    colors: ReaderColors, onDismiss: () -> Unit, onEntrySelected: (String) -> Unit,
+    entries: List<PublicationOutlineNode>, activeKeys: Set<String>, expandedKeys: Set<String>, structureKnown: Boolean,
+    colors: ReaderColors, onDismiss: () -> Unit, onToggleDivision: (String) -> Unit, onEntrySelected: (String) -> Unit,
 ) {
+    val visibleEntries = visibleReaderContents(entries, expandedKeys)
+    val parents = entries.mapNotNullTo(mutableSetOf()) { it.parentKey }
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Contents", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             BackCloseButton(onClick = onDismiss, close = true)
         }
-        Text(if (structureKnown) "${entries.count { !it.isDivision }} chapters" else "Complete chapter count unavailable", color = colors.muted)
+        Text(if (structureKnown) "${entries.count { !it.isDivision }} sections" else "Complete section count unavailable", color = colors.muted)
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
-            items(entries, key = { it.occurrenceKey }) { entry ->
+            items(visibleEntries, key = { it.occurrenceKey }) { entry ->
                 val selected = entry.occurrenceKey in activeKeys
-                Column(Modifier.fillMaxWidth().padding(start = (entry.depth.coerceIn(0, 5) * 14).dp)
-                    .clip(RoundedCornerShape(8.dp)).background(if (selected) colors.track else Color.Transparent)
-                    .clickable { onEntrySelected(entry.occurrenceKey) }
-                    .semantics { contentDescription = "${if (entry.isDivision) "Division" else "Chapter"}, level ${entry.depth + 1}, ${entry.title}" }
-                    .padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(entry.title, style = if (entry.isDivision) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
-                        color = if (selected) colors.accent else colors.text, fontWeight = if (entry.isDivision) FontWeight.Bold else FontWeight.Medium)
-                    entry.diagnostic?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.muted) }
+                Row(Modifier.fillMaxWidth().padding(start = (entry.depth.coerceIn(0, 5) * 14).dp)
+                    .clip(RoundedCornerShape(8.dp)).background(if (selected) colors.track else Color.Transparent),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).clickable { onEntrySelected(entry.occurrenceKey) }
+                        .semantics { contentDescription = "${if (entry.isDivision) "Division" else "Section"}, level ${entry.depth + 1}, ${entry.title}" }
+                        .padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(entry.title, style = if (entry.isDivision) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                            color = if (selected) colors.accent else colors.text, fontWeight = if (entry.isDivision) FontWeight.Bold else FontWeight.Medium)
+                        entry.diagnostic?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.muted) }
+                    }
+                    if (entry.isDivision && entry.occurrenceKey in parents) {
+                        val expanded = entry.occurrenceKey in expandedKeys
+                        TextButton(onClick = { onToggleDivision(entry.occurrenceKey) },
+                            modifier = Modifier.semantics { contentDescription = "${if (expanded) "Collapse" else "Expand"} ${entry.title}" }) {
+                            Text(if (expanded) "Collapse" else "Expand")
+                        }
+                    }
                 }
             }
         }

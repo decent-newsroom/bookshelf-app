@@ -274,6 +274,12 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             onTabSelected = viewModel::selectTab,
                             onToggleSaved = { viewModel.toggleSaved(selectedBook.summary) },
                             onBookActions = { viewModel.showBookActions(selectedBook.summary) },
+                            onLoadChapterBatch = viewModel::loadChapterBatch,
+                            isLoadingChapterBatch = state.isLoadingChapterBatch,
+                            canLoadChapterBatch = state.isOnline,
+                            onDownloadRemainingChapters = viewModel::downloadRemainingChapters,
+                            isDownloadingRemainingChapters = state.isDownloadingRemainingChapters,
+                            onRetryOutline = viewModel::retryBookOutline,
                             onReaderObservation = { book, observation, persist ->
                                 viewModel.observeReaderProgress(state.readerOpenRequestId, book, observation, persist)
                             },

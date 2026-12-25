@@ -67,8 +67,8 @@ Two existing records share number 0015. Their descriptive filenames remain stabl
 | [ADR 0058: Tutorial actions in the lesson body](0058-tutorial-body-actions.md) | Accepted; supersedes 0056's paging controls/action placement |
 | [ADR 0059: Bundled tutorial component illustrations](0059-tutorial-component-illustrations.md) | Accepted; extends 0049/0052 with local Compose examples |
 | [ADR 0060: User completion of pending publications](0060-user-completion-of-pending-publications.md) | Accepted; extends 0028/0045 |
-| [ADR 0061: Nested publication indexes](0061-nested-publication-indexes.md) | Accepted; extends 0022/0025/0030/0032/0046 |
-| [ADR 0062: Refresh downloaded books](0062-refresh-downloaded-books.md) | Accepted; extends 0030/0061 |
+| [ADR 0061: Nested publication indexes](0061-nested-publication-indexes.md) | Accepted; Contents projection extended by 0080 |
+| [ADR 0062: Refresh downloaded books](0062-refresh-downloaded-books.md) | Accepted; body cap superseded by 0079 |
 | [ADR 0063: Exclude contained indexes from recommendations](0063-exclude-contained-index-recommendations.md) | Accepted; extends 0042/0061 |
 | [ADR 0064: Audiobook playback and downloads](0064-audiobook-playback-and-downloads.md) | Accepted; download library location superseded by 0065 |
 | [ADR 0065: Audiobooks navigation](0065-audiobooks-navigation.md) | Accepted; extends 0064 |
@@ -84,5 +84,8 @@ Two existing records share number 0015. Their descriptive filenames remain stabl
 | [ADR 0075: Render chapter images and captions](0075-chapter-images-and-captions.md) | Accepted; extends 0074 |
 | [ADR 0076: Render structured chapter blocks](0076-structured-chapter-blocks.md) | Accepted; extends 0074/0075 |
 | [ADR 0077: Hide attribute-unset entries in chapters](0077-hide-attribute-unset-entries.md) | Accepted; extends 0076 |
+| [ADR 0078: Batched reader content](0078-batched-reader-content.md) | Accepted; extends 0030/0061 |
+| [ADR 0079: Batched book refresh](0079-batched-book-refresh.md) | Accepted; extends 0062/0078 |
+| [ADR 0080: Collapsible reader Contents](0080-collapsible-reader-contents.md) | Accepted; extends 0061 |
 
 Update supersession links when revising a decision. Proposed/deferred slices are not implementation claims, and acceptance checklists are not evidence that runtime verification passed.

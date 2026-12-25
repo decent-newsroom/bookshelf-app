@@ -1,6 +1,6 @@
 # ADR 0062: Refresh downloaded books
 
-- Status: Accepted
+- Status: Accepted; the text-book 500-body cap is superseded by [0079](0079-batched-book-refresh.md)
 - Date: 2026-10-13
 - Extends: [0030](0030-offline-reader-content-cache.md), [0061](0061-nested-publication-indexes.md)
 

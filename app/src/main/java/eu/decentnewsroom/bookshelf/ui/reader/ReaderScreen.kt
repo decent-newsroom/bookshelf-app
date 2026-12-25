@@ -77,6 +77,12 @@ internal fun ReaderScreen(
     onSubmitInlineReview: () -> Unit = {},
     onDiscardInlineReview: () -> Unit = {},
     onReaderObservation: (BookDetail, ReaderObservation, Boolean) -> Unit = { _, _, _ -> },
+    onLoadChapterBatch: (Int) -> Unit = {},
+    isLoadingChapterBatch: Boolean = false,
+    canLoadChapterBatch: Boolean = true,
+    onDownloadRemainingChapters: () -> Unit = {},
+    isDownloadingRemainingChapters: Boolean = false,
+    onRetryOutline: () -> Unit = {},
 ) {
     val tracked = readingState.tracked.firstOrNull { it.bookCoordinate == detail.summary.coordinate }
     val finished = readingState.finished.firstOrNull { it.bookCoordinate == detail.summary.coordinate }
@@ -145,6 +151,14 @@ internal fun ReaderScreen(
     var pendingChapterLinkUrl by rememberSaveable(detail.summary.coordinate) { mutableStateOf<String?>(null) }
     val currentEntryKey = navigation.entryAt(listState.firstVisibleItemIndex)?.occurrenceKey ?: latestObservation?.readerEntryKey
     val activeContentsKeys = navigation.activeKeys(currentEntryKey)
+    var expandedContentsKeys by remember(detail.summary.coordinate) { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(showContents) {
+        if (showContents) {
+            expandedContentsKeys = expandedReaderContentsForActive(
+                navigation.entries, expandedContentsKeys.toSet(), activeContentsKeys,
+            ).toList()
+        }
+    }
     val uriHandler = LocalUriHandler.current
     var lastEntryKey by remember(detail.summary.coordinate, currentPublicationFingerprint) { mutableStateOf(progress.readerEntryKey) }
     var lastEntryOffset by remember(detail.summary.coordinate, currentPublicationFingerprint) { mutableIntStateOf(progress.readerEntryScrollOffsetPx) }
@@ -327,10 +341,17 @@ internal fun ReaderScreen(
     )
     highlightComposer?.let { composer -> HighlightComposerSheet(composer, onDismissHighlightComposer, onUpdateHighlightComment, onSubmitHighlight) }
     if (showContents) ModalBottomSheet(onDismissRequest = { showContents = false }) {
-        ReaderOutlineContentsSheet(navigation.entries, activeContentsKeys, detail.summary.sectionStreamKnown, colors, onDismiss = { showContents = false }) { entryKey ->
+        ReaderOutlineContentsSheet(navigation.entries, activeContentsKeys, expandedContentsKeys.toSet(), detail.summary.sectionStreamKnown, colors, onDismiss = { showContents = false }, onToggleDivision = { key ->
+            expandedContentsKeys = if (key in expandedContentsKeys) expandedContentsKeys - key else expandedContentsKeys + key
+        }) { entryKey ->
             showContents = false
             showNavigationMenus = false
             explicitNavigationGeneration += 1
+            navigation.entries.firstOrNull { it.occurrenceKey == entryKey }?.chapterIndex?.let { index ->
+                if (detail.chapters.getOrNull(index)?.isDeferred == true && canLoadChapterBatch && !isLoadingChapterBatch && !isDownloadingRemainingChapters) {
+                    onLoadChapterBatch(index)
+                }
+            }
             coroutineScope.launch {
                 navigation.listItemForEntry(entryKey)?.let { listState.scrollToItem(it) }
             }
@@ -372,9 +393,25 @@ internal fun ReaderScreen(
                             onBookListTipDismissed = { onTipSeen(OnboardingTip.BookListMembership) },
                             progressControls = progressControls,
                         )
-                        if (!detail.summary.sectionStreamKnown) Text("Some parts could not be resolved. The complete chapter count and reading progress are unavailable.", color = colors.muted)
-                        if (detail.truncated) Text("This reader loaded only part of the publication. The end of the book is not available here.", color = colors.muted)
-                        if (detail.missingChapterCount > 0) Text("${detail.missingChapterCount} sections are unavailable. Their positions remain in the reading order.", color = colors.muted)
+                        if (!detail.summary.sectionStreamKnown) {
+                            Text("Some parts could not be resolved. The complete chapter count and reading progress are unavailable.", color = colors.muted)
+                            if (!canLoadChapterBatch) Text("Connect to the internet to retry loading the contents.", color = colors.muted)
+                            SecondaryButton(
+                                onClick = onRetryOutline,
+                                enabled = canLoadChapterBatch && !isLoadingChapterBatch && !isDownloadingRemainingChapters,
+                            ) { Text(if (isLoadingChapterBatch) "Loading contents…" else "Retry loading contents") }
+                        }
+                        if (detail.truncated) Text("This reader loaded only part of the publication. Some sections may be unavailable.", color = colors.muted)
+                        val failedSections = detail.chapters.count { !it.available && !it.isDeferred }
+                        if (failedSections > 0) Text("$failedSections sections are unavailable. Their positions remain in the reading order.", color = colors.muted)
+                        if (detail.chapters.any { it.isDeferred }) Text("Additional sections load as you select them.", color = colors.muted)
+                        if (isSaved && detail.chapters.any { it.isDeferred }) {
+                            if (!canLoadChapterBatch) Text("Connect to the internet to download the remaining sections for offline reading.", color = colors.muted)
+                            SecondaryButton(
+                                onClick = onDownloadRemainingChapters,
+                                enabled = canLoadChapterBatch && !isLoadingChapterBatch && !isDownloadingRemainingChapters,
+                            ) { Text(if (isDownloadingRemainingChapters) "Downloading sections…" else "Download remaining sections") }
+                        }
                     }
                 }
                 items(navigation.entries, key = { it.occurrenceKey }) { entry ->
@@ -392,7 +429,20 @@ internal fun ReaderScreen(
                     )
                     else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(chapter.title, style = MaterialTheme.typography.titleLarge, color = colors.text)
-                        Text("This section is unavailable. Retry opening the book when its relay is reachable.", color = colors.muted)
+                        Text(
+                            when {
+                                !canLoadChapterBatch -> "Connect to the internet to load this section."
+                                chapter.isDeferred -> "This section has not been loaded yet."
+                                else -> "This section is unavailable. Try loading it again."
+                            },
+                            color = colors.muted,
+                        )
+                        entry.chapterIndex.let { chapterIndex ->
+                            SecondaryButton(
+                                onClick = { onLoadChapterBatch(chapterIndex) },
+                                enabled = canLoadChapterBatch && !isLoadingChapterBatch && !isDownloadingRemainingChapters,
+                            ) { Text(if (isLoadingChapterBatch || isDownloadingRemainingChapters) "Loading sections…" else if (chapter.isDeferred) "Load section" else "Retry section") }
+                        }
                     }
                 }
                 if (showFinishCards) {

@@ -17,6 +17,9 @@ import kotlinx.coroutines.sync.withLock
 import java.net.URI
 import java.util.Locale
 
+internal const val BOOK_CHAPTER_BATCH_SIZE = 50
+internal const val REFRESH_RETAINED_BYTES_LIMIT = 8L * 1024 * 1024
+
 class MercuryBookRepository(
     private val apiClient: MercuryApiClient,
     private val chapterEventSource: ChapterEventSource? = null,
@@ -324,6 +327,24 @@ class MercuryBookRepository(
     internal suspend fun retryAudiobookChapters(detail: BookDetail): BookDetail =
         resolveBook(detail.summary, previousChapters = detail.chapters).first
 
+    /** Retry unresolved index branches without changing the publication root. */
+    suspend fun retryOutline(detail: BookDetail): BookDetail {
+        val byKey = detail.outline.associateBy { it.occurrenceKey }
+        val priority = mutableSetOf<String>()
+        detail.outline.filter { node -> node.isDivision && node.resolution in setOf(
+            OutlineResolution.UNAVAILABLE, OutlineResolution.TIMEOUT, OutlineResolution.STALE,
+            OutlineResolution.LIMIT,
+        ) }.forEach { unresolved ->
+            var node: eu.decentnewsroom.bookshelf.domain.PublicationOutlineNode? = unresolved
+            while (node != null) {
+                priority += node.reference.coordinate
+                node = node.parentKey?.let(byKey::get)
+            }
+        }
+        return resolveBook(detail.summary, previousChapters = detail.chapters,
+            priorityCoordinates = priority).first
+    }
+
     /** Explicit refresh follows coordinates rather than historical event-ID hints. */
     suspend fun refreshBook(book: BookSummary): BookDetail {
         val reference = PublicationChildReference(BookKinds.PUBLICATION_INDEX, book.coordinate,
@@ -384,13 +405,94 @@ class MercuryBookRepository(
         refresh: Boolean = false,
         includeAudiobookSourceEvents: Boolean = false,
         previousChapters: List<BookChapter> = emptyList(),
+        priorityCoordinates: Set<String> = emptySet(),
     ): Pair<BookDetail, Map<String, NostrEvent>> {
         val structure = PublicationOutlineResolver(fetchIndex = { reference ->
             if (refresh) fetchLatestIndex(reference.copy(eventId = null)) else fetchIndex(reference)
-        }).resolve(book)
+        }, priorityCoordinates = priorityCoordinates).resolve(book)
         val leafNodes = structure.outline.filter { it.chapterIndex != null }
         val allRefs = leafNodes.map { it.reference.asChapter() }
-        val refs = allRefs.take(MAX_CHAPTERS).map { if (refresh) it.copy(eventId = null) else it }
+        val initialLimit = when {
+            refresh && !book.isAudiobook -> allRefs.size
+            book.isAudiobook || includeAudiobookSourceEvents -> MAX_CHAPTERS
+            else -> BOOK_CHAPTER_BATCH_SIZE
+        }
+        val refs = allRefs.take(initialLimit).map { if (refresh) it.copy(eventId = null) else it }
+        val loaded = if (refresh && !book.isAudiobook) {
+            loadRefreshChapters(refs)
+        } else {
+            loadChapterReferences(refs, previousChapters, refresh, book.isAudiobook,
+                keepSourceEvents = !book.isAudiobook || includeAudiobookSourceEvents)
+        }
+        val chapters = if (book.isAudiobook || refresh || includeAudiobookSourceEvents) {
+            loaded.mapIndexed { index, chapter -> chapter.copy(occurrenceKey = leafNodes[index].occurrenceKey) }
+        } else {
+            allRefs.mapIndexed { index, ref ->
+                loaded.getOrNull(index)?.copy(occurrenceKey = leafNodes[index].occurrenceKey)
+                    ?: mapChapter(ref, null, index + 1, false).copy(
+                        occurrenceKey = leafNodes[index].occurrenceKey, isDeferred = true)
+            }
+        }
+        val loadedNodes = structure.outline.map { node ->
+            node.chapterIndex?.let { chapters.getOrNull(it) }?.let { chapter ->
+                node.copy(title = chapter.title, eventId = chapter.id,
+                    resolution = if (node.resolution != OutlineResolution.RESOLVED) node.resolution
+                        else if (chapter.available || chapter.isDeferred) OutlineResolution.RESOLVED else OutlineResolution.UNAVAILABLE,
+                    diagnostic = node.diagnostic ?: if (chapter.available || chapter.isDeferred) null else "Chapter body is unavailable.")
+            } ?: node
+        }
+        val available = chapters.count(BookChapter::available)
+        return BookDetail(
+            summary = book.copy(chapterRefs = allRefs, chapterCount = allRefs.size,
+                sectionStreamKnown = structure.complete,
+                structureFingerprint = structure.fingerprint.takeIf {
+                    !structure.complete || book.directChildren.any { it.kind == BookKinds.PUBLICATION_INDEX }
+                }),
+            chapters = chapters,
+            availableChapterCount = available,
+            missingChapterCount = chapters.size - available,
+            truncated = allRefs.size > initialLimit,
+            outline = loadedNodes,
+        ) to structure.indexes
+    }
+
+    /** Fetch each distinct coordinate once; bound both page size and retained refresh data. */
+    private suspend fun loadRefreshChapters(refs: List<ChapterReference>): List<BookChapter> {
+        val counts = refs.groupingBy { it.coordinate }.eachCount()
+        val unique = refs.distinctBy { it.coordinate }
+        val selected = mutableMapOf<String, BookChapter>()
+        var retainedBytes = 0L
+        fun bytes(value: String?): Long = value?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L
+        for (page in unique.chunked(BOOK_CHAPTER_BATCH_SIZE)) {
+            val chapters = loadChapterReferences(page, emptyList(), refresh = true,
+                audiobook = false, keepSourceEvents = true)
+            chapters.forEach { chapter ->
+                // Count repeated bodies for the eventual serialized snapshot. The event and
+                // chapter share the content string, so only its additional metadata is counted.
+                val copies = counts.getValue(chapter.reference.coordinate).toLong()
+                retainedBytes += copies * (bytes(chapter.content) + bytes(chapter.title) + bytes(chapter.summary))
+                chapter.sourceEvent?.let { event ->
+                    retainedBytes += bytes(event.id) + bytes(event.pubkey) + bytes(event.sig)
+                    retainedBytes += event.tags.sumOf { tag -> tag.sumOf { value -> bytes(value) + 16L } + 32L }
+                }
+                if (retainedBytes > REFRESH_RETAINED_BYTES_LIMIT) {
+                    throw MercuryApiException("The refreshed book exceeds the reader content budget.")
+                }
+                selected[chapter.reference.coordinate] = chapter
+            }
+        }
+        return refs.mapIndexed { index, ref ->
+            selected.getValue(ref.coordinate).copy(reference = ref, position = index + 1)
+        }
+    }
+
+    private suspend fun loadChapterReferences(
+        refs: List<ChapterReference>,
+        previousChapters: List<BookChapter>,
+        refresh: Boolean,
+        audiobook: Boolean,
+        keepSourceEvents: Boolean,
+    ): List<BookChapter> {
         val previousByCoordinate = previousChapters.filter(BookChapter::available).associateBy { it.reference.coordinate }
         val retained = refs.distinctBy { it.coordinate }.mapNotNull { ref ->
             previousByCoordinate[ref.coordinate]?.takeIf {
@@ -423,38 +525,48 @@ class MercuryBookRepository(
             ref.coordinate to (ref.eventId?.let { id -> events.firstOrNull { it.id.equals(id, true) } }
                 ?: events.maxWithOrNull(compareBy<NostrEvent> { it.createdAt }.thenBy { it.id }))
         }
-        val keepSourceEvents = !book.isAudiobook || includeAudiobookSourceEvents
-        val chapters = refs.mapIndexed { index, ref ->
+        return refs.mapIndexed { index, ref ->
             val event = selected[ref.coordinate]
-            val chapter = retained[ref.coordinate] ?: mapChapter(ref, event, index + 1, book.isAudiobook)
-            chapter.copy(
-                reference = ref,
-                position = index + 1,
-                sourceEvent = event.takeIf { keepSourceEvents },
-                occurrenceKey = leafNodes[index].occurrenceKey,
-            )
+            val chapter = retained[ref.coordinate] ?: mapChapter(ref, event, index + 1, audiobook)
+            chapter.copy(reference = ref, position = index + 1,
+                sourceEvent = if (keepSourceEvents) event ?: chapter.sourceEvent else null, isDeferred = false)
         }
-        val loadedNodes = structure.outline.map { node ->
+    }
+
+    /** Load a bounded page without re-resolving the publication outline. */
+    suspend fun loadChapterBatch(detail: BookDetail, targetIndex: Int): BookDetail {
+        require(!detail.summary.isAudiobook && targetIndex in detail.chapters.indices)
+        val start = targetIndex / BOOK_CHAPTER_BATCH_SIZE * BOOK_CHAPTER_BATCH_SIZE
+        val end = minOf(start + BOOK_CHAPTER_BATCH_SIZE, detail.chapters.size)
+        val requested = detail.chapters.subList(start, end)
+        val fetch = requested.filter { !it.available }
+        if (fetch.isEmpty()) return detail
+        val loaded = loadChapterReferences(fetch.map { it.reference }, emptyList(), refresh = false,
+            audiobook = false, keepSourceEvents = true)
+        val replacements = fetch.indices.associate { index -> fetch[index].occurrenceKey to loaded[index] }
+        // Keep the requested page and the closest previously loaded chapters within the old body cap.
+        val retain = detail.chapters.indices.asSequence().filter { it !in start until end && detail.chapters[it].available }
+            .sortedBy { kotlin.math.abs(it - targetIndex) }.take((MAX_CHAPTERS - (end - start)).coerceAtLeast(0)).toSet()
+        val chapters = detail.chapters.mapIndexed { index, old ->
+            val replacement = replacements[old.occurrenceKey]
+            when {
+                replacement != null -> replacement.copy(position = old.position, occurrenceKey = old.occurrenceKey)
+                index in start until end || !old.available || index in retain -> old
+                else -> mapChapter(old.reference, null, old.position, false).copy(
+                    title = old.title, occurrenceKey = old.occurrenceKey, isDeferred = true)
+            }
+        }
+        val outline = detail.outline.map { node ->
             node.chapterIndex?.let { chapters.getOrNull(it) }?.let { chapter ->
                 node.copy(title = chapter.title, eventId = chapter.id,
-                    resolution = if (node.resolution != OutlineResolution.RESOLVED) node.resolution
-                        else if (chapter.available) OutlineResolution.RESOLVED else OutlineResolution.UNAVAILABLE,
-                    diagnostic = node.diagnostic ?: if (chapter.available) null else "Chapter body is unavailable.")
+                    resolution = if (chapter.available || chapter.isDeferred) OutlineResolution.RESOLVED else OutlineResolution.UNAVAILABLE,
+                    diagnostic = if (chapter.available || chapter.isDeferred) null else "Chapter body is unavailable.")
             } ?: node
         }
         val available = chapters.count(BookChapter::available)
-        return BookDetail(
-            summary = book.copy(chapterRefs = allRefs, chapterCount = allRefs.size,
-                sectionStreamKnown = structure.complete,
-                structureFingerprint = structure.fingerprint.takeIf {
-                    !structure.complete || book.directChildren.any { it.kind == BookKinds.PUBLICATION_INDEX }
-                }),
-            chapters = chapters,
-            availableChapterCount = available,
+        return detail.copy(chapters = chapters, outline = outline, availableChapterCount = available,
             missingChapterCount = chapters.size - available,
-            truncated = allRefs.size > MAX_CHAPTERS,
-            outline = loadedNodes,
-        ) to structure.indexes
+            truncated = chapters.any(BookChapter::isDeferred) || detail.summary.chapterRefs.size > chapters.size)
     }
 
     data class BookBroadcastResult(val events: List<NostrEvent>, val complete: Boolean, val diagnosticCount: Int)

@@ -46,7 +46,7 @@ class BookRatingCacheTest {
             val older = signed(createdAt = 1_700_000_000L, dTag = "books:$coordinate", rating = "0.2")
             val newer = signed(createdAt = 1_700_000_001L, dTag = "books:$coordinate", rating = "0.9")
             val file = root.resolve("book-ratings/v1/events.json")
-            file.parentFile.mkdirs()
+            requireNotNull(file.parentFile).mkdirs()
             val olderJson = Json.encodeToString(NostrEvent.serializer(), older)
             val newerJson = Json.encodeToString(NostrEvent.serializer(), newer)
             file.writeText("""{"lastSuccessfulSyncAtMillis":123,"entries":[{"event":$olderJson,"bookCoordinate":"$coordinate","cachedAtMillis":100},{"event":$newerJson,"bookCoordinate":"$coordinate","cachedAtMillis":101}]}""")

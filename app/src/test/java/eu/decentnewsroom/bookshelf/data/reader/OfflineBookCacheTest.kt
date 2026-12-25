@@ -157,6 +157,35 @@ class OfflineBookCacheTest {
     }
 
     @Test
+    fun totalByteBudgetEvictsOldSnapshotsAndOversizeWriteKeepsPreviousCopy() = runBlocking {
+        val root = Files.createTempDirectory("reader-cache-budget").toFile()
+        try {
+            val template = bookDetail()
+            val books = (1..3).map { index ->
+                template.copy(summary = template.summary.copy(coordinate = "${template.summary.coordinate}-$index"))
+            }
+            val sizes = books.map { OfflineBookCache.encodeDetail(it).size.toLong() }
+            val cache = OfflineBookCache(root, maxSnapshotBytes = sizes.maxOrNull()!! + 1,
+                maxTotalBytes = sizes[0] + sizes[1])
+            cache.save(books[0])
+            root.resolve("bookshelf/reader-cache-v1").listFiles()!!.single().setLastModified(1)
+            cache.save(books[1])
+            cache.save(books[2])
+            assertNull(cache.load(books[0].summary.coordinate))
+            assertTrue(cache.load(books[1].summary.coordinate) != null)
+            assertTrue(cache.load(books[2].summary.coordinate) != null)
+            assertTrue(cache.stats().sizeBytes <= sizes[0] + sizes[1])
+
+            val tooLarge = books[2].copy(chapters = books[2].chapters.map {
+                it.copy(content = "x".repeat((sizes.maxOrNull()!! + 1).toInt()))
+            })
+            assertTrue(runCatching { cache.save(tooLarge) }.isFailure)
+            assertEquals(books[2].chapters.single().content,
+                requireNotNull(cache.load(books[2].summary.coordinate)).chapters.single().content)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
     fun removeAndClearAreIndependentAndAtomicTemporaryFilesDoNotCount() = runBlocking {
         val root = Files.createTempDirectory("reader-cache-clear").toFile()
         try {
@@ -192,6 +221,48 @@ class OfflineBookCacheTest {
     }
 
     @Test
+    fun largeNestedSnapshotPreservesDeferredLeavesAndLoadedBatches() = runBlocking {
+        val root = Files.createTempDirectory("large-nested-reader-cache").toFile()
+        try {
+            val template = nestedBook()
+            val division = template.outline.first()
+            val original = template.chapters.single()
+            val chapters = (0 until 1_200).map { index ->
+                val identifier = "scene-$index"
+                val ref = original.reference.copy(
+                    coordinate = "30041:${original.reference.pubkey}:$identifier", identifier = identifier,
+                )
+                val loaded = index in 0 until 50 || index in 1_150 until 1_200
+                original.copy(reference = ref, position = index + 1,
+                    occurrenceKey = publicationOccurrenceKey(division.occurrenceKey, ref.coordinate),
+                    available = loaded, isDeferred = !loaded,
+                    content = if (loaded) "source" else null,
+                    renderedHtml = if (loaded) "<p>cached</p>" else null)
+            }
+            val outline = listOf(division) + chapters.mapIndexed { index, chapter ->
+                PublicationOutlineNode(chapter.occurrenceKey, parentKey = division.occurrenceKey,
+                    reference = PublicationChildReference.fromChapter(chapter.reference), depth = 1,
+                    title = chapter.title, chapterIndex = index,
+                    resolution = if (chapter.available) OutlineResolution.RESOLVED else OutlineResolution.UNAVAILABLE)
+            }
+            val book = template.copy(
+                summary = template.summary.copy(chapterRefs = chapters.map { it.reference }, chapterCount = chapters.size),
+                chapters = chapters, availableChapterCount = 100, missingChapterCount = 1_100,
+                truncated = false, outline = outline,
+            )
+            val cache = OfflineBookCache(root)
+            cache.save(book)
+            val loaded = requireNotNull(cache.load(book.summary.coordinate))
+            assertEquals(1_200, loaded.chapters.size)
+            assertTrue(loaded.chapters[500].isDeferred)
+            assertTrue(loaded.chapters[1_199].available)
+            assertEquals(100, loaded.availableChapterCount)
+            assertEquals(1_100, loaded.missingChapterCount)
+            assertEquals(book.outline, loaded.outline)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
     fun rejectsSnapshotWithInvalidParentPath() = runBlocking {
         val root = Files.createTempDirectory("nested-reader-invalid").toFile()
         try {
@@ -222,6 +293,44 @@ class OfflineBookCacheTest {
             outline = listOf(cached.outline.first()),
         )
         assertTrue(mergeReaderSnapshots(cached, removed).chapters.isEmpty())
+    }
+
+    @Test
+    fun deferredChapterDoesNotReuseDifferentPinnedRevision() {
+        val original = nestedBook()
+        val oldId = "a".repeat(64)
+        val newId = "b".repeat(64)
+        val oldRef = original.chapters.single().reference.copy(eventId = oldId)
+        val cached = original.copy(
+            summary = original.summary.copy(chapterRefs = listOf(oldRef)),
+            chapters = listOf(original.chapters.single().copy(reference = oldRef, id = oldId)),
+            outline = original.outline.dropLast(1) + original.outline.last().copy(
+                reference = PublicationChildReference.fromChapter(oldRef)),
+        )
+        val newRef = oldRef.copy(eventId = newId)
+        val deferred = cached.chapters.single().copy(reference = newRef, available = false,
+            content = null, renderedHtml = null, id = null, createdAt = null, isDeferred = true)
+        val updated = cached.copy(
+            summary = cached.summary.copy(chapterRefs = listOf(newRef)),
+            chapters = listOf(deferred), availableChapterCount = 0, missingChapterCount = 1,
+            truncated = true,
+            outline = cached.outline.dropLast(1) + cached.outline.last().copy(
+                reference = PublicationChildReference.fromChapter(newRef)),
+        )
+
+        val merged = mergeReaderSnapshots(cached, updated)
+        assertTrue(merged.chapters.single().isDeferred)
+        assertTrue(!merged.chapters.single().available)
+        assertNull(merged.chapters.single().content)
+        assertEquals(1, merged.missingChapterCount)
+
+        // The same pinned revision remains a valid cached fallback.
+        val sameRevision = updated.copy(summary = updated.summary.copy(chapterRefs = listOf(oldRef)),
+            chapters = listOf(deferred.copy(reference = oldRef)),
+            outline = cached.outline)
+        val reused = mergeReaderSnapshots(cached, sameRevision)
+        assertTrue(reused.chapters.single().available)
+        assertEquals(oldId, reused.chapters.single().id)
     }
 
     @Test

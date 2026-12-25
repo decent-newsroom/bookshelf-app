@@ -12,7 +12,7 @@ internal class ReaderNavigation(detail: BookDetail) {
             val chapter = node.chapterIndex?.let { detail.chapters.getOrNull(it) }
             node.copy(
                 title = chapter?.title ?: node.title,
-                diagnostic = node.diagnostic ?: when {
+                diagnostic = if (chapter?.isDeferred == true) "Load this section to read it." else node.diagnostic ?: when {
                     chapter == null -> "This section was not loaded on this device."
                     !chapter.available -> "This section is unavailable."
                     else -> null
@@ -49,3 +49,27 @@ internal class ReaderNavigation(detail: BookDetail) {
         return keys
     }
 }
+
+/** Preserve outline order and occurrence identity while hiding children of collapsed divisions. */
+internal fun visibleReaderContents(
+    entries: List<PublicationOutlineNode>,
+    expandedKeys: Set<String>,
+): List<PublicationOutlineNode> {
+    val allKeys = entries.mapTo(mutableSetOf()) { it.occurrenceKey }
+    val visibleKeys = mutableSetOf<String>()
+    return entries.filter { node ->
+        val parent = node.parentKey
+        val visible = parent == null || parent !in allKeys || (parent in visibleKeys && parent in expandedKeys)
+        if (visible) visibleKeys += node.occurrenceKey
+        visible
+    }
+}
+
+internal fun expandedReaderContentsForActive(
+    entries: List<PublicationOutlineNode>,
+    expandedKeys: Set<String>,
+    activeKeys: Set<String>,
+): Set<String> = expandedKeys + entries.asSequence()
+    .filter { it.isDivision && it.occurrenceKey in activeKeys }
+    .map { it.occurrenceKey }
+    .toSet()

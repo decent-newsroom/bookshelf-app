@@ -643,6 +643,93 @@ class BookshelfViewModel(
         }
     }
 
+    fun loadChapterBatch(index: Int) {
+        val selected = _uiState.value
+        val detail = selected.selectedBook?.takeUnless { it.summary.isAudiobook } ?: return
+        if (index !in detail.chapters.indices || bookOpenJob?.isActive == true) return
+        if (!connectivity.isOnline) {
+            _uiState.update { it.copy(syncMessage = "Connect to the internet to load more chapters.") }
+            return
+        }
+        val session = selected.readerOpenRequestId
+        _uiState.update { it.copy(isLoadingChapterBatch = true) }
+        bookOpenJob = viewModelScope.launch {
+            try {
+                val result = readerContent.loadChapterBatch(detail, index, localBookshelf.isSaved(detail.summary.coordinate))
+                _uiState.update { state ->
+                    if (state.readerOpenRequestId != session || state.selectedBook == null) state else state.copy(
+                        selectedBook = result.detail,
+                        syncMessage = when {
+                            !result.saved -> "Chapters loaded, but could not be saved for offline reading."
+                            result.detail.chapters.getOrNull(index)?.available != true -> "This chapter is unavailable. Try again when its relay is reachable."
+                            else -> state.syncMessage
+                        },
+                    )
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                _uiState.update { state -> if (state.readerOpenRequestId == session) state.copy(syncMessage = "Could not load these chapters. Try again.") else state }
+            } finally {
+                _uiState.update { state -> if (state.readerOpenRequestId == session) state.copy(isLoadingChapterBatch = false) else state }
+            }
+        }
+    }
+
+    fun retryBookOutline() {
+        val selected = _uiState.value
+        val detail = selected.selectedBook?.takeUnless { it.summary.isAudiobook } ?: return
+        if (!connectivity.isOnline || bookOpenJob?.isActive == true) return
+        val session = selected.readerOpenRequestId
+        _uiState.update { it.copy(isLoadingChapterBatch = true) }
+        bookOpenJob = viewModelScope.launch {
+            try {
+                val result = readerContent.retryOutline(detail, localBookshelf.isSaved(detail.summary.coordinate))
+                _uiState.update { state -> if (state.readerOpenRequestId != session || state.selectedBook == null) state else state.copy(
+                    selectedBook = result.detail,
+                    syncMessage = when {
+                        !result.saved -> "Contents updated, but could not be saved for offline reading."
+                        !result.detail.summary.sectionStreamKnown -> "Some parts are still unavailable. Try again when their relays are reachable."
+                        else -> "Contents updated."
+                    },
+                ) }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                _uiState.update { state -> if (state.readerOpenRequestId == session) state.copy(syncMessage = "Could not reload contents.") else state }
+            } finally {
+                _uiState.update { state -> if (state.readerOpenRequestId == session) state.copy(isLoadingChapterBatch = false) else state }
+            }
+        }
+    }
+
+    fun downloadRemainingChapters() {
+        val selected = _uiState.value
+        val detail = selected.selectedBook?.takeUnless { it.summary.isAudiobook } ?: return
+        if (!connectivity.isOnline || bookOpenJob?.isActive == true || !localBookshelf.isSaved(detail.summary.coordinate)) return
+        val session = selected.readerOpenRequestId
+        _uiState.update { it.copy(isDownloadingRemainingChapters = true) }
+        bookOpenJob = viewModelScope.launch {
+            try {
+                val result = readerContent.downloadRemainingChapters(detail)
+                _uiState.update { state -> if (state.readerOpenRequestId != session || state.selectedBook == null) state else state.copy(
+                    selectedBook = result.detail,
+                    syncMessage = when {
+                        !result.structureComplete -> "Downloaded available sections. Some parts of the contents are unresolved."
+                        result.missing > 0 -> "Downloaded available sections; ${result.missing} could not be loaded."
+                        else -> "All sections downloaded for offline reading."
+                    },
+                ) }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                _uiState.update { state -> if (state.readerOpenRequestId == session) state.copy(syncMessage = "Download stopped. Earlier downloaded sections were kept; check your connection and storage.") else state }
+            } finally {
+                _uiState.update { state -> if (state.readerOpenRequestId == session) state.copy(isDownloadingRemainingChapters = false) else state }
+            }
+        }
+    }
+
     private fun openBook(
         book: BookSummary,
         target: ReaderOpenTarget?,
@@ -675,6 +762,8 @@ class BookshelfViewModel(
                 it.copy(
                         isLoadingBook = true,
                         loadingBook = book,
+                    isLoadingChapterBatch = false,
+                    isDownloadingRemainingChapters = false,
                     selectedBook = null,
                     error = null,
                 )
@@ -2059,6 +2148,8 @@ data class BookshelfUiState(
     val selectedBook: BookDetail? = null,
     val isRefreshingAudiobook: Boolean = false,
     val isRetryingAudiobookChapters: Boolean = false,
+    val isLoadingChapterBatch: Boolean = false,
+    val isDownloadingRemainingChapters: Boolean = false,
     val readerInitialChapterIndex: Int? = null,
     val readerOpenRequestId: String = "",
     val readingStateAccountPubkey: String? = null,

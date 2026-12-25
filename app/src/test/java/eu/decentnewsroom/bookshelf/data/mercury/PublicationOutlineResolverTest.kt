@@ -32,6 +32,36 @@ class PublicationOutlineResolverTest {
         assertEquals("Title book", result.outline[1].title)
     }
 
+    @Test fun priorityPrefetchPreservesPublisherOrder() = runBlocking {
+        val requested = mutableListOf<String>()
+        val result = PublicationOutlineResolver(
+            fetchIndex = { reference -> requested += reference.identifier
+                event(reference.identifier, coordinate("${reference.identifier}-leaf", 30041)) },
+            limits = PublicationOutlineResolver.Limits(concurrentRequests = 1),
+            priorityCoordinates = setOf(coordinate("later")),
+        ).resolve(root(coordinate("first"), coordinate("later")))
+        assertEquals(listOf("later", "first"), requested)
+        assertEquals(listOf("first", "first-leaf", "later", "later-leaf"),
+            result.outline.map { it.reference.identifier })
+        assertEquals(listOf(0, 1), result.outline.mapNotNull { it.chapterIndex })
+    }
+
+    @Test fun priorityExpandsNestedPathBeforeEarlierSibling() = runBlocking {
+        val requested = mutableListOf<String>()
+        val indexes = listOf(event("first", coordinate("first-leaf", 30041)),
+            event("later", coordinate("nested")), event("nested", coordinate("nested-leaf", 30041)))
+            .associateBy { coordinate(it.tags[0][1]) }
+        val result = PublicationOutlineResolver(
+            fetchIndex = { requested += it.identifier; indexes[it.coordinate] },
+            limits = PublicationOutlineResolver.Limits(concurrentRequests = 1),
+            priorityCoordinates = setOf(coordinate("later"), coordinate("nested")),
+        ).resolve(root(coordinate("first"), coordinate("later")))
+        assertEquals(listOf("later", "nested", "first"), requested)
+        assertEquals(listOf("first", "first-leaf", "later", "nested", "nested-leaf"),
+            result.outline.map { it.reference.identifier })
+        assertEquals(listOf(0, 1), result.outline.mapNotNull { it.chapterIndex })
+    }
+
     @Test fun sharedSubtreesExpandTwiceButFetchOnlyOnceAndHaveDistinctOccurrenceKeys() = runBlocking {
         val indexes = listOf(event("left", coordinate("shared")), event("right", coordinate("shared")),
             event("shared", coordinate("leaf", 30041))).associateBy { coordinate(it.tags[0][1]) }

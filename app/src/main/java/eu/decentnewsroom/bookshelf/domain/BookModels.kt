@@ -111,6 +111,8 @@ data class BookChapter(
     val sourceEvent: NostrEvent? = null,
     val occurrenceKey: String = reference.coordinate,
     val audio: AudiobookTrack? = null,
+    /** The body has not yet been requested for this reader session. */
+    val isDeferred: Boolean = false,
 )
 
 @Serializable

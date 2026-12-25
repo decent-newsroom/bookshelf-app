@@ -36,12 +36,14 @@ class OfflineBookCache private constructor(
     private val directory: File,
     private val maxEntries: Int,
     private val maxSnapshotBytes: Long,
+    private val maxTotalBytes: Long,
     private val maxChapters: Int,
 ) {
     constructor(context: Context) : this(
         directory = File(File(context.applicationContext.filesDir, STORAGE_DIRECTORY), CACHE_DIRECTORY),
         maxEntries = MAX_ENTRIES,
         maxSnapshotBytes = MAX_DETAIL_BYTES,
+        maxTotalBytes = MAX_TOTAL_BYTES,
         maxChapters = MAX_CHAPTERS,
     )
 
@@ -51,11 +53,13 @@ class OfflineBookCache private constructor(
         cacheDirectoryName: String = CACHE_DIRECTORY,
         maxEntries: Int = MAX_ENTRIES,
         maxSnapshotBytes: Long = MAX_DETAIL_BYTES,
+        maxTotalBytes: Long = MAX_TOTAL_BYTES,
         maxChapters: Int = MAX_CHAPTERS,
     ) : this(
         directory = File(File(cacheRoot, STORAGE_DIRECTORY), cacheDirectoryName),
         maxEntries = maxEntries,
         maxSnapshotBytes = maxSnapshotBytes,
+        maxTotalBytes = maxTotalBytes,
         maxChapters = maxChapters,
     )
 
@@ -64,6 +68,7 @@ class OfflineBookCache private constructor(
     init {
         require(maxEntries > 0) { "maxEntries must be positive." }
         require(maxSnapshotBytes > 0) { "maxSnapshotBytes must be positive." }
+        require(maxTotalBytes >= maxSnapshotBytes) { "maxTotalBytes must fit one snapshot." }
         require(maxChapters > 0) { "maxChapters must be positive." }
     }
 
@@ -84,7 +89,7 @@ class OfflineBookCache private constructor(
             } finally {
                 temporary.delete()
             }
-            prune()
+            prune(destination)
         }
     }
 
@@ -119,9 +124,17 @@ class OfflineBookCache private constructor(
         mutex.withLock { readStats() }
     }
 
-    private fun prune() {
+    private fun prune(protectedFile: File) {
         val files = snapshotFiles().sortedBy(File::lastModified).toMutableList()
-        while (files.size > maxEntries) files.removeAt(0).delete()
+        var totalBytes = files.sumOf(File::length)
+        while (files.size > maxEntries || totalBytes > maxTotalBytes) {
+            val oldestIndex = files.indexOfFirst { it != protectedFile }
+            if (oldestIndex < 0) break
+            val oldest = files.removeAt(oldestIndex)
+            val size = oldest.length()
+            if (!oldest.delete()) break
+            totalBytes -= size
+        }
     }
 
     private fun readStats(): OfflineBookCacheStats {
@@ -179,6 +192,7 @@ class OfflineBookCache private constructor(
             if (outline.isEmpty()) return true // Legacy flat cache, retaining its original completeness rules.
             val ancestors = mutableListOf<PublicationOutlineNode>()
             val keys = HashSet<String>()
+            val leaves = ArrayList<PublicationOutlineNode>()
             var leafIndex = 0
             for (node in outline) {
                 if (node.depth !in 0..MAX_OUTLINE_DEPTH || node.occurrenceKey.length !in 1..MAX_KEY_CHARS ||
@@ -208,6 +222,7 @@ class OfflineBookCache private constructor(
                     if (node.chapterIndex != leafIndex++ ||
                         summary.chapterRefs.getOrNull(node.chapterIndex)?.coordinate != node.reference.coordinate
                     ) return false
+                    leaves.add(node)
                 }
                 ancestors.add(node)
             }
@@ -216,7 +231,7 @@ class OfflineBookCache private constructor(
             val positionBase = chapters.firstOrNull()?.position ?: 1
             if (positionBase !in 0..1) return false
             return chapters.withIndex().all { (index, chapter) ->
-                val node = outline.firstOrNull { it.chapterIndex == index }
+                val node = leaves.getOrNull(index)
                 node != null && chapter.position == index + positionBase && chapter.occurrenceKey == node.occurrenceKey &&
                     chapter.reference.coordinate == node.reference.coordinate
             }
@@ -249,6 +264,7 @@ class OfflineBookCache private constructor(
         val renderedHtml: String?,
         val occurrenceKey: String = reference.coordinate,
         val audio: AudiobookTrack? = null,
+        val isDeferred: Boolean = false,
     ) {
         fun toBookChapter() = BookChapter(
             reference = reference,
@@ -262,6 +278,7 @@ class OfflineBookCache private constructor(
             renderedHtml = renderedHtml,
             occurrenceKey = occurrenceKey,
             audio = audio,
+            isDeferred = isDeferred,
         )
 
         fun isSafe(): Boolean = position in 0..MAX_OUTLINE_NODES && title.length <= MAX_TEXT_CHARS &&
@@ -270,6 +287,7 @@ class OfflineBookCache private constructor(
             (summary == null || summary.length <= MAX_TEXT_CHARS) &&
             (content == null || content.length <= MAX_CONTENT_CHARS) &&
             (renderedHtml == null || renderedHtml.length <= MAX_CONTENT_CHARS) &&
+            (!isDeferred || (!available && content == null && renderedHtml == null && audio == null)) &&
             (audio == null || (available && AudiobookMetadata.isValidTrack(audio)))
 
         companion object {
@@ -285,6 +303,7 @@ class OfflineBookCache private constructor(
                 renderedHtml = chapter.renderedHtml,
                 occurrenceKey = chapter.occurrenceKey,
                 audio = chapter.audio,
+                isDeferred = chapter.isDeferred,
             )
         }
     }
@@ -296,9 +315,13 @@ class OfflineBookCache private constructor(
         private const val MAX_OUTLINE_NODES = 5_000
         private const val MAX_OUTLINE_DEPTH = 16
         private const val MAX_KEY_CHARS = 16_384
-        private const val MAX_ENTRIES = 32 // 32 * 8 MiB keeps the bounded cache under 256 MiB
-        private const val MAX_CHAPTERS = 500
-        internal const val MAX_DETAIL_BYTES = 8L * 1024 * 1024
+        private const val MAX_ENTRIES = 32
+        // A snapshot can retain placeholders for every leaf in the bounded outline;
+        // the independent byte limit still bounds the amount of cached content.
+        private const val MAX_CHAPTERS = MAX_OUTLINE_NODES
+        private const val LEGACY_CAPPED_CHAPTER_COUNT = 500
+        internal const val MAX_DETAIL_BYTES = 16L * 1024 * 1024
+        private const val MAX_TOTAL_BYTES = 256L * 1024 * 1024
         private const val MAX_TEXT_CHARS = 1_000_000
         private const val MAX_CONTENT_CHARS = 8_000_000
         // Persist the known-stream flag even when true, distinguishing refreshed
@@ -328,7 +351,7 @@ class OfflineBookCache private constructor(
                 val encoded = json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
                 val decoded = json.decodeFromJsonElement(Snapshot.serializer(), encoded)
                 // Earlier Mercury metadata silently stopped at 500 refs.
-                val legacyCappedStream = decoded.summary.chapterCount == MAX_CHAPTERS &&
+                val legacyCappedStream = decoded.summary.chapterCount == LEGACY_CAPPED_CHAPTER_COUNT &&
                     encoded["summary"]?.jsonObject?.containsKey("sectionStreamKnown") != true
                 val snapshot = if (legacyCappedStream) decoded.copy(
                     summary = decoded.summary.copy(sectionStreamKnown = false), truncated = true,

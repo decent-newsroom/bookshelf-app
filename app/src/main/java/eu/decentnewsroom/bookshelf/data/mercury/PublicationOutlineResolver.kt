@@ -14,6 +14,7 @@ import kotlin.coroutines.coroutineContext
 internal class PublicationOutlineResolver(
     private val fetchIndex: suspend (PublicationChildReference) -> NostrEvent?,
     private val limits: Limits = Limits(),
+    private val priorityCoordinates: Set<String> = emptySet(),
 ) {
     data class Limits(
         val maxDepth: Int = 16,
@@ -36,6 +37,7 @@ internal class PublicationOutlineResolver(
 
     suspend fun resolve(root: BookSummary): Result {
         val nodes = mutableListOf<PublicationOutlineNode>()
+        val siblingOrder = mutableMapOf<String, Map<String, Int>>()
         val selected = linkedMapOf<String, NostrEvent?>()
         val timedOutCoordinates = mutableSetOf<String>()
         val byteLimitedCoordinates = mutableSetOf<String>()
@@ -62,9 +64,12 @@ internal class PublicationOutlineResolver(
         var queuedReferences = rootChildren.size
         suspend fun prefetch(children: List<PublicationChildReference>, depth: Int, ancestors: Set<String>) {
             if (depth >= limits.maxDepth) return
+            val hasPriority = children.any { it.coordinate in priorityCoordinates }
             val references = children.asSequence().take((limits.maxNodes - nodes.size).coerceAtLeast(0))
+                .filter { !hasPriority || it.coordinate in priorityCoordinates }
                 .filter { it.kind == BookKinds.PUBLICATION_INDEX && validPublicationChild(it) && it.coordinate !in ancestors }
                 .distinctBy { it.coordinate }.filter { !selected.containsKey(it.coordinate) }
+                .sortedBy { it.coordinate !in priorityCoordinates }
                 .take((limits.maxIndexes - 1 - selected.size).coerceAtLeast(0)).toList()
             for (batch in references.chunked(limits.concurrentRequests)) {
                 val remaining = limits.timeoutMillis - (System.nanoTime() - started) / 1_000_000
@@ -87,8 +92,12 @@ internal class PublicationOutlineResolver(
             }
         }
         suspend fun expand(children: List<PublicationChildReference>, parent: String, depth: Int, ancestors: Set<String>) {
+            siblingOrder[parent] = children.mapIndexed { index, reference ->
+                publicationOccurrenceKey(parent, reference.coordinate) to index
+            }.toMap()
             prefetch(children, depth, ancestors)
-            for (reference in children) {
+            val traversalOrder = children.sortedBy { it.coordinate !in priorityCoordinates }
+            for (reference in traversalOrder) {
                 coroutineContext.ensureActive()
                 if (exhausted) return
                 queuedReferences--
@@ -166,13 +175,27 @@ internal class PublicationOutlineResolver(
             nodes[nodes.lastIndex] = nodes.last().copy(resolution = OutlineResolution.LIMIT,
                 diagnostic = "Publication outline node limit reached; remaining entries omitted.")
         }
+        // Retry can traverse unresolved paths first, but the public outline and ordinals always
+        // follow publisher order. Each node keeps its occurrence key while its ordinal is rebuilt.
+        val childrenByParent = nodes.groupBy { it.parentKey ?: root.coordinate }
+        val ordered = mutableListOf<PublicationOutlineNode>()
+        var orderedLeaf = 0
+        fun appendChildren(parent: String) {
+            val ranks = siblingOrder[parent].orEmpty()
+            childrenByParent[parent].orEmpty().sortedBy { ranks[it.occurrenceKey] ?: Int.MAX_VALUE }
+                .forEach { node ->
+                    ordered += if (node.chapterIndex != null) node.copy(chapterIndex = orderedLeaf++) else node
+                    if (node.isDivision) appendChildren(node.occurrenceKey)
+                }
+        }
+        appendChildren(root.coordinate)
         val fingerprintSource = buildString {
             append(root.id)
-            nodes.forEach { append('\u0000').append(it.occurrenceKey).append(':').append(it.eventId).append(':').append(it.resolution) }
+            ordered.forEach { append('\u0000').append(it.occurrenceKey).append(':').append(it.eventId).append(':').append(it.resolution) }
         }
         val fingerprint = MessageDigest.getInstance("SHA-256").digest(fingerprintSource.toByteArray())
             .joinToString("") { "%02x".format(it) }
-        return Result(nodes, selected.mapNotNull { (coordinate, event) -> event?.let { coordinate to it } }.toMap(), complete, fingerprint)
+        return Result(ordered, selected.mapNotNull { (coordinate, event) -> event?.let { coordinate to it } }.toMap(), complete, fingerprint)
     }
 }
 

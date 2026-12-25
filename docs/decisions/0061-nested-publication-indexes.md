@@ -1,6 +1,6 @@
 # ADR 0061: Nested publication indexes
 
-- Status: Accepted
+- Status: Accepted; expanded-only Contents superseded by [0080](0080-collapsible-reader-contents.md)
 - Date: 2026-10-13
 - Extends: 0022, 0025, 0030, 0032, 0046
 

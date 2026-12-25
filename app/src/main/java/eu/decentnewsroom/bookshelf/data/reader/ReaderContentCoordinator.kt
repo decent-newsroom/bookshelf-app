@@ -2,6 +2,7 @@ package eu.decentnewsroom.bookshelf.data.reader
 
 
 import eu.decentnewsroom.bookshelf.data.mercury.MercuryBookRepository
+import eu.decentnewsroom.bookshelf.data.mercury.BOOK_CHAPTER_BATCH_SIZE
 import kotlinx.coroutines.CancellationException
 import eu.decentnewsroom.bookshelf.data.rendering.ChapterHtmlCache
 import eu.decentnewsroom.bookshelf.domain.BookChapter
@@ -37,6 +38,57 @@ class ReaderContentCoordinator(
 
     suspend fun cacheOpenedBook(detail: BookDetail) = saveSnapshot(detail)
 
+    /** Load a bounded group of chapters, retaining downloaded groups in the saved snapshot. */
+    suspend fun loadChapterBatch(detail: BookDetail, index: Int, isSaved: Boolean): BatchLoadResult {
+        check(isInternetAvailable()) { "Connect to the internet to load more chapters." }
+        val loaded = prepareForDisplay(repository.loadChapterBatch(detail, index))
+        if (!isSaved) return BatchLoadResult(loaded, true)
+        val saved = try {
+            val previous = offlineBookCache.load(detail.summary.coordinate)
+            val combined = mergeReaderSnapshots(previous, loaded)
+            offlineBookCache.save(combined)
+            true
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (_: Exception) {
+            false
+        }
+        return BatchLoadResult(loaded, saved)
+    }
+
+    suspend fun retryOutline(detail: BookDetail, isSaved: Boolean): BatchLoadResult {
+        check(isInternetAvailable()) { "Connect to the internet to retry the book outline." }
+        val refreshed = prepareForDisplay(mergeReaderSnapshots(detail, repository.retryOutline(detail)))
+        if (!isSaved) return BatchLoadResult(refreshed, true)
+        return BatchLoadResult(refreshed, try {
+            val previous = offlineBookCache.load(detail.summary.coordinate)
+            offlineBookCache.save(mergeReaderSnapshots(previous, refreshed))
+            true
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (_: Exception) {
+            false
+        })
+    }
+
+    /** Persist each batch atomically so cancellation or a failed download retains earlier batches. */
+    suspend fun downloadRemainingChapters(detail: BookDetail): BatchDownloadResult {
+        check(isInternetAvailable()) { "Connect to the internet to download chapters." }
+        var current = detail
+        var stored = mergeReaderSnapshots(offlineBookCache.load(detail.summary.coordinate), detail)
+        offlineBookCache.save(stored)
+        for (index in stored.chapters.indices step BOOK_CHAPTER_BATCH_SIZE) {
+            if (!isInternetAvailable()) throw IllegalStateException("Internet connection was lost.")
+            val end = minOf(index + BOOK_CHAPTER_BATCH_SIZE, stored.chapters.size)
+            if (stored.chapters.subList(index, end).all { it.available }) continue
+            current = repository.loadChapterBatch(current, index)
+            current = prepareForDisplay(current)
+            stored = mergeReaderSnapshots(stored, current)
+            offlineBookCache.save(stored)
+        }
+        return BatchDownloadResult(stored, stored.chapters.count { !it.available }, stored.summary.sectionStreamKnown)
+    }
+
     suspend fun retryAudiobookChapters(detail: BookDetail): BookDetail {
         check(isInternetAvailable()) { "Connect to the internet to retry missing chapters." }
         return mergeReaderSnapshots(detail, repository.retryAudiobookChapters(detail))
@@ -70,7 +122,7 @@ class ReaderContentCoordinator(
             if (!detail.summary.sectionStreamKnown && previous != null &&
                 previous.chapters.count(BookChapter::available) > detail.chapters.count(BookChapter::available)
             ) return
-            offlineBookCache.save(detail)
+            offlineBookCache.save(mergeReaderSnapshots(previous, detail))
         } catch (exception: CancellationException) {
             throw exception
         } catch (_: Exception) {
@@ -79,6 +131,9 @@ class ReaderContentCoordinator(
     }
 
 }
+
+data class BatchLoadResult(val detail: BookDetail, val saved: Boolean)
+data class BatchDownloadResult(val detail: BookDetail, val missing: Int, val structureComplete: Boolean)
 
 object OfflineBookUnavailableException : IllegalStateException()
 
@@ -132,8 +187,8 @@ internal fun mergeReaderSnapshots(cached: BookDetail?, remote: BookDetail): Book
             if (chapter.available) chapter else {
                 val fallback = cachedByOccurrence[chapter.occurrenceKey]
                     ?: cachedByCoordinate[chapter.reference.coordinate]
-                fallback?.takeIf(BookChapter::available)?.let {
-                    staleBody = true
+                fallback?.takeIf { it.available && it.matchesPinnedRevision(chapter) }?.let {
+                    if (!chapter.isDeferred) staleBody = true
                     it.copy(reference = chapter.reference, position = chapter.position,
                         occurrenceKey = chapter.occurrenceKey)
                 } ?: chapter
@@ -141,17 +196,21 @@ internal fun mergeReaderSnapshots(cached: BookDetail?, remote: BookDetail): Book
         }
         val available = chapters.count(BookChapter::available)
         return remote.copy(chapters = chapters, availableChapterCount = available,
-            missingChapterCount = chapters.size - available, truncated = remote.truncated || staleBody)
+            missingChapterCount = chapters.size - available,
+            truncated = (remote.truncated && chapters.size < remote.summary.chapterCount) ||
+                chapters.any(BookChapter::isDeferred) || staleBody)
     }
     var ordinal = 0
     val outline = nodes.map { node ->
         if (node.chapterIndex != null) node.copy(chapterIndex = ordinal++) else node
     }
     val leaves = outline.filter { it.chapterIndex != null }
-    val chapters = leaves.take(500).map { node ->
+    val chapters = leaves.map { node ->
         val fresh = remoteByOccurrence[node.occurrenceKey] ?: remoteByCoordinate[node.reference.coordinate]
         val old = cachedByOccurrence[node.occurrenceKey] ?: cachedByCoordinate[node.reference.coordinate]
-        val chapter = fresh?.takeIf(BookChapter::available) ?: old?.takeIf(BookChapter::available) ?: fresh ?: old
+        val chapter = fresh?.takeIf(BookChapter::available)
+            ?: old?.takeIf { it.available && (fresh == null || it.matchesPinnedRevision(fresh)) }
+            ?: fresh ?: old
         chapter?.copy(reference = node.reference.asChapter(), position = node.chapterIndex!! + 1,
             occurrenceKey = node.occurrenceKey) ?: BookChapter(node.reference.asChapter(), node.chapterIndex!! + 1,
             false, node.title, null, null, null, null, occurrenceKey = node.occurrenceKey)
@@ -161,6 +220,11 @@ internal fun mergeReaderSnapshots(cached: BookDetail?, remote: BookDetail): Book
         summary = remote.summary.copy(chapterRefs = leaves.map { it.reference.asChapter() },
             chapterCount = leaves.size, sectionStreamKnown = false),
         outline = outline, chapters = chapters, availableChapterCount = available,
-        missingChapterCount = chapters.size - available, truncated = remote.truncated || leaves.size > 500,
+        missingChapterCount = chapters.size - available, truncated = remote.truncated,
     )
+}
+
+private fun BookChapter.matchesPinnedRevision(current: BookChapter): Boolean {
+    val expected = current.reference.eventId ?: return true
+    return expected.equals(id ?: reference.eventId, ignoreCase = true)
 }
