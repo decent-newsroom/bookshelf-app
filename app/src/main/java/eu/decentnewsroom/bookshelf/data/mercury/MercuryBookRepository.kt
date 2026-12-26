@@ -324,6 +324,16 @@ class MercuryBookRepository(
      */
     suspend fun openBook(book: BookSummary): BookDetail = resolveBook(book).first
 
+    /** Check the root revision while retaining the bounded, initial chapter load. */
+    suspend fun openLatestBook(book: BookSummary): BookDetail {
+        val reference = PublicationChildReference(BookKinds.PUBLICATION_INDEX, book.coordinate,
+            book.pubkey, book.identifier, book.relay)
+        val latest = fetchLatestIndex(reference)?.let(::mapIndexEvent)
+        val baseline = listOfNotNull(book, latest)
+            .maxWith(compareBy<BookSummary> { it.createdAt }.thenBy { it.id })
+        return resolveBook(baseline).first
+    }
+
     internal suspend fun retryAudiobookChapters(detail: BookDetail): BookDetail =
         resolveBook(detail.summary, previousChapters = detail.chapters).first
 

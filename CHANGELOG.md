@@ -7,6 +7,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Open saved books and cached audiobook playlists immediately while checking for updates in the background.
+- Ask before updating a downloaded book or audiobook when a newer publication revision is found.
+
 ## [v0.2.6]
 
 - Fix GitHub release verification by pinning the Gradle 9.9.4 distribution checksum.

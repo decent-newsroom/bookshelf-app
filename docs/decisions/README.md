@@ -87,5 +87,6 @@ Two existing records share number 0015. Their descriptive filenames remain stabl
 | [ADR 0078: Batched reader content](0078-batched-reader-content.md) | Accepted; extends 0030/0061 |
 | [ADR 0079: Batched book refresh](0079-batched-book-refresh.md) | Accepted; extends 0062/0078 |
 | [ADR 0080: Collapsible reader Contents](0080-collapsible-reader-contents.md) | Accepted; extends 0061 |
+| [ADR 0081: Cache-first reader opening](0081-cache-first-reader-opening.md) | Accepted; extends 0078/0079 |
 
 Update supersession links when revising a decision. Proposed/deferred slices are not implementation claims, and acceptance checklists are not evidence that runtime verification passed.

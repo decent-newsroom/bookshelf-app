@@ -18,6 +18,29 @@ class ReaderContentCoordinator(
     private val chapterHtmlCache: ChapterHtmlCache,
     private val isInternetAvailable: () -> Boolean,
 ) {
+    /** Return the saved snapshot without waiting for network or rendering work. */
+    suspend fun cached(book: BookSummary, isSaved: Boolean): BookDetail? =
+        if (isSaved) offlineBookCache.load(book.coordinate) else null
+
+    /** Refresh a displayed snapshot without writing over concurrent reader downloads. */
+    suspend fun refreshOpened(cached: BookDetail, book: BookSummary): BookDetail {
+        check(isInternetAvailable())
+        val baseline = listOf(cached.summary, book)
+            .maxWith(compareBy<BookSummary> { it.createdAt }.thenBy { it.id })
+        val remote = repository.openLatestBook(baseline)
+        val previous = cached.chapters.associateBy { it.reference.coordinate }
+        val chapters = remote.chapters.map { chapter ->
+            val old = previous[chapter.reference.coordinate]
+            if (old != null && old.available && old.matchesPinnedRevision(chapter) &&
+                old.createdAt != null && chapter.createdAt != null &&
+                (old.createdAt > chapter.createdAt ||
+                    (old.createdAt == chapter.createdAt && old.id.orEmpty() > chapter.id.orEmpty()))) {
+                old.copy(reference = chapter.reference, position = chapter.position, occurrenceKey = chapter.occurrenceKey)
+            } else chapter
+        }
+        return prepareForDisplay(mergeReaderSnapshots(cached, remote.copy(chapters = chapters)))
+    }
+
     suspend fun open(book: BookSummary, isSaved: Boolean): BookDetail {
         val cached = if (isSaved) offlineBookCache.load(book.coordinate) else null
         if (!isInternetAvailable()) {
@@ -97,6 +120,14 @@ class ReaderContentCoordinator(
     suspend fun refresh(book: BookSummary): BookDetail {
         if (!isInternetAvailable()) throw IllegalStateException("Connect to the internet to refresh this book.")
         val cached = offlineBookCache.load(book.coordinate)
+        val detail = fetchCompleteUpdate(book, cached)
+        // Unlike ordinary opening, refresh must report persistence failures to its caller.
+        offlineBookCache.save(detail)
+        return detail
+    }
+
+    suspend fun fetchCompleteUpdate(book: BookSummary, cached: BookDetail?): BookDetail {
+        if (!isInternetAvailable()) throw IllegalStateException("Connect to the internet to refresh this book.")
         val baseline = listOfNotNull(book, cached?.summary)
             .maxWith(compareBy<BookSummary> { it.createdAt }.thenBy { it.id })
         val remote = repository.refreshBook(baseline)
@@ -106,11 +137,10 @@ class ReaderContentCoordinator(
         check(cached == null || !remote.hasOlderChaptersThan(cached)) {
             "Only older chapters are available. Your existing copy has been kept."
         }
-        val detail = prepareForDisplay(remote)
-        // Unlike ordinary opening, refresh must report persistence failures to its caller.
-        offlineBookCache.save(detail)
-        return detail
+        return prepareForDisplay(remote)
     }
+
+    suspend fun saveConfirmedUpdate(detail: BookDetail) = offlineBookCache.save(detail)
 
     private suspend fun prepareForDisplay(detail: BookDetail): BookDetail =
         if (detail.summary.isAudiobook) detail else chapterHtmlCache.renderBook(detail)
@@ -136,6 +166,16 @@ data class BatchLoadResult(val detail: BookDetail, val saved: Boolean)
 data class BatchDownloadResult(val detail: BookDetail, val missing: Int, val structureComplete: Boolean)
 
 object OfflineBookUnavailableException : IllegalStateException()
+
+/** Ignore rendering, cache paths, and newly available bodies when detecting publisher changes. */
+internal fun hasReaderPublicationChanges(previous: BookDetail, updated: BookDetail): Boolean {
+    if (previous.summary.id != updated.summary.id) return true
+    val oldChapters = previous.chapters.associateBy { it.reference.coordinate }
+    return updated.chapters.any { chapter ->
+        val old = oldChapters[chapter.reference.coordinate]
+        old?.available == true && chapter.available && old.id != null && chapter.id != null && old.id != chapter.id
+    }
+}
 
 internal fun BookDetail.hasOlderChaptersThan(baseline: BookDetail): Boolean {
     val previousChapters = baseline.chapters.associateBy { it.reference.coordinate }

@@ -54,6 +54,7 @@ import eu.decentnewsroom.bookshelf.data.onboarding.OnboardingTipStore
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPreferences
 import eu.decentnewsroom.bookshelf.data.reader.ReaderContentCoordinator
 import eu.decentnewsroom.bookshelf.data.reader.hasOlderChaptersThan
+import eu.decentnewsroom.bookshelf.data.reader.hasReaderPublicationChanges
 import eu.decentnewsroom.bookshelf.data.reader.OfflineBookUnavailableException
 import eu.decentnewsroom.bookshelf.data.reader.ParagraphAlignment
 import eu.decentnewsroom.bookshelf.data.reader.ReaderSettingsStore
@@ -84,6 +85,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
@@ -130,6 +132,7 @@ class BookshelfViewModel(
     private var recommendationJob: Job? = null
     private var recommendationGeneration = 0L
     private var bookOpenJob: Job? = null
+    private var bookBackgroundRefreshJob: Job? = null
     private var bookLinkJob: Job? = null
     private var bookLinkGeneration = 0L
     private var initialBookLinkHandled = false
@@ -302,6 +305,7 @@ class BookshelfViewModel(
         dismissRatingComposer()
         cancelSearchWork()
         bookOpenJob?.cancel()
+        bookBackgroundRefreshJob?.cancel()
         dismissRecommendations()
         dismissBookDetails()
         dismissBookActions()
@@ -313,6 +317,7 @@ class BookshelfViewModel(
     fun openSearch() {
         cancelBookLinkResolution()
         bookOpenJob?.cancel()
+        bookBackgroundRefreshJob?.cancel()
         _uiState.update { it.copy(isSearchOpen = true, tab = BookshelfTab.Home,
             selectedBook = null, isLoadingBook = false, loadingBook = null) }
     }
@@ -330,6 +335,7 @@ class BookshelfViewModel(
         dismissBookDetails()
         dismissBookActions()
         bookOpenJob?.cancel()
+        bookBackgroundRefreshJob?.cancel()
         _uiState.update {
             it.copy(
                 tab = BookshelfTab.Home,
@@ -743,9 +749,10 @@ class BookshelfViewModel(
         dismissRecommendations()
         dismissBookDetails()
         dismissBookActions()
-        _uiState.update { it.copy(isSearching = false, readerInitialChapterIndex = null, latestReviewDelivery = null, inlineReviewCoordinate = null) }
+        _uiState.update { it.copy(isSearching = false, readerInitialChapterIndex = null, latestReviewDelivery = null, inlineReviewCoordinate = null, pendingBookUpdate = null) }
         if (!book.canOpen && !refresh && !useAudioDownload) {
             bookOpenJob?.cancel()
+            bookBackgroundRefreshJob?.cancel()
             _uiState.update {
                 it.copy(
                     isLoadingBook = false, loadingBook = null,
@@ -757,6 +764,7 @@ class BookshelfViewModel(
             return
         }
         bookOpenJob?.cancel()
+        bookBackgroundRefreshJob?.cancel()
         bookOpenJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -770,9 +778,18 @@ class BookshelfViewModel(
             }
 
             try {
+                val cached = if (!refresh) {
+                    val downloaded = if (book.isAudiobook) {
+                        try { audiobookDownloads.snapshot(book.coordinate) }
+                        catch (exception: CancellationException) { throw exception }
+                        catch (_: Exception) { null }
+                    } else null
+                    downloaded ?: if (useAudioDownload) null else readerContent.cached(book, localBookshelf.isSaved(book.coordinate))
+                } else null
                 val detail = when {
                     refresh -> readerContent.refresh(book)
-                    useAudioDownload -> audiobookDownloads.snapshot(book.coordinate) ?: throw OfflineBookUnavailableException
+                    cached != null -> cached
+                    useAudioDownload -> throw OfflineBookUnavailableException
                     book.isAudiobook -> openAudiobook(book)
                     else -> readerContent.open(book, isSaved = localBookshelf.isSaved(book.coordinate))
                 }
@@ -793,17 +810,48 @@ class BookshelfViewModel(
                     }
                 }
                 currentCoroutineContext().ensureActive()
+                val session = UUID.randomUUID().toString()
                 _uiState.update {
                     it.copy(
                         isLoadingBook = false, loadingBook = null,
                         selectedBook = detail,
                         readerInitialChapterIndex = initialIndex,
-                        readerOpenRequestId = UUID.randomUUID().toString(),
+                        readerOpenRequestId = session,
                         syncMessage = if (refresh) {
                             if (detail.summary.isAudiobook) "Playlist refreshed." else "Downloaded copy refreshed."
                         } else if (target != null && targetIndex == null) "The matching chapter is no longer available. Resuming this book." else it.syncMessage,
                         error = null,
                     )
+                }
+                if (cached != null && connectivity.isOnline) {
+                    bookBackgroundRefreshJob = viewModelScope.launch refreshJob@{
+                        try {
+                            yield() // Let the opening job finish before checking for reader work.
+                            val updated = readerContent.refreshOpened(cached, book)
+                            currentCoroutineContext().ensureActive()
+                            // Do not overwrite a batch, retry, or download started since opening.
+                            if (bookOpenJob?.isActive == true) return@refreshJob
+                            val state = _uiState.value
+                            if (state.readerOpenRequestId == session && state.selectedBook === cached && updated != cached) {
+                                if (hasReaderPublicationChanges(cached, updated)) {
+                                    _uiState.update { current ->
+                                        if (current.readerOpenRequestId == session && current.selectedBook === cached)
+                                            current.copy(pendingBookUpdate = BookUpdateOffer(session, cached, updated.summary)) else current
+                                    }
+                                } else {
+                                    if (cached.summary.isAudiobook) audiobookPlayback.recoverPlaylist(cached, updated)
+                                    _uiState.update { current ->
+                                        if (current.readerOpenRequestId == session && current.selectedBook === cached)
+                                            current.copy(selectedBook = updated) else current
+                                    }
+                                }
+                            }
+                        } catch (exception: CancellationException) {
+                            throw exception
+                        } catch (_: Exception) {
+                            // The cached copy stays available when refresh fails.
+                        }
+                    }
                 }
             } catch (exception: OfflineBookUnavailableException) {
                 reportBookOpenFailure(
@@ -818,6 +866,53 @@ class BookshelfViewModel(
                 throw exception
             } catch (exception: Throwable) {
                 reportBookOpenFailure(if (refresh) "Could not refresh the full book. Try again; your downloaded copy remains available." else "Could not open this book.", reportFailure)
+            }
+        }
+    }
+
+    fun dismissBookUpdate() {
+        _uiState.update { it.copy(pendingBookUpdate = null) }
+    }
+
+    fun confirmBookUpdate() {
+        val offer = _uiState.value.pendingBookUpdate ?: return
+        if (bookOpenJob?.isActive == true || _uiState.value.readerOpenRequestId != offer.session ||
+            _uiState.value.selectedBook !== offer.original) {
+            dismissBookUpdate()
+            return
+        }
+        dismissBookUpdate()
+        bookOpenJob = viewModelScope.launch {
+            _uiState.update { it.copy(syncMessage = "Updating the downloaded copy…") }
+            try {
+                val saved = localBookshelf.isSaved(offer.original.summary.coordinate)
+                val downloadedAudio = offer.original.summary.isAudiobook &&
+                    audiobookDownloads.snapshot(offer.original.summary.coordinate) != null
+                check(saved || downloadedAudio) { "No cached copy remains." }
+                val savedCopy = readerContent.cached(offer.original.summary, saved)
+                val newestSummary = listOfNotNull(offer.latestSummary, offer.original.summary, savedCopy?.summary)
+                    .maxWith(compareBy<BookSummary> { it.createdAt }.thenBy { it.id })
+                val updated = readerContent.fetchCompleteUpdate(newestSummary, savedCopy ?: offer.original)
+                check(!updated.hasOlderChaptersThan(offer.original)) { "Only older chapters are available." }
+                currentCoroutineContext().ensureActive()
+                if (downloadedAudio) audiobookDownloads.enqueue(updated)
+                if (saved) {
+                    readerContent.saveConfirmedUpdate(updated)
+                    localBookshelf.updateSavedSummary(updated.summary)
+                }
+                currentCoroutineContext().ensureActive()
+                _uiState.update { state ->
+                    if (state.readerOpenRequestId != offer.session || state.selectedBook !== offer.original) state
+                    else state.copy(selectedBook = updated, syncMessage = if (downloadedAudio)
+                        "Updated playlist ready; audio downloads will continue in the background."
+                    else "Downloaded copy updated.")
+                }
+                if (updated.summary.isAudiobook) audiobookPlayback.recoverPlaylist(offer.original, updated)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                _uiState.update { state -> if (state.readerOpenRequestId == offer.session)
+                    state.copy(syncMessage = "Could not update the downloaded copy. Please try again.") else state }
             }
         }
     }
@@ -865,6 +960,7 @@ class BookshelfViewModel(
     fun showBookDetails(book: BookSummary) {
         cancelBookLinkResolution()
         bookOpenJob?.cancel()
+        bookBackgroundRefreshJob?.cancel()
         _uiState.update { it.copy(isLoadingBook = false, loadingBook = null) }
         dismissRecommendations()
         dismissBookActions()
@@ -2152,6 +2248,7 @@ data class BookshelfUiState(
     val isDownloadingRemainingChapters: Boolean = false,
     val readerInitialChapterIndex: Int? = null,
     val readerOpenRequestId: String = "",
+    val pendingBookUpdate: BookUpdateOffer? = null,
     val readingStateAccountPubkey: String? = null,
     val recommendationPage: BookRecommendationsState? = null,
     val bookActions: BookSummary? = null,
@@ -2182,6 +2279,8 @@ data class BookshelfUiState(
     val isBroadcastingBook: Boolean = false,
     val latestReviewDelivery: String? = null,
 )
+
+data class BookUpdateOffer(val session: String, val original: BookDetail, val latestSummary: BookSummary)
 
 data class BookDetailsState(
     val book: BookSummary,

@@ -436,6 +436,19 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                 }
             }
         }
+        state.pendingBookUpdate?.takeIf {
+            it.session == state.readerOpenRequestId && state.selectedBook === it.original
+        }?.let { offer ->
+            AlertDialog(
+                onDismissRequest = viewModel::dismissBookUpdate,
+                title = { Text("Book update available") },
+                text = { Text(if (offer.original.summary.isAudiobook)
+                    "Changes were found in this audiobook. Update the cached playlist and any downloaded audio? The current download stays available while replacement audio downloads."
+                else "Changes were found in this book. Update the downloaded copy? The current copy stays available if the update cannot be completed.") },
+                confirmButton = { TextButton(onClick = viewModel::confirmBookUpdate) { Text("Update") } },
+                dismissButton = { TextButton(onClick = viewModel::dismissBookUpdate) { Text("Keep current copy") } },
+            )
+        }
         state.bookActions?.let { book ->
             BookActionsSheet(
                 book = book,

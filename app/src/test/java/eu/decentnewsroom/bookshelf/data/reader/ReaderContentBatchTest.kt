@@ -17,10 +17,52 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import java.nio.file.Files
 
 class ReaderContentBatchTest {
+    @Test
+    fun detectsPublicationRevisionsWithoutTreatingRenderingOrAvailabilityAsChanges() {
+        val cached = largeBook()
+        val rendered = cached.copy(chapters = cached.chapters.mapIndexed { index, chapter ->
+            if (index == 0) chapter.copy(renderedHtml = "<p>New rendering</p>")
+            else if (index == 50) chapter.copy(available = true, isDeferred = false, id = "b".repeat(64))
+            else chapter
+        })
+        assertFalse(hasReaderPublicationChanges(cached, rendered))
+        assertTrue(hasReaderPublicationChanges(cached, cached.copy(summary = cached.summary.copy(id = "b".repeat(64)))))
+        assertTrue(hasReaderPublicationChanges(cached, cached.copy(chapters = cached.chapters.mapIndexed { index, chapter ->
+            if (index == 0) chapter.copy(id = "c".repeat(64)) else chapter
+        })))
+    }
+
+    @Test
+    fun cachedSnapshotLoadsWithoutStartingRemoteRequests() = runBlocking {
+        val root = Files.createTempDirectory("reader-cache-first").toFile()
+        try {
+            val book = largeBook()
+            var requests = 0
+            val source = object : ChapterEventSource {
+                override suspend fun fetchChapters(references: List<ChapterReference>): List<NostrEvent> {
+                    requests++
+                    error("Cached opening must not fetch chapters")
+                }
+            }
+            val client = OkHttpClient.Builder().addInterceptor { error("Cached opening must not fetch HTTP") }.build()
+            val repository = MercuryBookRepository(MercuryApiClient(client, "https://example.test"), chapterEventSource = source)
+            val cache = OfflineBookCache(root)
+            val coordinator = ReaderContentCoordinator(repository, cache, ChapterHtmlCache(root, PlainTextChapterRenderer())) { true }
+            cache.save(book)
+
+            val cached = requireNotNull(coordinator.cached(book.summary, isSaved = true))
+            assertEquals(book.chapters[0].content, cached.chapters[0].content)
+            assertEquals(book.chapters[0].renderedHtml, cached.chapters[0].renderedHtml)
+            assertEquals(0, requests)
+            assertEquals(null, coordinator.cached(book.summary, isSaved = false))
+        } finally { root.deleteRecursively() }
+    }
+
     @Test
     fun savesSeparateBatchesThenDownloadsRemainingForOfflineReading() = runBlocking {
         val root = Files.createTempDirectory("reader-batch-offline").toFile()
