@@ -37,6 +37,7 @@ fun BookCard(
     statusLabel: String? = null,
     supportingContent: (@Composable () -> Unit)? = null,
     trailingAction: (@Composable () -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     Card(
         modifier = Modifier
@@ -52,6 +53,7 @@ fun BookCard(
             supportingContent = supportingContent,
             trailingAction = trailingAction,
         )
+        footer?.invoke()
     }
 }
 

@@ -16,7 +16,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +36,7 @@ import eu.decentnewsroom.bookshelf.playback.AudiobookListeningProgress
 import eu.decentnewsroom.bookshelf.playback.AudiobookPlayback
 import eu.decentnewsroom.bookshelf.ui.books.BookCard
 import eu.decentnewsroom.bookshelf.ui.components.Notice
+import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
 
 @Composable
 internal fun AudiobooksScreen(
@@ -134,37 +134,39 @@ private fun AudiobookDownloadCard(
         AudiobookDownloadPhase.FAILED -> "Download interrupted"
     }
 
-    Column {
-        BookCard(
-            download.book,
-            isSaved = isSaved,
-            onOpen = onOpen,
-            onLongPress = onBookActions,
-            statusLabel = count,
-            supportingContent = { ListeningProgress(progress) },
-            trailingAction = {
-                if (!inProgress) {
-                    IconButton(onClick = onRemove) {
-                        Icon(Icons.Outlined.Delete, contentDescription = "Remove download for ${download.book.title}")
+    BookCard(
+        download.book,
+        isSaved = isSaved,
+        onOpen = onOpen,
+        onLongPress = onBookActions,
+        statusLabel = count,
+        supportingContent = { ListeningProgress(progress) },
+        trailingAction = {
+            if (!inProgress) {
+                IconButton(onClick = onRemove) {
+                    Icon(Icons.Outlined.Delete, contentDescription = "Remove download for ${download.book.title}")
+                }
+            }
+        },
+        footer = if (status != null || download.previousCopyAvailable || download.failureMessage != null || inProgress) {
+            {
+                Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    status?.let {
+                        Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (download.previousCopyAvailable) {
+                        Text("Previous copy available offline", style = MaterialTheme.typography.bodySmall)
+                    }
+                    download.failureMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    if (inProgress) {
+                        SecondaryButton(onClick = onCancel) { Text("Cancel download") }
+                    } else if (download.phase == AudiobookDownloadPhase.FAILED) {
+                        SecondaryButton(onClick = onRetry) { Text("Retry download") }
                     }
                 }
-            },
-        )
-        Column(Modifier.padding(horizontal = 14.dp)) {
-            status?.let {
-                Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (download.previousCopyAvailable) {
-                Text("Previous copy available offline", style = MaterialTheme.typography.bodySmall)
-            }
-            download.failureMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        }
-        if (inProgress) {
-            TextButton(onClick = onCancel) { Text("Cancel download") }
-        } else if (download.phase == AudiobookDownloadPhase.FAILED) {
-            TextButton(onClick = onRetry) { Text("Retry download") }
-        }
-    }
+        } else null,
+    )
 }
 
 @Composable
