@@ -183,7 +183,7 @@ private fun ReaderChapterAction(label: String, colors: ReaderColors, onClick: ()
 @Composable
 private fun ReaderProgressCard(colors: ReaderColors, progressControls: @Composable () -> Unit) {
     ReaderMenuCard(colors) {
-        Box(Modifier.padding(14.dp)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             progressControls()
         }
     }

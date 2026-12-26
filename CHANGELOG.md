@@ -7,6 +7,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Keep division information from overlapping the reading progress heading, and allow it to wrap within the card.
 - Keep audiobook download status and actions inside book cards and give the actions the standard secondary button background.
 - Open saved books and cached audiobook playlists immediately while checking for updates in the background.
 - Ask before updating a downloaded book or audiobook when a newer publication revision is found.
