@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.BookmarkRemove
@@ -80,7 +81,7 @@ fun BookActionsSheet(
             }
             BookActionRow(if (isSaved) Icons.Outlined.BookmarkRemove else Icons.Outlined.BookmarkAdd, if (isSaved) "Remove from My Books" else "Add to My Books", onToggleSaved)
             if (isSaved) {
-                onEditLabels?.let { BookActionRow(Icons.Outlined.Label, "Edit labels", it) }
+                onEditLabels?.let { BookActionRow(Icons.AutoMirrored.Outlined.Label, "Edit labels", it) }
                 BookActionRow(Icons.Outlined.Refresh, if (book.isAudiobook) "Refresh playlist" else "Refresh downloaded copy", onRefresh, enabled = isOnline)
             }
             BookActionRow(Icons.Outlined.Info, "See details", onDetails)
