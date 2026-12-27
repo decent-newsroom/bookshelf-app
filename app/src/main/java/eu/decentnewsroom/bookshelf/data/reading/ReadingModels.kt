@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 data class ReadingPrivacy(
     val readingDeviceOnly: Boolean = true,
     val finishedDeviceOnly: Boolean = true,
+    val publishLabels: Boolean = false,
 )
 
 @Serializable

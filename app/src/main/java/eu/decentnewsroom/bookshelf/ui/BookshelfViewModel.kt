@@ -149,11 +149,195 @@ class BookshelfViewModel(
     private var latestSavedReviewId: String? = null
     private val readerTrackingGate = ReaderTrackingGate()
     private val readerTrackingActions = Mutex()
+    private var labelPreparationJob: Job? = null
+    private var labelDeliveryJob: Job? = null
+    private var labelForeground = false
+    private var labelImportJob: Job? = null
+    private var labelImporting = false
+    private var labelImportGeneration = 0L
+    private var labelRecoveryOwner: String? = null
+
+    fun refreshPersonalLabels() {
+        val session = _uiState.value.signerSession ?: return
+        val owner = session.pubkey.lowercase()
+        val labels = AppGraph.personalLabels.state.value
+        if (labels.owner != owner || labels.error != null || labelImportJob?.isActive == true) return
+        val startedRevision = labels.revision
+        val generation = ++labelImportGeneration
+        labelImporting = true
+        labelDeliveryJob?.cancel()
+        labelDeliveryJob = null
+        labelPreparationJob?.cancel()
+        labelPreparationJob = null
+        _uiState.update { it.copy(pendingLabelSignRequest = null) }
+        labelImportJob = viewModelScope.launch {
+            try {
+                val stored = AppGraph.labelOutbox.entries().filter { it.event.pubkey == owner }
+                val cached = stored.filter { it.imported }.map { it.event }
+                if (cached.isNotEmpty() || AppGraph.personalLabels.state.value.importPending) {
+                    AppGraph.personalLabels.mergeRemoteEvents(owner, cached, startedRevision, stored.filterNot { it.imported }.map { it.event })
+                }
+                if (!connectivity.isOnline || _uiState.value.signerSession != session || AppGraph.personalLabels.state.value.owner != owner) return@launch
+                val history = AppGraph.personalLabelRelayClient.fetchPersonalLabelHistory(owner)
+                if (!connectivity.isOnline || _uiState.value.signerSession != session || AppGraph.personalLabels.state.value.owner != owner) return@launch
+                readingState.importReadEvents(owner, history.events.map { it.event }.distinctBy { it.id })
+                if (!connectivity.isOnline || _uiState.value.signerSession != session || AppGraph.personalLabels.state.value.owner != owner) return@launch
+                val supported = history.events.filter { item ->
+                    val event = item.event
+                    if (event.kind == 1985) eu.decentnewsroom.bookshelf.data.labels.importedLabelAssignment(event) != null
+                    else event.kind == 5 && event.tags.any { tag -> tag.firstOrNull() == "e" && tag.getOrNull(1)?.matches(Regex("^[a-f0-9]{64}$")) == true }
+                }
+                val grouped = supported.groupBy { it.event.id }.values.map { group ->
+                    group.first().event to group.map { it.relayUrl }.toSet()
+                }
+                val localEvents = AppGraph.labelOutbox.entries().filterNot { it.imported }.map { it.event }
+                AppGraph.personalLabels.beginRemoteImport(owner)
+                AppGraph.labelOutbox.recordImported(owner, grouped)
+                if (_uiState.value.signerSession != session || AppGraph.personalLabels.state.value.owner != owner) return@launch
+                AppGraph.personalLabels.mergeRemoteEvents(owner, grouped.map { it.first }, startedRevision, localEvents)
+                if (history.failedRelays.isNotEmpty()) _uiState.update { it.copy(syncMessage = "Some relays could not refresh personal labels; saved labels were kept.") }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { _uiState.update { it.copy(syncMessage = "Could not refresh personal labels. Saved labels were kept.") } }
+            finally {
+                if (generation == labelImportGeneration) {
+                    labelImporting = false
+                    labelRecoveryOwner = owner
+                }
+                if (generation == labelImportGeneration && _uiState.value.signerSession == session) {
+                    retryLabelDelivery()
+                    requestLabelPublication()
+                }
+            }
+        }
+    }
+
+    private fun retryLabelDelivery(force: Boolean = false) {
+        val session = _uiState.value.signerSession ?: return
+        if (!canPublishLabels(session) || labelDeliveryJob?.isActive == true) return
+        labelDeliveryJob = viewModelScope.launch {
+            try { AppGraph.labelDispatcher.syncPending(session.pubkey.lowercase(), force) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* Durable entries remain queued for retry. */ }
+        }
+    }
+
+    private fun canPublishLabels(session: NostrSignerSession): Boolean =
+        !labelImporting && labelRecoveryOwner == session.pubkey.lowercase() && !AppGraph.personalLabels.state.value.importPending && _uiState.value.signerSession == session && readingState.activeAccountPubkey == session.pubkey &&
+            readingState.state.value.preferences.publishLabels &&
+            AppGraph.personalLabels.state.value.owner == session.pubkey.lowercase()
+
+    fun onPersonalLabelsChanged() {
+        labelDeliveryJob?.cancel()
+        labelDeliveryJob = null
+        retryLabelDelivery(force = true)
+        requestLabelPublication()
+    }
+
+    fun requestLabelPublication() {
+        if (!labelForeground) return
+        if (labelPreparationJob?.isActive == true || _uiState.value.pendingLabelSignRequest != null) return
+        val session = _uiState.value.signerSession ?: return
+        if (!canPublishLabels(session)) return
+        labelPreparationJob = viewModelScope.launch {
+            try {
+                val coordinator = eu.decentnewsroom.bookshelf.data.labels.LabelPublicationCoordinator(AppGraph.labelOutbox)
+                var draft: eu.decentnewsroom.bookshelf.data.labels.LabelEventDraft? = null
+                var draftRevision = 0L
+                while (draft == null) {
+                    val labels = AppGraph.personalLabels.state.value
+                    if (labels.error != null || !canPublishLabels(session)) return@launch
+                    try {
+                        draft = coordinator.nextDraft(session.pubkey, true, labels.labelsByBook, removedRemoteIds = labels.removedRemoteIds) ?: return@launch
+                        draftRevision = labels.revision
+                    } catch (wait: eu.decentnewsroom.bookshelf.data.labels.LabelPublicationWaitException) {
+                        delay((wait.retryAtSeconds * 1_000L - System.currentTimeMillis()).coerceAtLeast(1L))
+                    }
+                }
+                if (!labelForeground || !canPublishLabels(session)) return@launch
+                val readyDraft = requireNotNull(draft)
+                _uiState.update { it.copy(pendingLabelSignRequest = PendingLabelSignRequest(
+                    UUID.randomUUID().toString(), session,
+                    eu.decentnewsroom.bookshelf.data.labels.LabelEventFactory.unsignedJson(readyDraft), readyDraft, draftRevision,
+                )) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { _uiState.update { it.copy(error = failure.message ?: "Could not prepare label publication.") } }
+        }
+    }
+
+    fun completeLabelSignature(requestId: String?, signedEventJson: String) {
+        val request = _uiState.value.pendingLabelSignRequest ?: return
+        if (request.id != requestId) return
+        _uiState.update { it.copy(pendingLabelSignRequest = null) }
+        viewModelScope.launch {
+            try {
+                if (!canPublishLabels(request.session)) return@launch
+                val event = eu.decentnewsroom.bookshelf.data.labels.LabelEventFactory.decodeSigned(signedEventJson, request.draft)
+                if (!canPublishLabels(request.session)) return@launch
+                val latestLabels = AppGraph.personalLabels.state.value
+                val latest = eu.decentnewsroom.bookshelf.data.labels.LabelPublicationCoordinator(AppGraph.labelOutbox)
+                    .nextDraft(request.session.pubkey, true, latestLabels.labelsByBook, request.draft.createdAt, latestLabels.removedRemoteIds)
+                if (!canPublishLabels(request.session)) return@launch
+                if (latest == null || latest.kind != request.draft.kind || latest.tags != request.draft.tags) {
+                    requestLabelPublication()
+                    return@launch
+                }
+                AppGraph.labelOutbox.enqueue(event)
+                AppGraph.personalLabels.markPublished(event, request.session.pubkey.lowercase(), request.labelRevision)
+                retryLabelDelivery(force = true)
+                requestLabelPublication()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { _uiState.update { it.copy(error = failure.message ?: "Could not queue label publication.") } }
+        }
+    }
+
+    fun failPendingLabelSignature(requestId: String?, message: String) {
+        if (_uiState.value.pendingLabelSignRequest?.id != requestId) return
+        _uiState.update { it.copy(pendingLabelSignRequest = null, error = message) }
+    }
 
     init {
         viewModelScope.launch {
+            AppGraph.labelOutbox.changes.collect { requestLabelPublication() }
+        }
+        viewModelScope.launch {
+            var previous = discoverySettingsStore.settings.value
+            discoverySettingsStore.settings.collect { settings ->
+                _uiState.update { it.copy(discoverySettings = settings) }
+                if (!settings.loadCommunityShelves) {
+                    communityGeneration++
+                    communityJob?.cancel()
+                    communityJob = null
+                    closeCommunityShelf()
+                    _uiState.update { it.copy(communityShelves = emptyList(), isLoadingCommunityShelves = false, communityShelfMessage = null) }
+                } else if (!previous.loadCommunityShelves || previous.followRelayHints != settings.followRelayHints) {
+                    communityGeneration++
+                    communityJob?.cancel()
+                    communityJob = null
+                    communityDetailGeneration++
+                    communityDetailJob?.cancel()
+                    communityDetailJob = null
+                    _uiState.update { it.copy(isLoadingCommunityShelves = false, communityDetailLoading = false) }
+                    refreshCommunityShelves()
+                    retryCommunityShelf()
+                }
+                if (settings.showDefaultShelves && !previous.showDefaultShelves) refreshCuratedShelves()
+                previous = settings
+            }
+        }
+        viewModelScope.launch {
+            while (isActive) {
+                retryLabelDelivery()
+                delay(30_000)
+            }
+        }
+        viewModelScope.launch {
             readingState.state.collect { reading ->
                 _uiState.update { it.copy(readingState = reading, readingStateAccountPubkey = readingState.activeAccountPubkey) }
+                if (!reading.preferences.publishLabels) {
+                    labelDeliveryJob?.cancel()
+                    labelPreparationJob?.cancel()
+                    _uiState.update { it.copy(pendingLabelSignRequest = null) }
+                } else retryLabelDelivery()
             }
         }
         viewModelScope.launch {
@@ -202,6 +386,16 @@ class BookshelfViewModel(
         }
         viewModelScope.launch {
             relaySync.activeSession.collect { session ->
+                if (_uiState.value.signerSession != session) {
+                    labelImportGeneration++
+                    labelImportJob?.cancel()
+                    labelImportJob = null
+                    labelImporting = false
+                    labelRecoveryOwner = null
+                    labelDeliveryJob?.cancel()
+                    labelPreparationJob?.cancel()
+                    labelPreparationJob = null
+                }
                 if (_uiState.value.signerSession != session) readerTrackingGate.invalidatePendingAdvances()
                 if (_uiState.value.signerSession != session && _uiState.value.inlineRatingComposer) {
                     dismissRatingComposer()
@@ -212,6 +406,7 @@ class BookshelfViewModel(
                         signerSession = session,
                         pendingHighlightSignRequest = it.pendingHighlightSignRequest?.takeIf { request -> request.session == session },
                         pendingRatingSignRequest = it.pendingRatingSignRequest?.takeIf { request -> request.session == session },
+                        pendingLabelSignRequest = it.pendingLabelSignRequest?.takeIf { request -> request.session == session },
                         ratingComposer = it.ratingComposer?.let { composer ->
                             when {
                                 composer.isLoadingReview && it.signerSession != session -> null
@@ -234,31 +429,6 @@ class BookshelfViewModel(
                 if (session != null) {
                     loadNostrProfile(session.pubkey)
                 }
-        viewModelScope.launch {
-            var previous = discoverySettingsStore.settings.value
-            discoverySettingsStore.settings.collect { settings ->
-                _uiState.update { it.copy(discoverySettings = settings) }
-                if (!settings.loadCommunityShelves) {
-                    communityGeneration++
-                    communityJob?.cancel()
-                    communityJob = null
-                    closeCommunityShelf()
-                    _uiState.update { it.copy(communityShelves = emptyList(), isLoadingCommunityShelves = false, communityShelfMessage = null) }
-                } else if (!previous.loadCommunityShelves || previous.followRelayHints != settings.followRelayHints) {
-                    communityGeneration++
-                    communityJob?.cancel()
-                    communityJob = null
-                    communityDetailGeneration++
-                    communityDetailJob?.cancel()
-                    communityDetailJob = null
-                    _uiState.update { it.copy(isLoadingCommunityShelves = false, communityDetailLoading = false) }
-                    refreshCommunityShelves()
-                    retryCommunityShelf()
-                }
-                if (settings.showDefaultShelves && !previous.showDefaultShelves) refreshCuratedShelves()
-                previous = settings
-            }
-        }
             }
         }
         viewModelScope.launch {
@@ -270,6 +440,19 @@ class BookshelfViewModel(
             connectivity.online.collect { online ->
                 _uiState.update { it.copy(isOnline = online) }
                 if (!online) {
+                    labelImportGeneration++
+                    labelImportJob?.cancel()
+                    labelImportJob = null
+                    labelImporting = false
+                    labelRecoveryOwner = null
+                    communityDetailGeneration++
+                    communityDetailJob?.cancel()
+                    communityDetailJob = null
+                    _uiState.update { it.copy(communityDetailLoading = false) }
+                    communityGeneration++
+                    communityJob?.cancel()
+                    communityJob = null
+                    _uiState.update { it.copy(isLoadingCommunityShelves = false) }
                     if (bookLinkJob != null) {
                         cancelBookLinkResolution()
                         _uiState.update {
@@ -290,6 +473,7 @@ class BookshelfViewModel(
                         )
                     }
                 }
+                if (online) { refreshCommunityShelves(); retryCommunityShelf() }
                 // Reload from disk after cancellation, or refresh stale/offline results on reconnect.
                 _uiState.value.bookDetails?.book?.let(::showRecommendations)
             }
@@ -299,6 +483,7 @@ class BookshelfViewModel(
             connectivity.online.collect { online ->
                 if (online) runCatching { reviewOutboxDispatcher.syncPending() }
                 retryPendingHighlights()
+                retryLabelDelivery(force = true)
             }
         }
         relaySync.activeSession.value?.let { session ->
@@ -333,6 +518,7 @@ class BookshelfViewModel(
     }
 
     fun selectTab(tab: BookshelfTab) {
+        closeCommunityShelf()
         cancelBookLinkResolution()
         dismissRatingComposer()
         cancelSearchWork()
@@ -360,6 +546,7 @@ class BookshelfViewModel(
     }
 
     fun returnHome() {
+        closeCommunityShelf()
         cancelBookLinkResolution()
         dismissRatingComposer()
         cancelSearchWork()
@@ -373,14 +560,6 @@ class BookshelfViewModel(
                 tab = BookshelfTab.Home,
                 selectedBook = null,
                 readerInitialChapterIndex = null,
-                    communityDetailGeneration++
-                    communityDetailJob?.cancel()
-                    communityDetailJob = null
-                    _uiState.update { it.copy(communityDetailLoading = false) }
-                    communityGeneration++
-                    communityJob?.cancel()
-                    communityJob = null
-                    _uiState.update { it.copy(isLoadingCommunityShelves = false) }
                 isLoadingBook = false, loadingBook = null,
                 isSearchOpen = false,
                 isSearching = false,
@@ -392,8 +571,45 @@ class BookshelfViewModel(
         }
     }
 
+    fun openCommunityShelf(shelf: eu.decentnewsroom.bookshelf.data.discovery.CommunityShelf) {
+        communityDetailGeneration++
+        communityDetailJob?.cancel()
+        communityDetailJob = null
+        _uiState.update { it.copy(openCommunityShelf = shelf, communityDetailBooks = shelf.books, communityDetailLoading = false) }
+        retryCommunityShelf()
+    }
+
+    fun closeCommunityShelf() {
+        communityDetailGeneration++
+        communityDetailJob?.cancel()
+        communityDetailJob = null
+        _uiState.update { it.copy(openCommunityShelf = null, communityDetailBooks = emptyList(), communityDetailLoading = false) }
+    }
+
+    fun retryCommunityShelf() {
+        val shelf = _uiState.value.openCommunityShelf ?: return
+        if (!discoverySettingsStore.settings.value.loadCommunityShelves || !connectivity.isOnline || communityDetailJob?.isActive == true) return
+        val generation = ++communityDetailGeneration
+        communityDetailJob = viewModelScope.launch {
+            _uiState.update { it.copy(communityDetailLoading = true) }
+            try {
+                val withKnownBooks = shelf.copy(books = _uiState.value.communityDetailBooks)
+                communityShelfRepository.loadAll(withKnownBooks) { books ->
+                    _uiState.update { if (communityDetailGeneration == generation && it.openCommunityShelf?.id == shelf.id) it.copy(communityDetailBooks = books) else it }
+                }
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (_: Exception) {
+                // Leave unresolved entries visible for retry.
+            } finally {
+                _uiState.update { if (communityDetailGeneration == generation && it.openCommunityShelf?.id == shelf.id) it.copy(communityDetailLoading = false) else it }
+            }
+        }
+    }
+
     fun retryShelves() {
         refreshCuratedShelves()
+        refreshCommunityShelves()
     }
 
     private fun cancelSearchWork() {
@@ -401,7 +617,6 @@ class BookshelfViewModel(
         searchJob?.cancel()
     }
 
-                if (online) { refreshCommunityShelves(); retryCommunityShelf() }
     fun updateQuery(query: String) {
         cancelSearchWork()
         _uiState.update { it.copy(query = query, isSearching = false, searchMessage = null) }
@@ -446,7 +661,6 @@ class BookshelfViewModel(
                     return@launch
                 }
                 val outcome = repository.searchOutcome(query)
-        closeCommunityShelf()
                 currentCoroutineContext().ensureActive()
                 if (generation == searchGeneration) _uiState.update {
                     it.copy(
@@ -474,7 +688,6 @@ class BookshelfViewModel(
     /** The retained ViewModel consumes the launch URI once; process recreation resolves it afresh. */
     fun openInitialBookLink(uri: String?) {
         if (initialBookLinkHandled) return
-        closeCommunityShelf()
         openBookLink(uri)
     }
 
@@ -499,45 +712,8 @@ class BookshelfViewModel(
             NostrBookLinkParser.Result.Invalid -> {
                 _uiState.update { it.copy(syncMessage = "This book link is invalid.") }
                 return
-    fun openCommunityShelf(shelf: eu.decentnewsroom.bookshelf.data.discovery.CommunityShelf) {
-        communityDetailGeneration++
-        communityDetailJob?.cancel()
-        communityDetailJob = null
-        _uiState.update { it.copy(openCommunityShelf = shelf, communityDetailBooks = shelf.books, communityDetailLoading = false) }
-        retryCommunityShelf()
-    }
-
-    fun closeCommunityShelf() {
-        communityDetailGeneration++
-        communityDetailJob?.cancel()
-        communityDetailJob = null
-        _uiState.update { it.copy(openCommunityShelf = null, communityDetailBooks = emptyList(), communityDetailLoading = false) }
-    }
-
-    fun retryCommunityShelf() {
-        val shelf = _uiState.value.openCommunityShelf ?: return
-        if (!discoverySettingsStore.settings.value.loadCommunityShelves || !connectivity.isOnline || communityDetailJob?.isActive == true) return
-        val generation = ++communityDetailGeneration
-        communityDetailJob = viewModelScope.launch {
-            _uiState.update { it.copy(communityDetailLoading = true) }
-            try {
-                val withKnownBooks = shelf.copy(books = _uiState.value.communityDetailBooks)
-                communityShelfRepository.loadAll(withKnownBooks) { books ->
-                    _uiState.update { if (communityDetailGeneration == generation && it.openCommunityShelf?.id == shelf.id) it.copy(communityDetailBooks = books) else it }
-                }
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (_: Exception) {
-                // Leave unresolved entries visible for retry.
-            } finally {
-                _uiState.update { if (communityDetailGeneration == generation && it.openCommunityShelf?.id == shelf.id) it.copy(communityDetailLoading = false) else it }
-            }
-        }
-    }
-
             }
             NostrBookLinkParser.Result.Unsupported -> {
-        refreshCommunityShelves()
                 _uiState.update { it.copy(syncMessage = "Bookshelf opens nostr:naddr links to books (kind 30040).") }
                 return
             }
@@ -1020,7 +1196,13 @@ class BookshelfViewModel(
     }
 
     fun closeBook() {
+        val shelf = _uiState.value.openCommunityShelf
+        val shelfBooks = _uiState.value.communityDetailBooks
         if (_uiState.value.tab == BookshelfTab.Audiobooks) selectTab(BookshelfTab.Audiobooks) else returnHome()
+        if (shelf != null) {
+            _uiState.update { it.copy(openCommunityShelf = shelf, communityDetailBooks = shelfBooks) }
+            retryCommunityShelf()
+        }
     }
 
     private suspend fun reportBookOpenFailure(message: String, showFeedback: Boolean) {
@@ -1124,13 +1306,7 @@ class BookshelfViewModel(
         _uiState.update { it.copy(recommendationPage = null) }
     }
 
-        val shelf = _uiState.value.openCommunityShelf
-        val shelfBooks = _uiState.value.communityDetailBooks
     fun showRecommendations(seed: BookSummary) {
-        if (shelf != null) {
-            _uiState.update { it.copy(openCommunityShelf = shelf, communityDetailBooks = shelfBooks) }
-            retryCommunityShelf()
-        }
         val previous = _uiState.value.recommendationPage?.takeIf { it.seed.id == seed.id }
         cancelRecommendationWork()
         val generation = recommendationGeneration
@@ -1352,7 +1528,11 @@ class BookshelfViewModel(
         _uiState.update { it.copy(inlineRatingComposer = true, latestReviewDelivery = null, inlineReviewCoordinate = book.coordinate) }
     }
 
-    fun setReadingForeground(active: Boolean) = readingState.setForeground(active)
+    fun setReadingForeground(active: Boolean) {
+        labelForeground = active
+        readingState.setForeground(active)
+        if (active) requestLabelPublication()
+    }
 
     private fun readingAction(action: suspend () -> Unit) {
         val signer = _uiState.value.signerSession
@@ -2144,7 +2324,24 @@ class BookshelfViewModel(
         readerSettings.setParagraphAlignment(alignment)
     }
 
+    private fun refreshCommunityShelves() {
+        if (!discoverySettingsStore.settings.value.loadCommunityShelves || !connectivity.isOnline || communityJob?.isActive == true) return
+        val generation = ++communityGeneration
+        communityJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingCommunityShelves = true, communityShelfMessage = null) }
+            try {
+                val shelves = communityShelfRepository.load()
+                _uiState.update { if (communityGeneration == generation) it.copy(communityShelves = shelves, isLoadingCommunityShelves = false, communityShelfMessage = if (shelves.isEmpty()) "No community bookshelves found on these relays." else null) else it }
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (_: Exception) {
+                _uiState.update { if (communityGeneration == generation) it.copy(isLoadingCommunityShelves = false, communityShelfMessage = "Could not load community bookshelves.") else it }
+            }
+        }
+    }
+
     private fun refreshCuratedShelves() {
+        if (!discoverySettingsStore.settings.value.showDefaultShelves) return
         if (_uiState.value.isLoadingShelves) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingShelves = true, shelfMessage = null) }
@@ -2252,24 +2449,7 @@ class BookshelfViewModel(
         val normalizedTags = BookshelfDirectoryRules.normalizeEditableTags(tags)
         val references = BookshelfDirectoryRules.extractBookReferences(normalizedTags)
         val resolvedBooks =
-    private fun refreshCommunityShelves() {
-        if (!discoverySettingsStore.settings.value.loadCommunityShelves || !connectivity.isOnline || communityJob?.isActive == true) return
-        val generation = ++communityGeneration
-        communityJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingCommunityShelves = true, communityShelfMessage = null) }
-            try {
-                val shelves = communityShelfRepository.load()
-                _uiState.update { if (communityGeneration == generation) it.copy(communityShelves = shelves, isLoadingCommunityShelves = false, communityShelfMessage = if (shelves.isEmpty()) "No community bookshelves found on these relays." else null) else it }
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (_: Exception) {
-                _uiState.update { if (communityGeneration == generation) it.copy(isLoadingCommunityShelves = false, communityShelfMessage = "Could not load community bookshelves.") else it }
-            }
-        }
-    }
-
             runCatching {
-        if (!discoverySettingsStore.settings.value.showDefaultShelves) return
                 repository.getMyBooksForReferences(references)
             }
 
@@ -2308,6 +2488,7 @@ data class PendingDirectorySignRequest(
 )
 
 data class PendingRatingSignRequest(val id: String, val session: NostrSignerSession, val unsignedEventJson: String, val draft: RatingEventDraft)
+data class PendingLabelSignRequest(val id: String, val session: NostrSignerSession, val unsignedEventJson: String, val draft: eu.decentnewsroom.bookshelf.data.labels.LabelEventDraft, val labelRevision: Long)
 
 data class PendingHighlightSignRequest(
     val id: String,
@@ -2326,13 +2507,21 @@ data class HighlightComposerState(
 )
 
 data class BookshelfUiState(
+    val pendingLabelSignRequest: PendingLabelSignRequest? = null,
     val readingState: ReadingState = ReadingState(),
     val pendingReadingSignRequest: ReadingSignRequest? = null,
     val inlineRatingComposer: Boolean = false,
     val inlineReviewCoordinate: String? = null,
     val isOnline: Boolean = false,
     val tab: BookshelfTab = BookshelfTab.Home,
+    val discoverySettings: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettings = eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettings(),
     val curatedShelves: List<CuratedShelf> = emptyList(),
+    val communityShelves: List<eu.decentnewsroom.bookshelf.data.discovery.CommunityShelf> = emptyList(),
+    val openCommunityShelf: eu.decentnewsroom.bookshelf.data.discovery.CommunityShelf? = null,
+    val communityDetailBooks: List<BookSummary> = emptyList(),
+    val communityDetailLoading: Boolean = false,
+    val isLoadingCommunityShelves: Boolean = false,
+    val communityShelfMessage: String? = null,
     val isLoadingShelves: Boolean = false,
     val shelfMessage: String? = null,
     val isSearchOpen: Boolean = false,
@@ -2442,14 +2631,7 @@ data class RatingComposerState(
     val requiresSignIn: Boolean = false,
     val isLoadingReview: Boolean = false,
     val isPublishing: Boolean = false,
-    val discoverySettings: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettings = eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettings(),
     val error: String? = null,
-    val communityShelves: List<eu.decentnewsroom.bookshelf.data.discovery.CommunityShelf> = emptyList(),
-    val openCommunityShelf: eu.decentnewsroom.bookshelf.data.discovery.CommunityShelf? = null,
-    val communityDetailBooks: List<BookSummary> = emptyList(),
-    val communityDetailLoading: Boolean = false,
-    val isLoadingCommunityShelves: Boolean = false,
-    val communityShelfMessage: String? = null,
 )
 data class ContinueReadingBook(
     val book: BookSummary,

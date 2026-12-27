@@ -41,6 +41,10 @@ import kotlin.time.Duration.Companion.milliseconds
 
 class NostrRelayException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
+/** Verified facts from one specific relay; the same event may have multiple sources. */
+data class PersonalLabelRelayEvent(val event: NostrEvent, val relayUrl: String)
+data class PersonalLabelHistory(val events: List<PersonalLabelRelayEvent>, val failedRelays: List<String>)
+
 /** Quartz-backed directory/profile relay transport with NIP-65 role-aware routing. */
 class NostrRelayClient(
     httpClient: OkHttpClient,
@@ -149,6 +153,60 @@ class NostrRelayClient(
         return complete.flatten().distinctBy { it.id }.filter { ReadingEvents.parseFinished(it).isNotEmpty() }
     }
 
+    /**
+     * Read a bounded history for each relay independently. Completed relays contribute
+     * positive facts; failed or over-limit relays are reported, never treated as empty.
+     * The caller must enforce validated connectivity before starting this operation.
+     */
+    suspend fun fetchPersonalLabelHistory(pubkey: String): PersonalLabelHistory {
+        require(Regex("^[0-9a-fA-F]{64}$").matches(pubkey)) { "Invalid label account." }
+        ensureUserRelayList(pubkey)
+        // Other devices publish to the account's write relays; include read routes too.
+        val relays = (readRelays() + writeRelays()).toCollection(LinkedHashSet())
+        if (relays.isEmpty()) throw NostrRelayException("No personal-label read relays are configured.")
+        val results = coroutineScope {
+            relays.map { relay -> async {
+                try {
+                    val labels = fetchPersonalLabelHistoryFromRelay(pubkey, BookKinds.FINISHED_LABEL, relay)
+                    val deletions = fetchPersonalLabelHistoryFromRelay(pubkey, 5, relay)
+                    relay to Result.success((labels + deletions).distinctBy { it.id })
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    relay to Result.failure<List<NostrEvent>>(failure)
+                }
+            } }.awaitAll()
+        }
+        if (results.none { it.second.isSuccess }) throw NostrRelayException("Personal labels could not be refreshed from any relay.")
+        return PersonalLabelHistory(
+            events = results.flatMap { (relay, result) -> result.getOrNull().orEmpty().map { PersonalLabelRelayEvent(it, relay.url) } },
+            failedRelays = results.filter { it.second.isFailure }.map { it.first.url },
+        )
+    }
+
+    private suspend fun fetchPersonalLabelHistoryFromRelay(pubkey: String, kind: Int, relay: NormalizedRelayUrl): List<NostrEvent> {
+        val events = LinkedHashMap<String, NostrEvent>()
+        var until: Long? = null
+        var pages = 0
+        fun filter(untilValue: Long?, sinceValue: Long? = null, limitValue: Int = PERSONAL_LABEL_PAGE_SIZE) =
+            personalLabelHistoryFilter(pubkey, kind, untilValue, sinceValue, limitValue)
+        while (true) {
+            if (++pages > PERSONAL_LABEL_MAX_PAGES) throw NostrRelayException("Personal-label history exceeds the safe page limit.")
+            val page = fetchReadingEvents(pubkey, kind, filter(until), linkedSetOf(relay), PERSONAL_LABEL_PAGE_SIZE + 1)
+            if (page.size > PERSONAL_LABEL_PAGE_SIZE) throw NostrRelayException("A relay exceeded the personal-label page limit.")
+            if (page.isEmpty()) break
+            page.forEach { events[it.id] = it }
+            val oldest = page.minOf { it.createdAt }
+            val boundary = fetchReadingEvents(pubkey, kind, filter(oldest, oldest, PERSONAL_LABEL_PAGE_SIZE + 1), linkedSetOf(relay), PERSONAL_LABEL_PAGE_SIZE + 1)
+            if (boundary.size > PERSONAL_LABEL_PAGE_SIZE) throw NostrRelayException("Too many personal-label events share one timestamp.")
+            boundary.forEach { events[it.id] = it }
+            if (events.size > PERSONAL_LABEL_MAX_EVENTS) throw NostrRelayException("Personal-label history exceeds the safe event limit.")
+            if (oldest == 0L) break
+            until = oldest - 1
+        }
+        return events.values.toList()
+    }
+
     private suspend fun fetchFinishedHistoryFromRelay(pubkey: String, relay: NormalizedRelayUrl): List<NostrEvent> {
         val labels = LinkedHashMap<String, NostrEvent>()
         var until: Long? = null
@@ -178,6 +236,7 @@ class NostrRelayClient(
         kind: Int,
         filter: Filter,
         relays: Set<NormalizedRelayUrl> = readRelays(),
+        maxEvents: Int? = null,
     ): List<NostrEvent> {
         if (relays.isEmpty()) throw NostrRelayException("No reading-state read relays are configured.")
         val requestId = "reading-${java.util.UUID.randomUUID()}"
@@ -185,6 +244,7 @@ class NostrRelayClient(
         val terminal = mutableSetOf<NormalizedRelayUrl>()
         val completed = mutableSetOf<NormalizedRelayUrl>()
         val events = LinkedHashMap<String, NostrEvent>()
+        var overflow = false
         val done = CompletableDeferred<Unit>()
         fun ended(relay: NormalizedRelayUrl, success: Boolean) = synchronized(lock) {
             if (success) completed.add(relay)
@@ -197,7 +257,10 @@ class NostrRelayClient(
                 val candidate = toDomainEvent(event) ?: return
                 val verified = NostrEventVerifier.verify(candidate,
                     context = NostrEventContext(expectedKind = kind, expectedPubkey = pubkey))?.event ?: return
-                synchronized(lock) { events[verified.id] = verified }
+                synchronized(lock) {
+                    if (verified.id !in events && maxEvents != null && events.size >= maxEvents) overflow = true
+                    else events[verified.id] = verified
+                }
             }
 
             override fun onEose(relay: NormalizedRelayUrl, forFilters: List<Filter>?) { ended(relay, true) }
@@ -209,6 +272,7 @@ class NostrRelayClient(
             withTimeoutOrNull(timeoutMillis) { done.await() }
             return synchronized(lock) {
                 if (completed.isEmpty()) throw NostrRelayException("Reading state could not be refreshed; no relay completed the query.")
+                if (overflow) throw NostrRelayException("Relay returned too many events for a bounded query.")
                 events.values.toList()
             }
         } catch (failure: CancellationException) {
@@ -682,6 +746,11 @@ internal fun finishedLabelsFilter(pubkey: String, until: Long? = null, since: Lo
     Filter(kinds = listOf(BookKinds.FINISHED_LABEL), authors = listOf(pubkey.lowercase()),
         tags = mapOf("l" to listOf("read")), until = until, since = since, limit = limit)
 
+internal fun personalLabelHistoryFilter(pubkey: String, kind: Int, until: Long? = null, since: Long? = null, limit: Int = PERSONAL_LABEL_PAGE_SIZE) =
+    Filter(kinds = listOf(kind), authors = listOf(pubkey.lowercase()),
+        tags = if (kind == BookKinds.FINISHED_LABEL) mapOf("L" to listOf("ugc")) else emptyMap(),
+        until = until, since = since, limit = limit)
+
 data class UserRelayList(
     val read: List<String> = emptyList(),
     val write: List<String> = emptyList(),
@@ -815,3 +884,6 @@ private const val AUTH_ACK_TIMEOUT_MILLIS = 15_000L
 private const val MAX_AUTH_REASON_LENGTH = 240
 private const val MAX_USER_RELAY_COUNT = 12
 private const val FINISHED_LABEL_PAGE_SIZE = 500
+private const val PERSONAL_LABEL_PAGE_SIZE = 250
+private const val PERSONAL_LABEL_MAX_PAGES = 80
+private const val PERSONAL_LABEL_MAX_EVENTS = 20_000

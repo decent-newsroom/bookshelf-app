@@ -48,6 +48,8 @@ data class ReadingAccountState(
     val outbox: List<ReadingDelivery> = emptyList(),
     val privateReadingRemovals: List<TrackedBook> = emptyList(),
     val automaticSigningRejected: Boolean = false,
+    val importedReadEvents: List<NostrEvent> = emptyList(),
+    val importedReadDeletionIds: Set<String> = emptySet(),
 )
 
 @Serializable

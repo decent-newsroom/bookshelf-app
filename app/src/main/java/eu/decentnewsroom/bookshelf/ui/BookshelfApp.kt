@@ -152,6 +152,19 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val audioDownloads by viewModel.audiobookDownloadState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val labelOwner = state.signerSession?.pubkey
+    val labelStore = eu.decentnewsroom.bookshelf.AppGraph.personalLabels
+    val labelState by labelStore.state.collectAsStateWithLifecycle()
+    var labelsReady by remember(labelOwner) { mutableStateOf(false) }
+    var editingLabels by remember(labelOwner) { mutableStateOf<BookSummary?>(null) }
+    var labelError by remember(labelOwner) { mutableStateOf<String?>(null) }
+    val labelScope = rememberCoroutineScope()
+    LaunchedEffect(labelStore, labelOwner) {
+        labelStore.setOwner(labelOwner)
+        labelsReady = true
+    }
+    val labelsBelongToOwner = labelsReady && labelState.owner == (labelOwner?.trim()?.lowercase() ?: "guest")
+    val personalLabels = if (labelsBelongToOwner) labelState.labelsByBook.mapValues { it.value.toSet() } else emptyMap()
     var requestedDownloadNotifications by rememberSaveable { mutableStateOf(false) }
     val requestDownloadNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val startAudioDownload: (BookDetail) -> Unit = { book ->
@@ -164,6 +177,12 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
         viewModel.downloadAudiobook(book)
     }
     val activeReading = activeReadingState(state.readingState, state.readingStateAccountPubkey, state.signerSession?.pubkey)
+    LaunchedEffect(labelOwner, labelsBelongToOwner, state.isOnline, state.readingStateAccountPubkey) {
+        if (labelsBelongToOwner && labelOwner != null && state.readingStateAccountPubkey == labelOwner) viewModel.refreshPersonalLabels()
+    }
+    LaunchedEffect(labelState, labelsBelongToOwner, labelOwner, activeReading.preferences.publishLabels) {
+        if (labelsBelongToOwner && activeReading.preferences.publishLabels) viewModel.onPersonalLabelsChanged()
+    }
     val presentations = bookReadingPresentations(
         state.readingProgress, activeReading,
         state.savedBooks + state.curatedShelves.flatMap { it.books } + state.communityShelves.flatMap { it.books } + state.communityDetailBooks + state.searchResults.map { it.book } +
@@ -191,6 +210,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
         enabled = state.selectedBook != null ||
             state.isLoadingBook ||
             state.isSearchOpen ||
+            state.openCommunityShelf != null ||
             state.tab != BookshelfTab.Home,
     ) {
         if (state.selectedBook != null || state.isLoadingBook) viewModel.closeBook()
@@ -209,7 +229,6 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
             duration = SnackbarDuration.Short,
         )
         viewModel.dismissSyncMessage(message)
-            state.openCommunityShelf != null ||
     }
 
     CompositionLocalProvider(LocalBookReadingPresentations provides presentations) {
@@ -334,6 +353,18 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             onLongPress = viewModel::showBookActions,
                         )
 
+                        state.openCommunityShelf != null -> eu.decentnewsroom.bookshelf.ui.home.CommunityShelfScreen(
+                            shelf = checkNotNull(state.openCommunityShelf),
+                            books = state.communityDetailBooks,
+                            loading = state.communityDetailLoading,
+                            online = state.isOnline,
+                            savedCoordinates = state.savedCoordinates,
+                            onBack = viewModel::closeCommunityShelf,
+                            onRetry = viewModel::retryCommunityShelf,
+                            onOpen = viewModel::openBook,
+                            onLongPress = viewModel::showBookActions,
+                        )
+
                         state.tab == BookshelfTab.Home -> HomeScreen(
                             shelves = if (state.discoverySettings.showDefaultShelves) state.curatedShelves else emptyList(),
                             communityShelves = state.communityShelves,
@@ -354,18 +385,6 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             onRetry = viewModel::retryShelves,
                             onOpen = viewModel::openBook,
                             onLongPress = viewModel::showBookActions,
-                        state.openCommunityShelf != null -> eu.decentnewsroom.bookshelf.ui.home.CommunityShelfScreen(
-                            shelf = checkNotNull(state.openCommunityShelf),
-                            books = state.communityDetailBooks,
-                            loading = state.communityDetailLoading,
-                            online = state.isOnline,
-                            savedCoordinates = state.savedCoordinates,
-                            onBack = viewModel::closeCommunityShelf,
-                            onRetry = viewModel::retryCommunityShelf,
-                            onOpen = viewModel::openBook,
-                            onLongPress = viewModel::showBookActions,
-                        )
-
                             readingNow = activeReading.tracked,
                             finishedBooks = activeReading.finished,
                             onResolveReading = viewModel::openReadingCoordinate,
@@ -378,6 +397,11 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             error = state.error,
                             onLongPress = viewModel::showBookActions,
                             onRemove = viewModel::toggleSaved,
+                            presentations = presentations,
+                            readingProgress = state.readingProgress,
+                            labelsByBook = personalLabels,
+                            onEditLabels = { if (labelsBelongToOwner) { labelError = null; editingLabels = it } },
+                            onSyncLabels = if (labelsBelongToOwner && labelOwner != null && state.isOnline) viewModel::refreshPersonalLabels else null,
                         )
 
                         state.tab == BookshelfTab.Audiobooks -> AudiobooksScreen(
@@ -401,6 +425,9 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                                 state = settingsState,
                                 audiobookPlayback = viewModel.audiobookPlayback,
                                 actions = SettingsActions(
+                                    setShowDefaultShelves = settingsViewModel::setShowDefaultShelves,
+                                    setLoadCommunityShelves = settingsViewModel::setLoadCommunityShelves,
+                                    setFollowRelayHints = settingsViewModel::setFollowRelayHints,
                                     setFontSize = settingsViewModel::setFontSize,
                                     setLineHeight = settingsViewModel::setLineHeight,
                                     setTheme = settingsViewModel::setTheme,
@@ -415,15 +442,14 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                                     refreshStorage = settingsViewModel::refreshStats,
                                     clearPending = settingsViewModel::clearPendingPublications,
                                     setReadingPrivacy = settingsViewModel::setReadingPrivacy,
+                                    setPublishLabels = settingsViewModel::setPublishLabels,
+                                    retryLabelPublication = viewModel::onPersonalLabelsChanged,
                                 ),
                                 account = AccountSettingsState(
                                     profileName = state.nostrProfile?.preferredName,
                                     pubkey = state.signerSession?.pubkey,
                                     signerPackage = state.signerSession?.packageName,
                                     signerAvailable = signerAvailable,
-                                    setShowDefaultShelves = settingsViewModel::setShowDefaultShelves,
-                                    setLoadCommunityShelves = settingsViewModel::setLoadCommunityShelves,
-                                    setFollowRelayHints = settingsViewModel::setFollowRelayHints,
                                     syncState = state.syncState.settingsLabel(),
                                     isSyncing = state.isSyncingDirectory,
                                     isPublishing = state.isPublishingDirectory,
@@ -501,6 +527,23 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                 onBroadcast = { viewModel.broadcastBookToLocalRelay(book) },
                 isOnline = state.isOnline,
                 onRefresh = { viewModel.refreshDownloadedBook(book) },
+                onEditLabels = if (labelsBelongToOwner) ({ viewModel.dismissBookActions(); labelError = null; editingLabels = book }) else null,
+            )
+        }
+        editingLabels?.let { book ->
+            eu.decentnewsroom.bookshelf.ui.library.PersonalLabelsSheet(
+                book = book,
+                allLabels = personalLabels.values.flatten().toSet(),
+                selected = personalLabels[book.coordinate].orEmpty(),
+                error = labelError ?: labelState.error,
+                onDismiss = { editingLabels = null },
+                onSave = { labels ->
+                    labelScope.launch {
+                        runCatching { labelStore.setLabels(book.coordinate, labels, labelOwner?.trim()?.lowercase() ?: "guest") }
+                            .onSuccess { editingLabels = null }
+                            .onFailure { labelError = it.message ?: "Could not save personal labels." }
+                    }
+                },
             )
         }
         state.bookDetails?.let { details ->

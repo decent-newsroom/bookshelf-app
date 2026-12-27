@@ -22,7 +22,7 @@ data class ExternalSignerActions(
     val startLogin: () -> Unit,
 )
 
-internal enum class ForegroundSignerType { AUTH, DIRECTORY, RATING, HIGHLIGHT, READING, LOGIN }
+internal enum class ForegroundSignerType { AUTH, DIRECTORY, RATING, HIGHLIGHT, READING, LABEL, LOGIN }
 
 internal data class ForegroundSignerRequest(val type: ForegroundSignerType, val id: String) {
     val key: String get() = "${type.name}:$id"
@@ -60,6 +60,7 @@ fun rememberExternalSignerActions(
             ForegroundSignerType.RATING -> if (current.pendingRatingSignRequest?.id == request.id) viewModel.failPendingRatingSignature(message)
             ForegroundSignerType.HIGHLIGHT -> if (current.pendingHighlightSignRequest?.id == request.id) viewModel.failPendingHighlightSignature(message)
             ForegroundSignerType.READING -> viewModel.failReadingSignature(request.id, message)
+            ForegroundSignerType.LABEL -> viewModel.failPendingLabelSignature(request.id, message)
             ForegroundSignerType.LOGIN -> viewModel.reportExternalSignerFailure(message)
         }
     }
@@ -92,6 +93,7 @@ fun rememberExternalSignerActions(
                         ForegroundSignerType.RATING -> viewModel.completeRatingSignature(request.id, parsed.value)
                         ForegroundSignerType.HIGHLIGHT -> viewModel.completeHighlightSignature(request.id, parsed.value)
                         ForegroundSignerType.READING -> viewModel.completeReadingSignature(request.id, parsed.value)
+                        ForegroundSignerType.LABEL -> viewModel.completeLabelSignature(request.id, parsed.value)
                         ForegroundSignerType.LOGIN -> Unit
                     }
                     is AndroidSignerResult.Failed -> failRequest(request, parsed.message)
@@ -107,6 +109,7 @@ fun rememberExternalSignerActions(
         state.pendingRatingSignRequest?.takeIf { it.session == state.signerSession }?.let { ForegroundSignerRequest(ForegroundSignerType.RATING, it.id) },
         state.pendingHighlightSignRequest?.takeIf { it.session == state.signerSession }?.let { ForegroundSignerRequest(ForegroundSignerType.HIGHLIGHT, it.id) },
         state.pendingReadingSignRequest?.takeIf { it.session == state.signerSession }?.let { ForegroundSignerRequest(ForegroundSignerType.READING, it.id) },
+        state.pendingLabelSignRequest?.takeIf { it.session == state.signerSession && state.readingState.preferences.publishLabels && state.readingStateAccountPubkey == it.session.pubkey }?.let { ForegroundSignerRequest(ForegroundSignerType.LABEL, it.id) },
     )
     LaunchedEffect(pending, activeRequestKey, loginRequested, loginAwaitingPubkey, loginAwaitingPackage, state.signerSession, state.error) {
         val pendingKeys = pending.map { it.key }.toSet()
@@ -133,6 +136,7 @@ fun rememberExternalSignerActions(
                 ForegroundSignerType.RATING -> state.pendingRatingSignRequest!!.let { AndroidExternalSigner.signEventIntent(it.session, it.unsignedEventJson, it.id) }
                 ForegroundSignerType.HIGHLIGHT -> state.pendingHighlightSignRequest!!.let { AndroidExternalSigner.signEventIntent(it.session, it.unsignedEventJson, it.id) }
                 ForegroundSignerType.READING -> state.pendingReadingSignRequest!!.let { AndroidExternalSigner.signEventIntent(it.session, ReadingEvents.unsignedJson(it.draft), it.id) }
+                ForegroundSignerType.LABEL -> state.pendingLabelSignRequest!!.let { AndroidExternalSigner.signEventIntent(it.session, it.unsignedEventJson, it.id) }
             }
             signerLauncher.launch(intent)
         }.onFailure { failure ->

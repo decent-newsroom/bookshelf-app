@@ -125,6 +125,8 @@ data class SettingsActions(
     val refreshStorage: () -> Unit = {},
     val clearPending: () -> Unit = {},
     val setReadingPrivacy: (Boolean?, Boolean?, Set<String>) -> Unit = { _, _, _ -> },
+    val setPublishLabels: (Boolean) -> Unit = {},
+    val retryLabelPublication: () -> Unit = {},
 )
 
 private enum class SettingsSection { Index, Reading, Playback, ReadingProgress, Tutorials, Account, Sources, Relays, Storage, About }
@@ -332,6 +334,33 @@ private fun ReadingProgressSettings(
     item { SecondaryButton(onClick = onOpenTrackingTutorial) { Text(stringResource(R.string.tutorial_tracking_help)) } }
     sectionTitle("Reading lists & finished books")
     item { ReadingPrivacySettings(state, actions, account, onRetryReading) }
+    sectionTitle("Book labels")
+    item { LabelPublishingSettings(state.readingState.preferences.publishLabels, account.pubkey != null, actions.setPublishLabels, actions.retryLabelPublication) }
+}
+
+@Composable
+private fun LabelPublishingSettings(enabled: Boolean, signedIn: Boolean, onChange: (Boolean) -> Unit, onRetry: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                value = enabled,
+                enabled = signedIn,
+                role = Role.Switch,
+                onValueChange = onChange,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Publish labels", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = enabled, onCheckedChange = null, enabled = signedIn)
+        }
+        Text(
+            "Turning this on publishes this account's existing and future labels publicly. Turning it off stops future publication but cannot remove labels already distributed to relays. Connect an account to publish labels.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (enabled && signedIn) TextButton(onClick = onRetry) { Text("Retry label publishing") }
+    }
 }
 
 @Composable
@@ -366,14 +395,14 @@ private fun ReadingPrivacySettings(
             if (deviceOnly) actions.setReadingPrivacy(true, null, emptySet()) else preview(true)
         }
         ReadingPrivacyToggle(
-            "Keep finished books on this device only",
+            "Keep new finished marks on this device only",
             reading.preferences.finishedDeviceOnly,
             signedIn,
         ) { deviceOnly ->
             if (deviceOnly) actions.setReadingPrivacy(null, true, emptySet()) else preview(false)
         }
         Text(
-            if (signedIn) "Public sharing publishes signed events to Nostr for other devices to read. Existing private entries are shared only when you select them. Turning device-only on pauses pending delivery; previously published records remain public."
+            if (signedIn) "Public sharing publishes signed events to Nostr for other devices to read. Existing private entries are shared only when you select them. Turning device-only on pauses pending delivery; previously published records remain public. Public read marks from your account are imported even when new finished marks stay on this device."
             else "Reading lists and finished books work without an account. Connect an account to share publicly and sync between devices.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -480,6 +509,9 @@ private fun AccountSettings(state: SettingsUiState, account: AccountSettingsStat
 
 @Composable
 private fun SourcesSettings(state: SettingsUiState, actions: SettingsActions) = SettingsScaffold("Discovery Sources") {
+    sectionTitle("Home bookshelves")
+    item { DiscoveryToggle("Show default bookshelves", "Show the app's curated shelves on Home.", state.discoverySettings.showDefaultShelves, actions.setShowDefaultShelves) }
+    item { DiscoveryToggle("Load community bookshelves", "Discover public bookshelves from your read relays.", state.discoverySettings.loadCommunityShelves, actions.setLoadCommunityShelves) }
     item {
         var draft by rememberSaveable { mutableStateOf("") }
         LaunchedEffect(state.chapterSources) { draft = "" }
@@ -505,13 +537,12 @@ private fun SourcesSettings(state: SettingsUiState, actions: SettingsActions) = 
 
 @Composable
 private fun RelaySettings(state: SettingsUiState, account: AccountSettingsState, actions: SettingsActions) = SettingsScaffold("Nostr Relays") {
+    sectionTitle("Relay hints")
+    item { DiscoveryToggle("Follow relay hints", "Allow book references and chapters to use suggested secure relays outside your configured sources. Changes apply to new requests.", state.discoverySettings.followRelayHints, actions.setFollowRelayHints) }
     sectionTitle("Default relays")
     AppGraph.defaultRelays.forEach { relay -> detail("Relay", relay) }
     sectionTitle("Local relay")
     item {
-    sectionTitle("Home bookshelves")
-    item { DiscoveryToggle("Show default bookshelves", "Show the app's curated shelves on Home.", state.discoverySettings.showDefaultShelves, actions.setShowDefaultShelves) }
-    item { DiscoveryToggle("Load community bookshelves", "Discover public bookshelves from your read relays.", state.discoverySettings.loadCommunityShelves, actions.setLoadCommunityShelves) }
         var draft by remember(state.localRelayUrl) { mutableStateOf(state.localRelayUrl.orEmpty()) }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(value = draft, onValueChange = { draft = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Local relay URL") }, placeholder = { Text("ws://127.0.0.1:4869") }, isError = state.localRelayError != null, singleLine = true)
@@ -537,8 +568,6 @@ private fun PlaybackSettings(playback: AudiobookPlayback) = SettingsScaffold("Pl
         PlaybackSettingsControls(
             speed = player.speed,
             autoPlay = player.autoPlay,
-    sectionTitle("Relay hints")
-    item { DiscoveryToggle("Follow relay hints", "Allow book references and chapters to use suggested secure relays outside your configured sources. Changes apply to new requests.", state.discoverySettings.followRelayHints, actions.setFollowRelayHints) }
             onSpeedChanged = playback::setSpeed,
             onAutoPlayChanged = playback::setAutoPlay,
         )
@@ -676,6 +705,18 @@ internal fun AccountConnectionAction(account: AccountSettingsState, actions: Acc
     }
 }
 
+@Composable
+private fun DiscoveryToggle(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
 /** A single cache choice; selection and clearing are owned by the caller. */
 @Composable
 internal fun CacheSelectionRow(
@@ -705,17 +746,5 @@ internal fun CacheSelectionRow(
 internal fun CacheClearButton(enabled: Boolean, clearing: Boolean, onClick: () -> Unit) {
     Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
         Text(if (clearing) "Clearing caches…" else "Clear selected caches")
-@Composable
-private fun DiscoveryToggle(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange).padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = checked, onCheckedChange = null)
-    }
-}
-
     }
 }

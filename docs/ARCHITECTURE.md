@@ -119,6 +119,8 @@ NIP-42 is lazy: unsolicited `AUTH` is stored without prompting. An `auth-require
 
 `LocalBookshelfStore` atomically stores directory tags/summaries. Saving/removing commits locally before signer interaction; logout and relay failure preserve books. Directory sync publishes kind 30045 with one generated `client=Bookshelf` tag. **Sync to relays** retries the complete local directory; **Sync from relays** merges verified remote state without clearing local books on empty response.
 
+My Books offers persisted device-wide search, sort, author/personal-label filters, hide-read, and optional label grouping. The projection uses shared reading presentation for progress and completion and local resume timestamps for recency. A book can appear in multiple label groups. `PersonalLabelStore` keeps coordinate-keyed personal assignments in guest/account partitions, separate from publisher metadata, completion labels, and disposable caches. An account-specific, default-off privacy control permits publication of existing and future labels. Signed kind-1985 `ugc` events and kind-5 deletion requests are retained in a durable independent outbox; local desired assignments reconcile after restart. Delivery checks account and privacy, uses local Citrine offline, and requires validated internet for other routes. Signed-in accounts import verified label events and deletions from responsive read/write relays when online, regardless of publication preference. Positive facts and relay provenance survive offline operation; failed or incomplete reads do not imply deletion. A durable import barrier recovers interrupted projection before publication resumes. My Books offers a manual sync action. See [ADR 0083](decisions/0083-local-my-books-labels.md), [ADR 0085](decisions/0085-personal-label-publication.md), and [ADR 0086](decisions/0086-cross-device-personal-labels.md).
+
 `ReaderSettingsStore` separately stores appearance and coordinate-keyed resume metadata: bounded chapter index, nonnegative pixel offset, stable chapter coordinate, optional reader-entry occurrence key/offset, started/endpoint/cycle evidence, full section count, fingerprints, and activity timestamps. Occurrence identity distinguishes repeated chapters and division bookmarks; coordinate/index recovery supports old records. Nested structure/revisions contribute to publication fingerprints. Legacy fields have defaults; index-only records resume at chapter top. Opening updates recency without starting a reading cycle.
 
 One laid-out observation updates current chapter, physical resume, and explicit tracking projection. Chapter/started/endpoint changes persist immediately; pixel-only writes coalesce for 500 ms, with final actual location flushed on disposal. Footer cards retain the last real chapter's offset. Coordinate recovery handles reordered/missing chapters and invalidates stale endpoints after order/content changes.
@@ -147,6 +149,8 @@ Full ordered metadata survives the 500-section body-loading cap; missing bodies 
 Remote reading work uses configured/active-user NIP-65 routes only online; explicitly public signed events may reach local Citrine offline. Device-only actions start no reading-event relay work. Foreground/account/connectivity recovery and manual Sync request refresh/retry. NIP-55 background signing requires permission; otherwise pending work waits for explicit Sync. Scrolling never launches foreground signer UI.
 
 Explicit **Finish** after the actual final section confirms inline and removes tracking while preserving history. Signed-in readers get the shared inline review composer independently. Reading now includes every tracked book, with compact cover/title/menu cards and coordinate-specific Stop tracking. My Books is saved-only. Home ends with newest-first Finished covers in centered lazy rows of up to seven columns; unresolved entries offer resolution. Continue reading selects the most recently opened eligible saved book only when Reading now is empty; explicit rereading restores eligibility without erasing history. See ADRs [0044](decisions/0044-reading-lists-and-finished-history.md), [0051](decisions/0051-home-reading-history-and-saved-library.md), and [0053](decisions/0053-home-reading-now-actions.md).
+
+Verified account `ugc/read` events obtained during personal-label refresh are durable imported finished evidence, even when new local finish marks are device-only. Same-author event-ID deletions remove only imported evidence; separate local completion survives. The shared reading projection supplies Home and My Books. See [ADR 0087](decisions/0087-imported-read-marks.md).
 
 ## Rendering and Cache Invariants
 
@@ -223,6 +227,9 @@ Contextual tips use stable app-private `OnboardingTipStore` flags initialized sy
 | Store / location | Role |
 | --- | --- |
 | `filesDir/bookshelf/local-v1.json` | Durable saved membership, tags, summaries |
+| `filesDir/bookshelf/personal-labels-v1.json` | Durable guest/account personal label assignments |
+| `filesDir/bookshelf/label-outbox-v1.json` | Durable signed personal-label events, deletion requests, and delivery state |
+| `bookshelf_my_books_options` | Device-wide My Books search, sort, filter, and grouping preferences |
 | Reader `SharedPreferences` | Appearance, local resume/presentation metadata |
 | `filesDir/bookshelf/reading-state-v1.json` | Durable guest/account lists/history, privacy, operations, reading outbox |
 | `filesDir/bookshelf/review-outbox-v1.json` | Durable signed review delivery |

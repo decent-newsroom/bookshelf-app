@@ -11,6 +11,7 @@ import eu.decentnewsroom.bookshelf.data.highlights.HighlightStore
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightOutbox
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightOutboxDispatcher
 import eu.decentnewsroom.bookshelf.data.bookshelf.LocalBookshelfStore
+import eu.decentnewsroom.bookshelf.data.bookshelf.PersonalLabelStore
 import eu.decentnewsroom.bookshelf.data.connectivity.ValidatedInternetConnectivity
 import eu.decentnewsroom.bookshelf.data.connectivity.publicMediaClientBuilder
 import eu.decentnewsroom.bookshelf.data.discovery.BookRecommendationCache
@@ -78,12 +79,15 @@ object AppGraph {
 
     private val ratingCacheMaintenanceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private var readerSettingsStore: ReaderSettingsStore? = null
     private var discoverySettingsStore: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettingsStore? = null
+    private var readerSettingsStore: ReaderSettingsStore? = null
     private var onboardingTipStore: OnboardingTipStore? = null
     private var chapterSourceSettingsStore: ChapterSourceSettingsStore? = null
     private var localRelaySettingsStore: LocalRelaySettingsStore? = null
     private var localBookshelfStore: LocalBookshelfStore? = null
+    private var personalLabelStore: PersonalLabelStore? = null
+    private var labelOutboxStore: eu.decentnewsroom.bookshelf.data.labels.LabelOutbox? = null
+    private var labelDispatcherStore: eu.decentnewsroom.bookshelf.data.labels.LabelOutboxDispatcher? = null
     private var mercuryBooksStore: MercuryBookRepository? = null
     private var mercuryApiStore: MercuryApiClient? = null
     private var bookRecommendationStore: BookRecommendationRepository? = null
@@ -132,6 +136,12 @@ object AppGraph {
     val localBookshelf: LocalBookshelfStore
         get() = localBookshelfStore ?: error("AppGraph.initialize(context) must be called before using the local bookshelf.")
 
+    val personalLabels: PersonalLabelStore
+        get() = personalLabelStore ?: error("AppGraph.initialize(context) must be called before using personal labels.")
+    val labelOutbox get() = checkNotNull(labelOutboxStore)
+    val labelDispatcher get() = checkNotNull(labelDispatcherStore)
+    val personalLabelRelayClient get() = checkNotNull(directoryRelayClientStore)
+
     val relaySync: BookshelfRelaySync
         get() = relaySyncStore ?: error("AppGraph.initialize(context) must be called before using relay sync.")
 
@@ -176,28 +186,28 @@ object AppGraph {
     val reviewOutboxDispatcher: ReviewOutboxDispatcher
         get() = reviewOutboxDispatcherStore ?: error("AppGraph.initialize(context) must be called before using review outbox dispatcher.")
 
-    val curatedShelves: CuratedShelfRepository
-        get() = curatedShelfRepositoryStore ?: error("AppGraph.initialize(context) must be called before using curated shelves.")
-
-    fun initialize(context: Context) {
-        val appContext = context.applicationContext
-
-        if (connectivityStore == null) {
-            connectivityStore = ValidatedInternetConnectivity(appContext)
-        }
     val discoverySettings: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettingsStore
         get() = checkNotNull(discoverySettingsStore)
 
     val communityShelves: eu.decentnewsroom.bookshelf.data.discovery.CommunityShelfRepository
         get() = eu.decentnewsroom.bookshelf.data.discovery.CommunityShelfRepository(checkNotNull(directoryRelayClientStore), mercuryBooks, { discoverySettings.settings.value.followRelayHints })
 
+    val curatedShelves: CuratedShelfRepository
+        get() = curatedShelfRepositoryStore ?: error("AppGraph.initialize(context) must be called before using curated shelves.")
+
+    fun initialize(context: Context) {
+        val appContext = context.applicationContext
+
+        if (discoverySettingsStore == null) discoverySettingsStore = eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettingsStore(appContext)
+        if (connectivityStore == null) {
+            connectivityStore = ValidatedInternetConnectivity(appContext)
+        }
         if (chapterImageLoaderStore == null) {
             chapterImageLoaderStore = ImageLoader.Builder(appContext).components {
                 add(OkHttpNetworkFetcherFactory(callFactory = {
                     publicMediaClientBuilder { connectivity.isOnline }.build()
                 }))
             }.build()
-        if (discoverySettingsStore == null) discoverySettingsStore = eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettingsStore(appContext)
         }
         if (audiobookDownloadsStore == null) {
             audiobookDownloadsStore = AudiobookDownloads(appContext) { connectivity.isOnline }
@@ -214,6 +224,7 @@ object AppGraph {
         if (localBookshelfStore == null) {
             localBookshelfStore = LocalBookshelfStore(appContext)
         }
+        if (personalLabelStore == null) personalLabelStore = PersonalLabelStore(appContext)
         if (chapterSourceSettingsStore == null) {
             chapterSourceSettingsStore = ChapterSourceSettingsStore(appContext)
         }
@@ -248,6 +259,7 @@ object AppGraph {
                 chapterEventSource = PersistentNostrChapterSource(
                     httpClient = httpClient,
                     relayUrls = { sourceSettings.relayUrls.value },
+                    followRelayHints = { discoverySettings.settings.value.followRelayHints },
                 ),
                 publicationIndexRelaySource = { coordinates ->
                     directoryRelayClient.fetchPublicationIndexes(coordinates)
@@ -258,7 +270,6 @@ object AppGraph {
             )
         }
         if (bookRecommendationStore == null) {
-                    followRelayHints = { discoverySettings.settings.value.followRelayHints },
             bookRecommendationStore = BookRecommendationRepository(
                 api = checkNotNull(mercuryApiStore),
                 books = mercuryBooks,
@@ -366,6 +377,32 @@ object AppGraph {
             ratingCacheMaintenanceScope.launch {
                 connectivity.online.collect { readingRepository.connectivityChanged() }
             }
+        }
+        if (labelOutboxStore == null) labelOutboxStore = eu.decentnewsroom.bookshelf.data.labels.LabelOutbox(appContext)
+        if (labelDispatcherStore == null) {
+            labelDispatcherStore = eu.decentnewsroom.bookshelf.data.labels.LabelOutboxDispatcher(
+                outbox = checkNotNull(labelOutboxStore), relaySync = relaySync,
+                localRelayUrl = { localRelaySettings.relayUrl.value }, isOnline = { connectivity.isOnline },
+                canPublish = { owner ->
+                    relaySync.activeSession.value?.pubkey?.equals(owner, ignoreCase = true) == true &&
+                        readingState.activeAccountPubkey?.equals(owner, ignoreCase = true) == true &&
+                        readingState.state.value.preferences.publishLabels &&
+                        personalLabels.state.value.owner == owner.lowercase() && personalLabels.state.value.error == null && !personalLabels.state.value.importPending
+                },
+                canDeliverEvent = { event ->
+                    if (event.kind != 1985) true else {
+                        val address = event.tags.firstOrNull { it.firstOrNull() == "a" }?.getOrNull(1)
+                        val label = event.tags.firstOrNull { it.firstOrNull() == "l" }?.getOrNull(1)
+                        val labelState = personalLabels.state.value
+                        labelState.owner == event.pubkey.lowercase() && labelState.error == null &&
+                            address != null && label != null && labelState.labelsByBook.any { (coordinate, names) ->
+                                val a = coordinate.split(':', limit = 3)
+                                val b = address.split(':', limit = 3)
+                                a.size == 3 && b.size == 3 && a[0] == b[0] && a[1].equals(b[1], ignoreCase = true) && a[2] == b[2] && names.any { it.equals(label, ignoreCase = true) }
+                            }
+                    }
+                },
+            )
         }
     }
 }

@@ -1,43 +1,213 @@
 package eu.decentnewsroom.bookshelf.ui.library
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import eu.decentnewsroom.bookshelf.data.reader.BookReadingPresentation
+import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.ui.books.BookCard
 import eu.decentnewsroom.bookshelf.ui.components.Notice
 import eu.decentnewsroom.bookshelf.ui.components.SwipeToRemove
 
-@Composable
-fun MyBooksScreen(
-    books: List<BookSummary>,
-    savedCoordinates: Set<String>,
-    onOpen: (BookSummary) -> Unit,
-    error: String?,
-    onLongPress: (BookSummary) -> Unit,
-    onRemove: (BookSummary) -> Unit,
+internal enum class LibrarySort(val title: String) { TITLE("Title"), AUTHOR("Author"), PROGRESS("Percentage read"), OPENED("Last opened") }
+
+internal data class LibraryOptions(
+    val query: String = "",
+    val sort: LibrarySort = LibrarySort.TITLE,
+    val descending: Boolean = false,
+    val authors: Set<String> = emptySet(),
+    val labels: Set<String> = emptySet(),
+    val hideRead: Boolean = false,
+    val groupLabels: Boolean = false,
 ) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Text("My Books", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            error?.let { Notice(it) }
-        }
-        item {
-            Text("${books.size} books saved on this device.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (books.isEmpty()) item { Text("Save books from search results. They stay on this device even without a login.") }
-        items(books, key = { "saved:${it.coordinate}" }) { book ->
-            SwipeToRemove(label = "Remove ${book.title} from My Books", onRemove = { onRemove(book) }) {
-                BookCard(book, savedCoordinates.contains(book.coordinate), { onOpen(book) }, { onLongPress(book) })
+    val hasFilters get() = query.isNotBlank() || authors.isNotEmpty() || labels.isNotEmpty() || hideRead
+    fun clearFilters() = copy(query = "", authors = emptySet(), labels = emptySet(), hideRead = false)
+}
+
+private class LibraryOptionsStore(context: Context) {
+    private val prefs = context.getSharedPreferences("bookshelf_my_books_options", Context.MODE_PRIVATE)
+    fun read() = LibraryOptions(
+        query = prefs.getString("query", "").orEmpty(),
+        sort = LibrarySort.entries.firstOrNull { it.name == prefs.getString("sort", "TITLE") } ?: LibrarySort.TITLE,
+        descending = prefs.getBoolean("descending", false),
+        authors = prefs.getStringSet("authors", emptySet()).orEmpty().toSet(),
+        labels = prefs.getStringSet("labels", emptySet()).orEmpty().toSet(),
+        hideRead = prefs.getBoolean("hide_read", false),
+        groupLabels = prefs.getBoolean("group_labels", false),
+    )
+    fun write(value: LibraryOptions) {
+        prefs.edit().putString("query", value.query).putString("sort", value.sort.name)
+            .putBoolean("descending", value.descending).putStringSet("authors", value.authors.toSet())
+            .putStringSet("labels", value.labels.toSet()).putBoolean("hide_read", value.hideRead)
+            .putBoolean("group_labels", value.groupLabels).apply()
+    }
+}
+
+internal fun projectMyBooks(
+    books: List<BookSummary>, options: LibraryOptions, labelsByBook: Map<String, Set<String>>,
+    presentations: Map<String, BookReadingPresentation>, progress: Map<String, ReadingProgress>,
+): List<BookSummary> {
+    val query = options.query.trim()
+    val filtered = books.filter { book ->
+        (query.isEmpty() || book.title.contains(query, true) || book.authors.any { it.contains(query, true) }) &&
+            (options.authors.isEmpty() || book.authors.any { it in options.authors }) &&
+            (options.labels.isEmpty() || labelsByBook[book.coordinate].orEmpty().any { it in options.labels }) &&
+            (!options.hideRead || presentations[book.coordinate]?.isComplete != true)
+    }
+    fun key(book: BookSummary): Comparable<*>? = when (options.sort) {
+        LibrarySort.TITLE -> book.title.lowercase()
+        LibrarySort.AUTHOR -> book.authors.firstOrNull()?.takeIf { it.isNotBlank() }?.lowercase()
+        LibrarySort.PROGRESS -> presentations[book.coordinate]?.percentage
+        LibrarySort.OPENED -> progress[book.coordinate]?.updatedAtMillis?.takeIf { it > 0 }
+    }
+    return filtered.sortedWith { a, b ->
+        val first = key(a)
+        val second = key(b)
+        val order = when {
+            first == null && second == null -> 0
+            first == null -> 1
+            second == null -> -1
+            else -> {
+                @Suppress("UNCHECKED_CAST")
+                val value = (first as Comparable<Any>).compareTo(second)
+                if (options.descending) -value else value
             }
         }
+        if (order != 0) order else compareValuesBy(a, b, { it.title.lowercase() }, { it.coordinate })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun MyBooksScreen(
+    books: List<BookSummary>, savedCoordinates: Set<String>, onOpen: (BookSummary) -> Unit,
+    error: String?, onLongPress: (BookSummary) -> Unit, onRemove: (BookSummary) -> Unit,
+    presentations: Map<String, BookReadingPresentation> = emptyMap(),
+    readingProgress: Map<String, ReadingProgress> = emptyMap(),
+    labelsByBook: Map<String, Set<String>> = emptyMap(),
+    onEditLabels: (BookSummary) -> Unit = {},
+    onSyncLabels: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val store = remember(context) { LibraryOptionsStore(context.applicationContext) }
+    var options by remember(store) { mutableStateOf(store.read()) }
+    var showMenu by rememberSaveable { mutableStateOf(false) }
+    fun update(value: LibraryOptions) { options = value; store.write(value) }
+    val visible = remember(books, options, labelsByBook, presentations, readingProgress) {
+        projectMyBooks(books, options, labelsByBook, presentations, readingProgress)
+    }
+    val groups = if (options.groupLabels) {
+        val names = visible.flatMap { labelsByBook[it.coordinate].orEmpty() }.distinct().sortedBy { it.lowercase() }
+        names.map { name -> name to visible.filter { name in labelsByBook[it.coordinate].orEmpty() } } +
+            listOf("Unlabeled" to visible.filter { labelsByBook[it.coordinate].isNullOrEmpty() }).filter { it.second.isNotEmpty() }
+    } else listOf("" to visible)
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                Text("My Books", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                error?.let { Notice(it) }
+            }
+            item { Text("${books.size} books saved on this device.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (books.isEmpty()) item { Text("Save books from search results. They stay on this device even without a login.") }
+            else if (visible.isEmpty()) item {
+                Column { Text("No books match your filters."); TextButton(onClick = { update(options.clearFilters()) }) { Text("Clear filters") } }
+            }
+            groups.forEachIndexed { index, (name, groupBooks) ->
+                if (options.groupLabels && groupBooks.isNotEmpty()) item(key = "group:$index:$name") {
+                    Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                }
+                items(groupBooks, key = { "saved:$index:${it.coordinate}" }) { book ->
+                    Column {
+                        SwipeToRemove(label = "Remove ${book.title} from My Books", onRemove = { onRemove(book) }) {
+                            BookCard(book, savedCoordinates.contains(book.coordinate), { onOpen(book) }, { onLongPress(book) })
+                        }
+                        val labels = labelsByBook[book.coordinate].orEmpty().sortedBy { it.lowercase() }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            labels.forEach { label -> AssistChip(onClick = { onEditLabels(book) }, label = { Text(label) }, modifier = Modifier.semantics { contentDescription = "$label, edit labels for ${book.title}" }) }
+                            TextButton(onClick = { onEditLabels(book) }, modifier = Modifier.semantics { contentDescription = "Edit labels for ${book.title}" }) { Text(if (labels.isEmpty()) "Add labels" else "Edit labels") }
+                        }
+                    }
+                }
+            }
+        }
+        ExtendedFloatingActionButton(onClick = { showMenu = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
+            Text(if (options.hasFilters) "Filter & sort •" else "Filter & sort")
+        }
+    }
+    if (showMenu) ModalBottomSheet(onDismissRequest = { showMenu = false }) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Filter & sort", style = MaterialTheme.typography.titleLarge)
+            OutlinedTextField(value = options.query, onValueChange = { update(options.copy(query = it)) }, label = { Text("Search title or author") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Text("Sort by", style = MaterialTheme.typography.titleSmall)
+            LibrarySort.entries.forEach { sort ->
+                FilterChip(selected = options.sort == sort, onClick = { update(options.copy(sort = sort)) }, label = { Text(sort.title) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = options.descending, onCheckedChange = { update(options.copy(descending = it)) }, modifier = Modifier.semantics { contentDescription = "Descending sort" })
+                Text("Descending", modifier = Modifier.padding(start = 12.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = options.hideRead, onCheckedChange = { update(options.copy(hideRead = it)) }, modifier = Modifier.semantics { contentDescription = "Hide read books" })
+                Text("Hide read books", modifier = Modifier.padding(start = 12.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = options.groupLabels, onCheckedChange = { update(options.copy(groupLabels = it)) }, modifier = Modifier.semantics { contentDescription = "Group by label" })
+                Text("Group by label", modifier = Modifier.padding(start = 12.dp))
+            }
+            val authors = (books.flatMap { it.authors }.filter { it.isNotBlank() } + options.authors).distinct().sortedBy { it.lowercase() }
+            val labels = (labelsByBook.values.flatten() + options.labels).distinct().sortedBy { it.lowercase() }
+            if (authors.isNotEmpty()) Text("Authors", style = MaterialTheme.typography.titleSmall)
+            authors.forEach { author -> SelectionRow(author, author in options.authors) { selected -> update(options.copy(authors = if (selected) options.authors + author else options.authors - author)) } }
+            if (labels.isNotEmpty()) Text("Labels", style = MaterialTheme.typography.titleSmall)
+            labels.forEach { label -> SelectionRow(label, label in options.labels) { selected -> update(options.copy(labels = if (selected) options.labels + label else options.labels - label)) } }
+            TextButton(onClick = { update(options.clearFilters()) }) { Text("Clear filters") }
+            onSyncLabels?.let { sync -> TextButton(onClick = sync) { Text("Sync personal labels") } }
+        }
+    }
+}
+
+@Composable
+private fun SelectionRow(label: String, selected: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = selected, onCheckedChange = onChange, modifier = Modifier.semantics { contentDescription = label })
+        Text(label, modifier = Modifier.padding(start = 8.dp))
     }
 }

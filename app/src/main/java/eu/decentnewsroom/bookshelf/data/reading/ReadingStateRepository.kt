@@ -4,6 +4,8 @@ import eu.decentnewsroom.bookshelf.data.nostr.BackgroundSignerResult
 import eu.decentnewsroom.bookshelf.data.nostr.NostrSignerSession
 import eu.decentnewsroom.bookshelf.data.nostr.PublishReport
 import eu.decentnewsroom.bookshelf.data.nostr.RelayPublishOutcomeType
+import eu.decentnewsroom.bookshelf.data.nostr.NostrEventContext
+import eu.decentnewsroom.bookshelf.data.nostr.NostrEventVerifier
 import eu.decentnewsroom.bookshelf.domain.BookDetail
 import eu.decentnewsroom.bookshelf.domain.BookKinds
 import eu.decentnewsroom.bookshelf.domain.BookSummary
@@ -109,6 +111,33 @@ class ReadingStateRepository(
         scheduleSync(immediate = true)
     }
 
+    /** Merge verified public read labels as independent account history, without publishing local history. */
+    suspend fun importReadEvents(expectedOwner: String, events: List<NostrEvent>) = withContext(Dispatchers.IO) {
+        val owner = expectedOwner.lowercase()
+        val accepted = events.filter { event ->
+            event.pubkey == owner && when (event.kind) {
+                BookKinds.FINISHED_LABEL -> ReadingEvents.parseFinished(event).isNotEmpty()
+                5 -> event.tags.any { it.getOrNull(0) == "e" && it.getOrNull(1)?.matches(Regex("^[a-f0-9]{64}$")) == true }
+                else -> false
+            }
+        }
+        accepted.forEach { event ->
+            NostrEventVerifier.requireVerified(event, context = NostrEventContext(expectedKind = event.kind, expectedPubkey = owner))
+        }
+        mutex.withLock {
+            check(session?.pubkey?.equals(owner, ignoreCase = true) == true) { "Account changed while importing finished books." }
+            check(startupFailure == null) { startupFailure ?: "Could not read saved reading lists." }
+            val current = account(owner)
+            val labels = (current.importedReadEvents + accepted.filter { it.kind == BookKinds.FINISHED_LABEL }).distinctBy { it.id }
+            val deleted = current.importedReadDeletionIds + accepted.filter { it.kind == 5 }.flatMap { event ->
+                event.tags.filter { it.getOrNull(0) == "e" }.mapNotNull { it.getOrNull(1)?.takeIf { id -> id.matches(Regex("^[a-f0-9]{64}$")) } }
+            }
+            if (labels != current.importedReadEvents || deleted != current.importedReadDeletionIds) {
+                persist(owner, current.copy(importedReadEvents = labels, importedReadDeletionIds = deleted))
+            }
+        }
+    }
+
     suspend fun track(book: BookDetail, chapterIndex: Int = 0) {
         require(book.summary.sectionStreamKnown && book.summary.chapterCount > 0 &&
             book.summary.chapterRefs.size == book.summary.chapterCount
@@ -180,6 +209,13 @@ class ReadingStateRepository(
             removeTracking(withLabel, book.coordinate, if (public) label?.id ?: pendingLabel?.id ?: savedLabel?.operationIds?.firstOrNull() else null)
         }
         scheduleSync(immediate = true)
+    }
+
+    suspend fun setPublishLabels(enabled: Boolean) {
+        mutate { current ->
+            require(!enabled || session != null) { "Sign in before publishing labels." }
+            current.copy(preferences = current.preferences.copy(publishLabels = enabled))
+        }
     }
 
     suspend fun setPrivacy(readingDeviceOnly: Boolean? = null, finishedDeviceOnly: Boolean? = null, shareCoordinates: Set<String> = emptySet()) {
@@ -315,10 +351,24 @@ class ReadingStateRepository(
                 current.outbox.any { !it.complete && it.event.kind == kind && it.event.tags.any { tag -> tag.getOrNull(0) == "a" && tag.getOrNull(1) == coordinate } }) return "Public sync pending"
             return "Public"
         }
+        val imported = current.importedReadEvents.asSequence()
+            .filterNot { it.id in current.importedReadDeletionIds }
+            .flatMap { ReadingEvents.parseFinished(it).asSequence() }.toList()
+        val privateCoordinates = current.finished.filterNot { it.isPublic }.map { it.bookCoordinate }.toSet()
+        val finished = (current.finished + imported.filterNot { it.bookCoordinate in privateCoordinates }).groupBy { it.bookCoordinate }.values.map { entries ->
+            val newest = entries.maxBy { it.finishedAt }
+            newest.copy(book = entries.firstNotNullOfOrNull { it.book })
+        }
         _state.value = ReadingState(
             preferences = current.preferences,
-            tracked = current.tracked.sortedByDescending { it.updatedAt }.map { it.copy(status = label(it.bookCoordinate, it.isPublic, BookKinds.READING_LIST)) },
-            finished = current.finished.sortedByDescending { it.finishedAt }.map { it.copy(status = label(it.bookCoordinate, it.isPublic, BookKinds.FINISHED_LABEL)) },
+            tracked = current.tracked.filterNot { tracked ->
+                tracked.isPublic && imported.any { it.bookCoordinate == tracked.bookCoordinate && it.finishedAt >= tracked.updatedAt }
+            }.sortedByDescending { it.updatedAt }.map { it.copy(status = label(it.bookCoordinate, it.isPublic, BookKinds.READING_LIST)) },
+            finished = finished.sortedByDescending { it.finishedAt }.map {
+                val status = if (current.finished.none { local -> local.bookCoordinate == it.bookCoordinate }) "Imported from relays"
+                    else label(it.bookCoordinate, it.isPublic, BookKinds.FINISHED_LABEL)
+                it.copy(status = status)
+            },
             privateReadingRemovals = current.privateReadingRemovals,
             pendingCount = pending, isSyncing = syncing, error = startupFailure ?: error ?: current.outbox.firstOrNull {
                 !it.complete && enabled(current, it.event.kind) && it.failure != null

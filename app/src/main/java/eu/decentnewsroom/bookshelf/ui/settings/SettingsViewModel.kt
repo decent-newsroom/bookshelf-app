@@ -107,6 +107,21 @@ class SettingsViewModel(
     fun setFont(font: ReaderFont) = readerSettings.setFontFamily(font)
     fun setParagraphAlignment(alignment: ParagraphAlignment) = readerSettings.setParagraphAlignment(alignment)
 
+    fun setPublishLabels(enabled: Boolean) {
+        val owner = relaySync.activeSession.value?.pubkey
+        viewModelScope.launch {
+            if (relaySync.activeSession.value?.pubkey != owner) return@launch
+            try {
+                check(reading.activeAccountPubkey == owner) { "Reading account is changing. Try again." }
+                reading.setPublishLabels(enabled)
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                _uiState.update { it.copy(message = failure.message ?: "Could not update label privacy.") }
+            }
+        }
+    }
+
     fun setReadingPrivacy(
         readingDeviceOnly: Boolean? = null,
         finishedDeviceOnly: Boolean? = null,
