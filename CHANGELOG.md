@@ -7,6 +7,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Add a link to the Bookshelf chat room on the About page.
 - Import public read marks from the signed-in account into finished history and My Books, even when new local finish marks remain private.
 - Import personal labels and deletion requests published by the signed-in account on other devices, retaining offline edits when relay reads are incomplete.
 - Choose whether Home shows default shelves or loads community shelves, and control whether book and chapter relay hints are followed.

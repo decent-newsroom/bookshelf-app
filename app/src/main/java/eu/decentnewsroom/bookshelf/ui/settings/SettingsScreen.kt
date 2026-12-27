@@ -672,6 +672,15 @@ private fun AboutSettings() = SettingsScaffold("About") {
     }
     item { Text("Version ${BuildConfig.VERSION_NAME}") }
     item {
+        Text(
+            text = buildAnnotatedString {
+                withLink(LinkAnnotation.Url("https://cordn.net/chat/cordn1qgvhwumn8ghj7un9d3shjtnrdah8getcw3mx6tn0wfnsyxnhwden5te0wfjkcctexghxxmmww3jhsarkd5hx7un8qgt8wumn8ghj7un9d3shjtnswf5k6ctv9ehx2aqzr4mhxue69uhkxmmjv3hzuen9v4j8xtnjv4kxz7fww3hk7mrnqysfyafuhe37js7scjsvv8t52smcj2hkax83088qffagvw4dfcqtrfgqysmrwwtpxf3rqvpdxsmxzcedx3jkxwfdvfjrvvfdxsekvdmz8yckxdp4xp3s6mydp3?m=eyJuYW1lIjoiQm9va3NoZWxmIiwiaWNvbiI6IvCfk5gifQ")) {
+                    append("Bookshelf chat room")
+                }
+            },
+        )
+    }
+    item {
         Column {
             Text(
                 text = buildAnnotatedString {
