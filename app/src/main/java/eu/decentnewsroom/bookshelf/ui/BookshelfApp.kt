@@ -166,7 +166,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
     val activeReading = activeReadingState(state.readingState, state.readingStateAccountPubkey, state.signerSession?.pubkey)
     val presentations = bookReadingPresentations(
         state.readingProgress, activeReading,
-        state.savedBooks + state.curatedShelves.flatMap { it.books } + state.searchResults.map { it.book } +
+        state.savedBooks + state.curatedShelves.flatMap { it.books } + state.communityShelves.flatMap { it.books } + state.communityDetailBooks + state.searchResults.map { it.book } +
             activeReading.tracked.mapNotNull { it.book } + activeReading.finished.mapNotNull { it.book } +
             (state.recommendationPage?.result?.books ?: emptyList()) +
             listOfNotNull(state.loadingBook, state.bookActions, state.bookDetails?.book, state.selectedBook?.summary),
@@ -193,7 +193,9 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
             state.isSearchOpen ||
             state.tab != BookshelfTab.Home,
     ) {
-        if (state.selectedBook != null || state.isLoadingBook) viewModel.closeBook() else viewModel.returnHome()
+        if (state.selectedBook != null || state.isLoadingBook) viewModel.closeBook()
+        else if (state.openCommunityShelf != null) viewModel.closeCommunityShelf()
+        else viewModel.returnHome()
     }
     val signerActions = rememberExternalSignerActions(state, viewModel)
     val signerAvailable = signerActions.signerAvailable
@@ -207,6 +209,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
             duration = SnackbarDuration.Short,
         )
         viewModel.dismissSyncMessage(message)
+            state.openCommunityShelf != null ||
     }
 
     CompositionLocalProvider(LocalBookReadingPresentations provides presentations) {
@@ -332,21 +335,37 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                         )
 
                         state.tab == BookshelfTab.Home -> HomeScreen(
-                            shelves = state.curatedShelves,
-                            isLoading = state.isLoadingShelves,
+                            shelves = if (state.discoverySettings.showDefaultShelves) state.curatedShelves else emptyList(),
+                            communityShelves = state.communityShelves,
+                            isLoadingCommunity = state.isLoadingCommunityShelves,
+                            communityMessage = state.communityShelfMessage,
+                            onOpenCommunityShelf = viewModel::openCommunityShelf,
+                            isLoading = state.discoverySettings.showDefaultShelves && state.isLoadingShelves,
                             continueReading = mostRecentlyOpenedSavedBook(
                                 savedBooks = state.savedBooks,
                                 readingProgress = state.readingProgress,
                                 finishedCoordinates = activeReading.finished.map { it.bookCoordinate }.toSet(),
                                 rereadingCoordinates = presentations.filterValues { it.hasStarted && !it.isMarkedFinished }.keys,
                             ),
-                            message = state.shelfMessage,
+                            message = state.shelfMessage.takeIf { state.discoverySettings.showDefaultShelves },
                             profileName = state.nostrProfile?.preferredName,
                             listState = homeListState,
                             onSearch = viewModel::openSearch,
                             onRetry = viewModel::retryShelves,
                             onOpen = viewModel::openBook,
                             onLongPress = viewModel::showBookActions,
+                        state.openCommunityShelf != null -> eu.decentnewsroom.bookshelf.ui.home.CommunityShelfScreen(
+                            shelf = checkNotNull(state.openCommunityShelf),
+                            books = state.communityDetailBooks,
+                            loading = state.communityDetailLoading,
+                            online = state.isOnline,
+                            savedCoordinates = state.savedCoordinates,
+                            onBack = viewModel::closeCommunityShelf,
+                            onRetry = viewModel::retryCommunityShelf,
+                            onOpen = viewModel::openBook,
+                            onLongPress = viewModel::showBookActions,
+                        )
+
                             readingNow = activeReading.tracked,
                             finishedBooks = activeReading.finished,
                             onResolveReading = viewModel::openReadingCoordinate,
@@ -402,6 +421,9 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                                     pubkey = state.signerSession?.pubkey,
                                     signerPackage = state.signerSession?.packageName,
                                     signerAvailable = signerAvailable,
+                                    setShowDefaultShelves = settingsViewModel::setShowDefaultShelves,
+                                    setLoadCommunityShelves = settingsViewModel::setLoadCommunityShelves,
+                                    setFollowRelayHints = settingsViewModel::setFollowRelayHints,
                                     syncState = state.syncState.settingsLabel(),
                                     isSyncing = state.isSyncingDirectory,
                                     isPublishing = state.isPublishingDirectory,

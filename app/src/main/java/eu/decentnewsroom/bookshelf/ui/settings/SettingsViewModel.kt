@@ -36,6 +36,7 @@ import kotlinx.coroutines.launch
 
 class SettingsViewModel(
     private val readerSettings: ReaderSettingsStore = AppGraph.readerSettings,
+    private val discoverySettings: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettingsStore = AppGraph.discoverySettings,
     private val chapterSources: ChapterSourceSettingsStore = AppGraph.chapterSourceSettings,
     private val localRelay: LocalRelaySettingsStore = AppGraph.localRelaySettings,
     private val relaySync: BookshelfRelaySync = AppGraph.relaySync,
@@ -57,6 +58,7 @@ class SettingsViewModel(
     private val _uiState = MutableStateFlow(
         SettingsUiState(
             readerPreferences = readerSettings.readerPreferences.value,
+            discoverySettings = discoverySettings.settings.value,
             chapterSources = chapterSources.relayUrls.value,
             localRelayUrl = localRelay.relayUrl.value,
             isOnline = connectivity.isOnline,
@@ -70,6 +72,7 @@ class SettingsViewModel(
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     init {
+        viewModelScope.launch { discoverySettings.settings.collect { value -> _uiState.update { it.copy(discoverySettings = value) } } }
         viewModelScope.launch { readerSettings.readerPreferences.collect { value -> _uiState.update { it.copy(readerPreferences = value) } } }
         viewModelScope.launch { chapterSources.relayUrls.collect { value -> _uiState.update { it.copy(chapterSources = value, chapterSourcesError = null) } } }
         viewModelScope.launch { localRelay.relayUrl.collect { value -> relaySync.setLocalRelayUrl(value); _uiState.update { it.copy(localRelayUrl = value, relayConfiguration = relaySync.relayConfiguration, localRelayError = null) } } }
@@ -93,6 +96,10 @@ class SettingsViewModel(
         }
         refreshStats()
     }
+
+    fun setShowDefaultShelves(value: Boolean) = discoverySettings.setShowDefaultShelves(value)
+    fun setLoadCommunityShelves(value: Boolean) = discoverySettings.setLoadCommunityShelves(value)
+    fun setFollowRelayHints(value: Boolean) = discoverySettings.setFollowRelayHints(value)
 
     fun setFontSize(fontSizeSp: Float) = readerSettings.setFontSizeSp(fontSizeSp)
     fun setLineHeight(multiplier: Float) = readerSettings.setLineHeightMultiplier(multiplier)

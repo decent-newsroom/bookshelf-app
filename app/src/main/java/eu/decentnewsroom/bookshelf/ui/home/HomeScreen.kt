@@ -51,6 +51,10 @@ import eu.decentnewsroom.bookshelf.ui.books.resolveUiReadingPresentation
 fun HomeScreen(
     shelves: List<CuratedShelf>,
     isLoading: Boolean,
+    communityShelves: List<eu.decentnewsroom.bookshelf.data.discovery.CommunityShelf> = emptyList(),
+    isLoadingCommunity: Boolean = false,
+    communityMessage: String? = null,
+    onOpenCommunityShelf: (eu.decentnewsroom.bookshelf.data.discovery.CommunityShelf) -> Unit = {},
     continueReading: ContinueReadingBook?,
     message: String?,
     profileName: String?,
@@ -95,6 +99,25 @@ fun HomeScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(shelf.title, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         BookCarousel(shelf.books, onOpen = onOpen, onLongPress = onLongPress, contentPadding = PaddingValues(horizontal = 20.dp))
+                    }
+                }
+            }
+            if (communityShelves.isNotEmpty() || isLoadingCommunity || communityMessage != null) {
+                item(key = "community-heading") {
+                    Text("Community bookshelves", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                }
+                if (isLoadingCommunity && communityShelves.isEmpty()) item { LoadingInline("Loading community bookshelves...") }
+                communityMessage?.let { text -> item { Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) { Text(text, Modifier.weight(1f)); SecondaryButton(onClick = onRetry) { Text("Retry") } } } }
+                communityShelves.forEach { shelf ->
+                    item(key = shelf.id) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(shelf.title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                                SecondaryButton(onClick = { onOpenCommunityShelf(shelf) }) { Text("View all") }
+                            }
+                            Text("By ${shelf.pubkey.take(12)}…" + if (shelf.truncated) " · First 24 books" else "", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall)
+                            BookCarousel(shelf.books, onOpen = onOpen, onLongPress = onLongPress, contentPadding = PaddingValues(horizontal = 20.dp))
+                        }
                     }
                 }
             }

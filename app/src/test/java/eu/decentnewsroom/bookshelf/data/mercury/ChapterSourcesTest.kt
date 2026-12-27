@@ -125,4 +125,11 @@ class ChapterSourcesTest {
             relay = null,
             eventId = eventId,
         )
+    @Test
+    fun disabledRelayHintsKeepConfiguredSources() {
+        val configured = listOf("wss://chosen.example")
+        val hints = listOf("wss://extra.example", "ws://unsafe.example")
+        assertEquals(configured, ChapterRelayUrls.mergeWithHints(configured, hints, followHints = false))
+        assertEquals(configured + "wss://extra.example", ChapterRelayUrls.mergeWithHints(configured, hints, followHints = true))
+    }
 }

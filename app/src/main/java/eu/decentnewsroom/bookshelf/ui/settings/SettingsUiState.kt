@@ -21,6 +21,7 @@ enum class CacheSelection(val label: String) {
 
 data class SettingsUiState(
     val readerPreferences: ReaderPreferences,
+    val discoverySettings: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettings = eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettings(),
     val chapterSources: List<String> = emptyList(),
     val chapterSourcesError: String? = null,
     val localRelayUrl: String? = null,

@@ -7,6 +7,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Choose whether Home shows default shelves or loads community shelves, and control whether book and chapter relay hints are followed.
+
+
+- Open community bookshelves to browse their complete book lists, with incremental loading and retry for unavailable books.
+
+- Discover recent community bookshelves on Home, with links to their books.
+
 - Replace audiobook download trash buttons with a swipe-left removal gesture and confirmation.
 - Swipe left on a My Books card to remove it, revealing a trash icon on a red background.
 - Keep division information from overlapping the reading progress heading, and allow it to wrap within the card.

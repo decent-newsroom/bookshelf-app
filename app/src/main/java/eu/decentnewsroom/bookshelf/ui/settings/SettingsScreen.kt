@@ -108,6 +108,9 @@ data class AccountSettingsActions(
 )
 
 data class SettingsActions(
+    val setShowDefaultShelves: (Boolean) -> Unit = {},
+    val setLoadCommunityShelves: (Boolean) -> Unit = {},
+    val setFollowRelayHints: (Boolean) -> Unit = {},
     val setFontSize: (Float) -> Unit = {},
     val setLineHeight: (Float) -> Unit = {},
     val setTheme: (ReaderTheme) -> Unit = {},
@@ -506,6 +509,9 @@ private fun RelaySettings(state: SettingsUiState, account: AccountSettingsState,
     AppGraph.defaultRelays.forEach { relay -> detail("Relay", relay) }
     sectionTitle("Local relay")
     item {
+    sectionTitle("Home bookshelves")
+    item { DiscoveryToggle("Show default bookshelves", "Show the app's curated shelves on Home.", state.discoverySettings.showDefaultShelves, actions.setShowDefaultShelves) }
+    item { DiscoveryToggle("Load community bookshelves", "Discover public bookshelves from your read relays.", state.discoverySettings.loadCommunityShelves, actions.setLoadCommunityShelves) }
         var draft by remember(state.localRelayUrl) { mutableStateOf(state.localRelayUrl.orEmpty()) }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(value = draft, onValueChange = { draft = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Local relay URL") }, placeholder = { Text("ws://127.0.0.1:4869") }, isError = state.localRelayError != null, singleLine = true)
@@ -531,6 +537,8 @@ private fun PlaybackSettings(playback: AudiobookPlayback) = SettingsScaffold("Pl
         PlaybackSettingsControls(
             speed = player.speed,
             autoPlay = player.autoPlay,
+    sectionTitle("Relay hints")
+    item { DiscoveryToggle("Follow relay hints", "Allow book references and chapters to use suggested secure relays outside your configured sources. Changes apply to new requests.", state.discoverySettings.followRelayHints, actions.setFollowRelayHints) }
             onSpeedChanged = playback::setSpeed,
             onAutoPlayChanged = playback::setAutoPlay,
         )
@@ -697,5 +705,17 @@ internal fun CacheSelectionRow(
 internal fun CacheClearButton(enabled: Boolean, clearing: Boolean, onClick: () -> Unit) {
     Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
         Text(if (clearing) "Clearing caches…" else "Clear selected caches")
+@Composable
+private fun DiscoveryToggle(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
     }
 }

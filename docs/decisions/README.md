@@ -89,4 +89,10 @@ Two existing records share number 0015. Their descriptive filenames remain stabl
 | [ADR 0080: Collapsible reader Contents](0080-collapsible-reader-contents.md) | Accepted; extends 0061 |
 | [ADR 0081: Cache-first reader opening](0081-cache-first-reader-opening.md) | Accepted; extends 0078/0079 |
 
+| [ADR 0082: Community bookshelves on Home](0082-community-bookshelves.md) | Accepted |
+
+| [ADR 0083: Open complete community bookshelves](0083-open-community-bookshelves.md) | Accepted; extends 0082 |
+
+| [ADR 0084: Discovery and relay hint preferences](0084-discovery-and-relay-hint-preferences.md) | Accepted; extends 0082/0083 |
+
 Update supersession links when revising a decision. Proposed/deferred slices are not implementation claims, and acceptance checklists are not evidence that runtime verification passed.

@@ -33,6 +33,7 @@ class PersistentNostrChapterSource(
     httpClient: OkHttpClient,
     private val relayUrls: () -> List<String>,
     private val timeoutMillis: Long = 8_000,
+    private val followRelayHints: () -> Boolean = { true },
 ) : ChapterEventSource, Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client = NostrClient(BasicOkHttpWebSocket.Builder { httpClient }, scope)
@@ -45,6 +46,7 @@ class PersistentNostrChapterSource(
         val relays = ChapterRelayUrls.mergeWithHints(
             defaultRelayUrls = relayUrls(),
             relayHints = normalizedReferences.map(ChapterReference::relay),
+            followHints = followRelayHints(),
         ).mapNotNull(RelayUrlNormalizer::normalizeOrNull).toCollection(LinkedHashSet())
         if (relays.isEmpty()) return emptyList()
 

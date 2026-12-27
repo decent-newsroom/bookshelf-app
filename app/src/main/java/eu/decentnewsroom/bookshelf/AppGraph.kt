@@ -79,6 +79,7 @@ object AppGraph {
     private val ratingCacheMaintenanceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var readerSettingsStore: ReaderSettingsStore? = null
+    private var discoverySettingsStore: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettingsStore? = null
     private var onboardingTipStore: OnboardingTipStore? = null
     private var chapterSourceSettingsStore: ChapterSourceSettingsStore? = null
     private var localRelaySettingsStore: LocalRelaySettingsStore? = null
@@ -184,12 +185,19 @@ object AppGraph {
         if (connectivityStore == null) {
             connectivityStore = ValidatedInternetConnectivity(appContext)
         }
+    val discoverySettings: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettingsStore
+        get() = checkNotNull(discoverySettingsStore)
+
+    val communityShelves: eu.decentnewsroom.bookshelf.data.discovery.CommunityShelfRepository
+        get() = eu.decentnewsroom.bookshelf.data.discovery.CommunityShelfRepository(checkNotNull(directoryRelayClientStore), mercuryBooks, { discoverySettings.settings.value.followRelayHints })
+
         if (chapterImageLoaderStore == null) {
             chapterImageLoaderStore = ImageLoader.Builder(appContext).components {
                 add(OkHttpNetworkFetcherFactory(callFactory = {
                     publicMediaClientBuilder { connectivity.isOnline }.build()
                 }))
             }.build()
+        if (discoverySettingsStore == null) discoverySettingsStore = eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettingsStore(appContext)
         }
         if (audiobookDownloadsStore == null) {
             audiobookDownloadsStore = AudiobookDownloads(appContext) { connectivity.isOnline }
@@ -245,11 +253,12 @@ object AppGraph {
                     directoryRelayClient.fetchPublicationIndexes(coordinates)
                 },
                 naddrPublicationIndexRelaySource = { coordinate, relayHints ->
-                    directoryRelayClient.fetchPublicationIndexes(listOf(coordinate), relayHints)
+                    directoryRelayClient.fetchPublicationIndexes(listOf(coordinate), if (discoverySettings.settings.value.followRelayHints) relayHints else emptyList())
                 },
             )
         }
         if (bookRecommendationStore == null) {
+                    followRelayHints = { discoverySettings.settings.value.followRelayHints },
             bookRecommendationStore = BookRecommendationRepository(
                 api = checkNotNull(mercuryApiStore),
                 books = mercuryBooks,

@@ -246,3 +246,15 @@ Storage & Offline exposes independent HTML, reader-content, audiobook-download, 
 ## Backup and Device Transfer
 
 Android 11 and lower exclude shared preferences, databases, and durable `filesDir/bookshelf` from shared cloud/transfer rules. Android 12+ excludes these from cloud backup but permits explicit transfer of selected bookshelf/reader/chapter-source state. Signer session preferences are excluded from both paths; transfer requires reauthorization. See [ADR 0007](decisions/0007-private-cloud-backup-with-explicit-device-transfer.md).
+
+
+### Community bookshelf discovery
+
+Home queries configured read relays for recent verified kind 30045 directories while validated internet is available. Discovery selects the newest revision per author and `d` identifier, preserves publication-reference order, and resolves up to 24 kind 30040 books in each of up to eight shelves through the existing API and relay lookup paths (with relay fallback limited to eight unresolved references per shelf). Titles use the `title` tag or the identifier. Results are session-only and never modify My Books; reconnect or Retry refreshes them. Relay limits and unavailable publication metadata can leave shelves or books undiscovered.
+
+Opening a community shelf retains its complete ordered references and resolves them incrementally in batches. Unresolved entries stay visible and can be retried; loaded results remain available for the current session when offline.
+
+
+### Discovery and relay hint preferences
+
+Device-local discovery preferences persist independently of account and caches. Default shelves can be hidden; disabling community shelves cancels discovery and removes its session results until re-enabled. Relay hints default on for compatibility. When disabled, new publication index and chapter requests omit externally supplied relay hints while continuing to use configured routes and the existing HTTP APIs. When enabled, unresolved community shelf publication coordinates may also be looked up through their secure relay hints. Community refresh and opened-shelf resolution restart when the hint preference changes. Existing in-flight non-discovery requests finish under the policy with which they started.

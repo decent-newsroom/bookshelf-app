@@ -105,7 +105,9 @@ class BookshelfViewModel(
     private val localRelaySettings: LocalRelaySettingsStore = AppGraph.localRelaySettings,
     private val relaySync: BookshelfRelaySync = AppGraph.relaySync,
     private val nostrProfiles: NostrProfileSource = AppGraph.nostrProfiles,
+    private val discoverySettingsStore: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettingsStore = AppGraph.discoverySettings,
     private val curatedShelfRepository: CuratedShelfRepository = AppGraph.curatedShelves,
+    private val communityShelfRepository: eu.decentnewsroom.bookshelf.data.discovery.CommunityShelfRepository = AppGraph.communityShelves,
     private val recommendations: BookRecommendationRepository = AppGraph.bookRecommendations,
     private val bookRatings: BookRatingsRepository = AppGraph.bookRatings,
     private val reviewOutboxDispatcher: ReviewOutboxDispatcher = AppGraph.reviewOutboxDispatcher,
@@ -122,11 +124,16 @@ class BookshelfViewModel(
     private val _uiState = MutableStateFlow(
         BookshelfUiState(
             readerPreferences = readerSettings.readerPreferences.value,
+            discoverySettings = discoverySettingsStore.settings.value,
             seenOnboardingTips = onboardingTips.seenTips.value,
             isOnline = connectivity.isOnline,
         ),
     )
     val uiState: StateFlow<BookshelfUiState> = _uiState.asStateFlow()
+    private var communityJob: Job? = null
+    private var communityGeneration = 0L
+    private var communityDetailJob: Job? = null
+    private var communityDetailGeneration = 0L
     private var searchJob: Job? = null
     private var searchGeneration = 0L
     private var recommendationJob: Job? = null
@@ -227,6 +234,31 @@ class BookshelfViewModel(
                 if (session != null) {
                     loadNostrProfile(session.pubkey)
                 }
+        viewModelScope.launch {
+            var previous = discoverySettingsStore.settings.value
+            discoverySettingsStore.settings.collect { settings ->
+                _uiState.update { it.copy(discoverySettings = settings) }
+                if (!settings.loadCommunityShelves) {
+                    communityGeneration++
+                    communityJob?.cancel()
+                    communityJob = null
+                    closeCommunityShelf()
+                    _uiState.update { it.copy(communityShelves = emptyList(), isLoadingCommunityShelves = false, communityShelfMessage = null) }
+                } else if (!previous.loadCommunityShelves || previous.followRelayHints != settings.followRelayHints) {
+                    communityGeneration++
+                    communityJob?.cancel()
+                    communityJob = null
+                    communityDetailGeneration++
+                    communityDetailJob?.cancel()
+                    communityDetailJob = null
+                    _uiState.update { it.copy(isLoadingCommunityShelves = false, communityDetailLoading = false) }
+                    refreshCommunityShelves()
+                    retryCommunityShelf()
+                }
+                if (settings.showDefaultShelves && !previous.showDefaultShelves) refreshCuratedShelves()
+                previous = settings
+            }
+        }
             }
         }
         viewModelScope.launch {
@@ -341,6 +373,14 @@ class BookshelfViewModel(
                 tab = BookshelfTab.Home,
                 selectedBook = null,
                 readerInitialChapterIndex = null,
+                    communityDetailGeneration++
+                    communityDetailJob?.cancel()
+                    communityDetailJob = null
+                    _uiState.update { it.copy(communityDetailLoading = false) }
+                    communityGeneration++
+                    communityJob?.cancel()
+                    communityJob = null
+                    _uiState.update { it.copy(isLoadingCommunityShelves = false) }
                 isLoadingBook = false, loadingBook = null,
                 isSearchOpen = false,
                 isSearching = false,
@@ -361,6 +401,7 @@ class BookshelfViewModel(
         searchJob?.cancel()
     }
 
+                if (online) { refreshCommunityShelves(); retryCommunityShelf() }
     fun updateQuery(query: String) {
         cancelSearchWork()
         _uiState.update { it.copy(query = query, isSearching = false, searchMessage = null) }
@@ -405,6 +446,7 @@ class BookshelfViewModel(
                     return@launch
                 }
                 val outcome = repository.searchOutcome(query)
+        closeCommunityShelf()
                 currentCoroutineContext().ensureActive()
                 if (generation == searchGeneration) _uiState.update {
                     it.copy(
@@ -432,6 +474,7 @@ class BookshelfViewModel(
     /** The retained ViewModel consumes the launch URI once; process recreation resolves it afresh. */
     fun openInitialBookLink(uri: String?) {
         if (initialBookLinkHandled) return
+        closeCommunityShelf()
         openBookLink(uri)
     }
 
@@ -456,8 +499,45 @@ class BookshelfViewModel(
             NostrBookLinkParser.Result.Invalid -> {
                 _uiState.update { it.copy(syncMessage = "This book link is invalid.") }
                 return
+    fun openCommunityShelf(shelf: eu.decentnewsroom.bookshelf.data.discovery.CommunityShelf) {
+        communityDetailGeneration++
+        communityDetailJob?.cancel()
+        communityDetailJob = null
+        _uiState.update { it.copy(openCommunityShelf = shelf, communityDetailBooks = shelf.books, communityDetailLoading = false) }
+        retryCommunityShelf()
+    }
+
+    fun closeCommunityShelf() {
+        communityDetailGeneration++
+        communityDetailJob?.cancel()
+        communityDetailJob = null
+        _uiState.update { it.copy(openCommunityShelf = null, communityDetailBooks = emptyList(), communityDetailLoading = false) }
+    }
+
+    fun retryCommunityShelf() {
+        val shelf = _uiState.value.openCommunityShelf ?: return
+        if (!discoverySettingsStore.settings.value.loadCommunityShelves || !connectivity.isOnline || communityDetailJob?.isActive == true) return
+        val generation = ++communityDetailGeneration
+        communityDetailJob = viewModelScope.launch {
+            _uiState.update { it.copy(communityDetailLoading = true) }
+            try {
+                val withKnownBooks = shelf.copy(books = _uiState.value.communityDetailBooks)
+                communityShelfRepository.loadAll(withKnownBooks) { books ->
+                    _uiState.update { if (communityDetailGeneration == generation && it.openCommunityShelf?.id == shelf.id) it.copy(communityDetailBooks = books) else it }
+                }
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (_: Exception) {
+                // Leave unresolved entries visible for retry.
+            } finally {
+                _uiState.update { if (communityDetailGeneration == generation && it.openCommunityShelf?.id == shelf.id) it.copy(communityDetailLoading = false) else it }
+            }
+        }
+    }
+
             }
             NostrBookLinkParser.Result.Unsupported -> {
+        refreshCommunityShelves()
                 _uiState.update { it.copy(syncMessage = "Bookshelf opens nostr:naddr links to books (kind 30040).") }
                 return
             }
@@ -1044,7 +1124,13 @@ class BookshelfViewModel(
         _uiState.update { it.copy(recommendationPage = null) }
     }
 
+        val shelf = _uiState.value.openCommunityShelf
+        val shelfBooks = _uiState.value.communityDetailBooks
     fun showRecommendations(seed: BookSummary) {
+        if (shelf != null) {
+            _uiState.update { it.copy(openCommunityShelf = shelf, communityDetailBooks = shelfBooks) }
+            retryCommunityShelf()
+        }
         val previous = _uiState.value.recommendationPage?.takeIf { it.seed.id == seed.id }
         cancelRecommendationWork()
         val generation = recommendationGeneration
@@ -2166,7 +2252,24 @@ class BookshelfViewModel(
         val normalizedTags = BookshelfDirectoryRules.normalizeEditableTags(tags)
         val references = BookshelfDirectoryRules.extractBookReferences(normalizedTags)
         val resolvedBooks =
+    private fun refreshCommunityShelves() {
+        if (!discoverySettingsStore.settings.value.loadCommunityShelves || !connectivity.isOnline || communityJob?.isActive == true) return
+        val generation = ++communityGeneration
+        communityJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingCommunityShelves = true, communityShelfMessage = null) }
+            try {
+                val shelves = communityShelfRepository.load()
+                _uiState.update { if (communityGeneration == generation) it.copy(communityShelves = shelves, isLoadingCommunityShelves = false, communityShelfMessage = if (shelves.isEmpty()) "No community bookshelves found on these relays." else null) else it }
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (_: Exception) {
+                _uiState.update { if (communityGeneration == generation) it.copy(isLoadingCommunityShelves = false, communityShelfMessage = "Could not load community bookshelves.") else it }
+            }
+        }
+    }
+
             runCatching {
+        if (!discoverySettingsStore.settings.value.showDefaultShelves) return
                 repository.getMyBooksForReferences(references)
             }
 
@@ -2339,7 +2442,14 @@ data class RatingComposerState(
     val requiresSignIn: Boolean = false,
     val isLoadingReview: Boolean = false,
     val isPublishing: Boolean = false,
+    val discoverySettings: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettings = eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettings(),
     val error: String? = null,
+    val communityShelves: List<eu.decentnewsroom.bookshelf.data.discovery.CommunityShelf> = emptyList(),
+    val openCommunityShelf: eu.decentnewsroom.bookshelf.data.discovery.CommunityShelf? = null,
+    val communityDetailBooks: List<BookSummary> = emptyList(),
+    val communityDetailLoading: Boolean = false,
+    val isLoadingCommunityShelves: Boolean = false,
+    val communityShelfMessage: String? = null,
 )
 data class ContinueReadingBook(
     val book: BookSummary,

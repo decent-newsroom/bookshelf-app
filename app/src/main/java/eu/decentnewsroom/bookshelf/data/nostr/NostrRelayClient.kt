@@ -86,6 +86,12 @@ class NostrRelayClient(
         synchronized(relayListLock) { baseRelays = normalized; readingRoutesVerifiedOwner = null }
     }
 
+    /** Recent public directories from the configured read routes, verified before use. */
+    suspend fun fetchCommunityDirectories(): List<NostrEvent> = fetchAll(
+        filter = Filter(kinds = listOf(BookKinds.DIRECTORY), limit = 100),
+        relaySet = readRelays(),
+    ) { event -> NostrEventVerifier.verify(event, context = NostrEventContext(expectedKind = BookKinds.DIRECTORY))?.event }
+
     suspend fun fetchLatestDirectory(pubkey: String): NostrEvent? {
         ensureUserRelayList(pubkey)
         return fetchLatest(
@@ -279,6 +285,19 @@ class NostrRelayClient(
                     ),
                 )?.event
             }
+        }
+    }
+
+    /** Resolves exact publication event IDs, optionally using secure relay hints. */
+    suspend fun fetchPublicationEventsByIds(ids: List<String>, relayHints: List<String> = emptyList()): List<NostrEvent> {
+        val validIds = ids.filter { it.matches(Regex("^[a-fA-F0-9]{64}$")) }.map { it.lowercase() }.distinct()
+        if (validIds.isEmpty()) return emptyList()
+        val relays = readRelays().apply {
+            relayHints.mapNotNull(::normalizeSecureRelayUrl).mapNotNull(RelayUrlNormalizer::normalizeOrNull).forEach(::add)
+        }.take(MAX_PUBLICATION_LOOKUP_RELAYS).toCollection(LinkedHashSet())
+        return fetchAll(Filter(kinds = listOf(BookKinds.PUBLICATION_INDEX), ids = validIds), relays) { event ->
+            NostrEventVerifier.verify(event, context = NostrEventContext(expectedKind = BookKinds.PUBLICATION_INDEX))
+                ?.event?.takeIf { it.id.lowercase() in validIds }
         }
     }
 
