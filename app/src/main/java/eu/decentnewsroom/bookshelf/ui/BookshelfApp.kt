@@ -358,6 +358,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             onOpen = viewModel::openBook,
                             error = state.error,
                             onLongPress = viewModel::showBookActions,
+                            onRemove = viewModel::toggleSaved,
                         )
 
                         state.tab == BookshelfTab.Audiobooks -> AudiobooksScreen(

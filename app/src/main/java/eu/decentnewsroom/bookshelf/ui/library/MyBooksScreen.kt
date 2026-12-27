@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.ui.books.BookCard
 import eu.decentnewsroom.bookshelf.ui.components.Notice
+import eu.decentnewsroom.bookshelf.ui.components.SwipeToRemove
 
 @Composable
 fun MyBooksScreen(
@@ -22,6 +23,7 @@ fun MyBooksScreen(
     onOpen: (BookSummary) -> Unit,
     error: String?,
     onLongPress: (BookSummary) -> Unit,
+    onRemove: (BookSummary) -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -33,7 +35,9 @@ fun MyBooksScreen(
         }
         if (books.isEmpty()) item { Text("Save books from search results. They stay on this device even without a login.") }
         items(books, key = { "saved:${it.coordinate}" }) { book ->
-            BookCard(book, savedCoordinates.contains(book.coordinate), { onOpen(book) }, { onLongPress(book) })
+            SwipeToRemove(label = "Remove ${book.title} from My Books", onRemove = { onRemove(book) }) {
+                BookCard(book, savedCoordinates.contains(book.coordinate), { onOpen(book) }, { onLongPress(book) })
+            }
         }
     }
 }
