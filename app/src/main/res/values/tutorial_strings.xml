@@ -29,7 +29,7 @@
     <string name="tutorial_topic_search_title">Search</string>
     <string name="tutorial_topic_search_summary">Find your next good read—or that passage you want to revisit.</string>
     <string name="tutorial_search_search_books_title">Follow your curiosity</string>
-    <string name="tutorial_search_search_books_body">Have an author, title, or favourite subject in mind? On Home, tap Search. Leave Search book contents off to look through book details, enter your search, and tap Search. Tap a book that catches your eye to open it.</string>
+    <string name="tutorial_search_search_books_body">Have an author, title, or favourite subject in mind? On Home, tap Search. Leave Search book contents off to look through book details, enter your search, and tap Search. You can also paste a book’s naddr into the search bar to find it directly. Tap a book that catches your eye to open it.</string>
     <string name="tutorial_search_search_chapters_title">Find the words inside</string>
     <string name="tutorial_search_search_chapters_body">Remember a phrase, or want to see what books say about a topic? Turn on Search book contents to search chapter text instead of book details. Enter 4 to 160 characters and tap Search. Searching chapters can take a little longer.</string>
     <string name="tutorial_search_open_match_title">Jump into a match</string>
