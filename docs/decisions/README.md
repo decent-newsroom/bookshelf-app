@@ -94,6 +94,7 @@ Two existing records share number 0015. Their descriptive filenames remain stabl
 | [ADR 0085: Personal label publication](0085-personal-label-publication.md) | Accepted; owner verification pending |
 | [ADR 0086: Cross-device personal labels](0086-cross-device-personal-labels.md) | Accepted; owner verification pending |
 | [ADR 0087: Imported read marks](0087-imported-read-marks.md) | Accepted; owner verification pending |
+| [ADR 0088: Search cached My Books chapter content](0088-local-my-books-content-search.md) | Accepted; owner verification pending |
 
 | [ADR 0083: Open complete community bookshelves](0083-open-community-bookshelves.md) | Accepted; extends 0082 |
 

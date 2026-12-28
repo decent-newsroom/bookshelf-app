@@ -1,6 +1,7 @@
 package eu.decentnewsroom.bookshelf.ui.library
 
 import eu.decentnewsroom.bookshelf.data.reader.BookReadingPresentation
+import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -12,6 +13,19 @@ class MyBooksProjectionTest {
         language = null, releaseDate = null, version = null, type = "book", topics = emptyList(),
         relay = null, createdAt = 0, chapterCount = 0, chapterRefs = emptyList(),
     )
+
+    @Test fun `cached content matches participate in other filters`() {
+        val books = listOf(book("a", "First", "Alice"), book("b", "Second", "Bob"))
+        val options = LibraryOptions(query = "needle", authors = setOf("Alice"))
+        assertEquals(listOf("a"), projectMyBooks(books, options, emptyMap(), emptyMap(), emptyMap(), setOf("a", "b")).map { it.coordinate })
+    }
+
+    @Test fun `default preserves bookshelf order through filtering and can reverse it`() {
+        val books = listOf(book("c", "Third", "Alice"), book("a", "First", "Bob"), book("b", "Second", "Alice"))
+        val options = LibraryOptions(authors = setOf("Alice"))
+        assertEquals(listOf("c", "b"), projectMyBooks(books, options, emptyMap(), emptyMap(), emptyMap()).map { it.coordinate })
+        assertEquals(listOf("b", "c"), projectMyBooks(books, options.copy(descending = true), emptyMap(), emptyMap(), emptyMap()).map { it.coordinate })
+    }
 
     @Test fun `combines categories while matching any selection in each category`() {
         val books = listOf(book("a", "First", "Alice"), book("b", "Second", "Bob"), book("c", "Third", "Alice"))
@@ -26,6 +40,15 @@ class MyBooksProjectionTest {
         val progress = mapOf("a" to BookReadingPresentation(true, 0.1f, false), "b" to BookReadingPresentation(true, 0.8f, false))
         assertEquals(listOf("a", "b", "c"), projectMyBooks(books, LibraryOptions(sort = LibrarySort.PROGRESS), emptyMap(), progress, emptyMap()).map { it.coordinate })
         assertEquals(listOf("b", "a", "c"), projectMyBooks(books, LibraryOptions(sort = LibrarySort.PROGRESS, descending = true), emptyMap(), progress, emptyMap()).map { it.coordinate })
+    }
+
+    @Test fun `last opened defaults to most recent known reader activity`() {
+        val books = listOf(book("a", "A", "Alice"), book("b", "B", "Bob"), book("c", "C", "Cora"))
+        val progress = mapOf("a" to ReadingProgress("a", 0, 1, 100), "b" to ReadingProgress("b", 0, 1, 200))
+        val options = LibraryOptions().selectSort(LibrarySort.OPENED)
+        assertEquals(listOf("b", "a", "c"), projectMyBooks(books, options, emptyMap(), emptyMap(), progress).map { it.coordinate })
+        assertEquals(listOf("a", "b", "c"), projectMyBooks(books, options.copy(descending = false), emptyMap(), emptyMap(), progress).map { it.coordinate })
+        assertEquals(options, options.copy(descending = false).selectSort(LibrarySort.OPENED))
     }
 
     @Test fun `clear filters preserves sort and grouping`() {

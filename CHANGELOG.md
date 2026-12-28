@@ -7,6 +7,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Sort My Books by most recent reader activity when selecting Last opened, and explain its audiobook limitation.
+- Require a longer swipe to trigger book removal in My Books.
+- Ask for confirmation before removing a book with a swipe in My Books.
+- Search locally cached chapter contents from My Books.
+- Collapse the My Books author filter list until requested.
+- Default My Books to the saved bookshelf order, with an option to restore it after sorting.
 - Fix event signing requests being rejected by Amber because their payload was URL-encoded.
 - Arrange label choices in wrapping rows in the label editor.
 - Save a typed personal label directly from the keyboard or Add label action.

@@ -29,11 +29,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun SwipeToRemove(label: String, onRemove: () -> Unit, content: @Composable () -> Unit) {
+internal fun SwipeToRemove(label: String, onRemove: () -> Unit, swipeThresholdFraction: Float? = null, content: @Composable () -> Unit) {
     val currentOnRemove by rememberUpdatedState(onRemove)
     val dismissState = rememberSwipeToDismissBoxState(
         SwipeToDismissBoxValue.Settled,
-        SwipeToDismissBoxDefaults.positionalThreshold,
+        positionalThreshold = { distance -> swipeThresholdFraction?.let { distance * it } ?: SwipeToDismissBoxDefaults.positionalThreshold(distance) },
     )
     LaunchedEffect(dismissState.currentValue) {
         if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {

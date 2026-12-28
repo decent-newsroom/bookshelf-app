@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,6 +33,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,17 +47,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import eu.decentnewsroom.bookshelf.data.reader.BookReadingPresentation
+import eu.decentnewsroom.bookshelf.AppGraph
 import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.ui.books.BookCard
 import eu.decentnewsroom.bookshelf.ui.components.Notice
 import eu.decentnewsroom.bookshelf.ui.components.SwipeToRemove
+import kotlinx.coroutines.delay
 
-internal enum class LibrarySort(val title: String) { TITLE("Title"), AUTHOR("Author"), PROGRESS("Percentage read"), OPENED("Last opened") }
+internal enum class LibrarySort(val title: String) { INDEX("Bookshelf order"), TITLE("Title"), AUTHOR("Author"), PROGRESS("Percentage read"), OPENED("Last opened") }
 
 internal data class LibraryOptions(
     val query: String = "",
-    val sort: LibrarySort = LibrarySort.TITLE,
+    val sort: LibrarySort = LibrarySort.INDEX,
     val descending: Boolean = false,
     val authors: Set<String> = emptySet(),
     val labels: Set<String> = emptySet(),
@@ -64,13 +68,14 @@ internal data class LibraryOptions(
 ) {
     val hasFilters get() = query.isNotBlank() || authors.isNotEmpty() || labels.isNotEmpty() || hideRead
     fun clearFilters() = copy(query = "", authors = emptySet(), labels = emptySet(), hideRead = false)
+    fun selectSort(value: LibrarySort) = copy(sort = value, descending = value == LibrarySort.OPENED)
 }
 
 private class LibraryOptionsStore(context: Context) {
     private val prefs = context.getSharedPreferences("bookshelf_my_books_options", Context.MODE_PRIVATE)
     fun read() = LibraryOptions(
         query = prefs.getString("query", "").orEmpty(),
-        sort = LibrarySort.entries.firstOrNull { it.name == prefs.getString("sort", "TITLE") } ?: LibrarySort.TITLE,
+        sort = LibrarySort.entries.firstOrNull { it.name == prefs.getString("sort", null) } ?: LibrarySort.INDEX,
         descending = prefs.getBoolean("descending", false),
         authors = prefs.getStringSet("authors", emptySet()).orEmpty().toSet(),
         labels = prefs.getStringSet("labels", emptySet()).orEmpty().toSet(),
@@ -88,15 +93,18 @@ private class LibraryOptionsStore(context: Context) {
 internal fun projectMyBooks(
     books: List<BookSummary>, options: LibraryOptions, labelsByBook: Map<String, Set<String>>,
     presentations: Map<String, BookReadingPresentation>, progress: Map<String, ReadingProgress>,
+    contentMatches: Set<String> = emptySet(),
 ): List<BookSummary> {
     val query = options.query.trim()
     val filtered = books.filter { book ->
-        (query.isEmpty() || book.title.contains(query, true) || book.authors.any { it.contains(query, true) }) &&
+        (query.isEmpty() || book.title.contains(query, true) || book.authors.any { it.contains(query, true) } || book.coordinate in contentMatches) &&
             (options.authors.isEmpty() || book.authors.any { it in options.authors }) &&
             (options.labels.isEmpty() || labelsByBook[book.coordinate].orEmpty().any { it in options.labels }) &&
             (!options.hideRead || presentations[book.coordinate]?.isComplete != true)
     }
+    if (options.sort == LibrarySort.INDEX) return if (options.descending) filtered.reversed() else filtered
     fun key(book: BookSummary): Comparable<*>? = when (options.sort) {
+        LibrarySort.INDEX -> null
         LibrarySort.TITLE -> book.title.lowercase()
         LibrarySort.AUTHOR -> book.authors.firstOrNull()?.takeIf { it.isNotBlank() }?.lowercase()
         LibrarySort.PROGRESS -> presentations[book.coordinate]?.percentage
@@ -134,9 +142,22 @@ fun MyBooksScreen(
     val store = remember(context) { LibraryOptionsStore(context.applicationContext) }
     var options by remember(store) { mutableStateOf(store.read()) }
     var showMenu by rememberSaveable { mutableStateOf(false) }
+    var showAuthors by rememberSaveable { mutableStateOf(false) }
+    var pendingRemoval by remember { mutableStateOf<BookSummary?>(null) }
+    var contentMatches by remember { mutableStateOf(emptySet<String>()) }
+    var searchingContents by remember { mutableStateOf(false) }
     fun update(value: LibraryOptions) { options = value; store.write(value) }
-    val visible = remember(books, options, labelsByBook, presentations, readingProgress) {
-        projectMyBooks(books, options, labelsByBook, presentations, readingProgress)
+    LaunchedEffect(options.query, books) {
+        contentMatches = emptySet()
+        searchingContents = options.query.isNotBlank()
+        if (searchingContents) {
+            delay(250)
+            contentMatches = AppGraph.offlineBookCache.findContentMatches(books.map { it.coordinate }, options.query)
+            searchingContents = false
+        }
+    }
+    val visible = remember(books, options, labelsByBook, presentations, readingProgress, contentMatches) {
+        projectMyBooks(books, options, labelsByBook, presentations, readingProgress, contentMatches)
     }
     val groups = if (options.groupLabels) {
         val names = visible.flatMap { labelsByBook[it.coordinate].orEmpty() }.distinct().sortedBy { it.lowercase() }
@@ -153,7 +174,7 @@ fun MyBooksScreen(
             item { Text("${books.size} books saved on this device.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (books.isEmpty()) item { Text("Save books from search results. They stay on this device even without a login.") }
             else if (visible.isEmpty()) item {
-                Column { Text("No books match your filters."); TextButton(onClick = { update(options.clearFilters()) }) { Text("Clear filters") } }
+                Column { Text(if (searchingContents) "Searching saved chapter contents…" else "No books match your filters."); TextButton(onClick = { update(options.clearFilters()) }) { Text("Clear filters") } }
             }
             groups.forEachIndexed { index, (name, groupBooks) ->
                 if (options.groupLabels && groupBooks.isNotEmpty()) item(key = "group:$index:$name") {
@@ -161,7 +182,7 @@ fun MyBooksScreen(
                 }
                 items(groupBooks, key = { "saved:$index:${it.coordinate}" }) { book ->
                     val labels = labelsByBook[book.coordinate].orEmpty().sortedBy { it.lowercase() }
-                    SwipeToRemove(label = "Remove ${book.title} from My Books", onRemove = { onRemove(book) }) {
+                    SwipeToRemove(label = "Remove ${book.title} from My Books", onRemove = { pendingRemoval = book }, swipeThresholdFraction = 0.75f) {
                         BookCard(book, savedCoordinates.contains(book.coordinate), { onOpen(book) }, { onLongPress(book) }, footer = {
                             if (labels.isNotEmpty()) FlowRow(
                                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
@@ -180,14 +201,25 @@ fun MyBooksScreen(
             }
         }
     }
+    pendingRemoval?.let { book ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoval = null },
+            title = { Text("Remove from My Books?") },
+            text = { Text("Remove ${book.title} from My Books?") },
+            confirmButton = { TextButton(onClick = { pendingRemoval = null; onRemove(book) }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { pendingRemoval = null }) { Text("Cancel") } },
+        )
+    }
     if (showMenu) ModalBottomSheet(onDismissRequest = { showMenu = false }) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Filter & sort", style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(value = options.query, onValueChange = { update(options.copy(query = it)) }, label = { Text("Search title or author") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(value = options.query, onValueChange = { update(options.copy(query = it)) }, label = { Text("Search title, author or cached contents") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Text("Content search includes chapters available offline.", style = MaterialTheme.typography.bodySmall)
             Text("Sort by", style = MaterialTheme.typography.titleSmall)
             LibrarySort.entries.forEach { sort ->
-                FilterChip(selected = options.sort == sort, onClick = { update(options.copy(sort = sort)) }, label = { Text(sort.title) })
+                FilterChip(selected = options.sort == sort, onClick = { update(options.selectSort(sort)) }, label = { Text(sort.title) })
             }
+            if (options.sort == LibrarySort.OPENED) Text("Based on text reading activity; audiobook openings are not tracked here.", style = MaterialTheme.typography.bodySmall)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(checked = options.descending, onCheckedChange = { update(options.copy(descending = it)) }, modifier = Modifier.semantics { contentDescription = "Descending sort" })
                 Text("Descending", modifier = Modifier.padding(start = 12.dp))
@@ -202,8 +234,12 @@ fun MyBooksScreen(
             }
             val authors = (books.flatMap { it.authors }.filter { it.isNotBlank() } + options.authors).distinct().sortedBy { it.lowercase() }
             val labels = (labelsByBook.values.flatten() + options.labels).distinct().sortedBy { it.lowercase() }
-            if (authors.isNotEmpty()) Text("Authors", style = MaterialTheme.typography.titleSmall)
-            authors.forEach { author -> SelectionRow(author, author in options.authors) { selected -> update(options.copy(authors = if (selected) options.authors + author else options.authors - author)) } }
+            if (authors.isNotEmpty()) {
+                TextButton(onClick = { showAuthors = !showAuthors }) {
+                    Text(if (showAuthors) "Hide authors" else "Show authors (${options.authors.size} selected)")
+                }
+                if (showAuthors) authors.forEach { author -> SelectionRow(author, author in options.authors) { selected -> update(options.copy(authors = if (selected) options.authors + author else options.authors - author)) } }
+            }
             if (labels.isNotEmpty()) Text("Labels", style = MaterialTheme.typography.titleSmall)
             labels.forEach { label -> SelectionRow(label, label in options.labels) { selected -> update(options.copy(labels = if (selected) options.labels + label else options.labels - label)) } }
             TextButton(onClick = { update(options.clearFilters()) }) { Text("Clear filters") }

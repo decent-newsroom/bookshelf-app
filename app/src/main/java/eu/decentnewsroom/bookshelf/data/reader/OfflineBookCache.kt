@@ -12,6 +12,8 @@ import eu.decentnewsroom.bookshelf.domain.OutlineResolution
 import eu.decentnewsroom.bookshelf.domain.BookKinds
 import eu.decentnewsroom.bookshelf.domain.publicationOccurrenceKey
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -107,6 +109,27 @@ class OfflineBookCache private constructor(
                 file.setLastModified(System.currentTimeMillis())
             }
         }
+    }
+
+    /** Searches only available cached chapter text without changing cache eviction order. */
+    suspend fun findContentMatches(coordinates: List<String>, query: String): Set<String> = withContext(Dispatchers.IO) {
+        val needle = query.trim()
+        if (needle.isEmpty()) return@withContext emptySet()
+        val matches = mutableSetOf<String>()
+        for (coordinate in coordinates.distinct()) {
+            currentCoroutineContext().ensureActive()
+            val book = mutex.withLock {
+                val file = fileFor(coordinate)
+                if (!file.isFile || file.length() > maxSnapshotBytes) null
+                else runCatching { file.readBytes() }.getOrNull()?.let { decodeDetail(it, coordinate, maxSnapshotBytes, maxChapters) }
+            }
+            if (book?.chapters?.any { chapter ->
+                    chapter.available && (chapter.title.contains(needle, ignoreCase = true) ||
+                        chapter.summary?.contains(needle, ignoreCase = true) == true ||
+                        chapter.content?.contains(needle, ignoreCase = true) == true)
+                } == true) matches.add(coordinate)
+        }
+        matches
     }
 
     suspend fun remove(bookCoordinate: String) = withContext(Dispatchers.IO) {

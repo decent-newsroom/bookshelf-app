@@ -23,6 +23,23 @@ import java.nio.file.Files
 
 class OfflineBookCacheTest {
     @Test
+    fun contentSearchUsesAvailableCachedChapters() = runBlocking {
+        val root = Files.createTempDirectory("reader-cache-search").toFile()
+        try {
+            val cache = OfflineBookCache(root)
+            val original = bookDetail()
+            val book = original.copy(chapters = original.chapters.map { it.copy(content = "A hidden Needle in the text") })
+            cache.save(book)
+            assertEquals(setOf(book.summary.coordinate), cache.findContentMatches(listOf(book.summary.coordinate, "missing"), "needle"))
+            assertTrue(cache.findContentMatches(listOf(book.summary.coordinate), "absent phrase").isEmpty())
+            assertTrue(cache.findContentMatches(listOf(book.summary.coordinate), " ").isEmpty())
+            cache.clear()
+            assertTrue(cache.findContentMatches(listOf(book.summary.coordinate), "needle").isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+    @Test
     fun audiobookMetadataRoundTripsInDetachedAndSavedSnapshots() = runBlocking {
         val root = Files.createTempDirectory("audiobook-reader-snapshot").toFile()
         try {
