@@ -4,7 +4,7 @@ Status: Accepted; owner build and device verification pending. Extends [ADR 0098
 
 ## Decision
 
-Open imported EPUBs using Readium Kotlin Toolkit's EPUB navigator. The activity opens the app-private original, provides contents and page navigation, and stores the Readium locator on the device for resuming. Removing the imported file clears its saved locator. The navigator uses Readium's fragment factory restoration pattern.
+Open imported EPUBs using Readium Kotlin Toolkit's EPUB navigator. The activity opens the app-private original, provides contents and page navigation, and stores the Readium locator on the device for resuming. Removing the imported file clears its saved locator. The navigator uses Readium's fragment factory restoration pattern. The activity initializes the app graph before reading the theme, including when Android recreates it after process death.
 
 ## Consequences
 
