@@ -114,3 +114,6 @@ Update supersession links when revising a decision. Proposed/deferred slices are
 | [ADR 0096: Remove refresh content cap](0096-remove-refresh-content-cap.md) | Accepted; owner verification pending; extends 0079 |
 
 | [ADR 0097: Temporary reader snapshots](0097-temporary-reader-snapshots.md) | Accepted; owner verification pending; extends 0094 and 0095 |
+
+| [ADR 0098: Local EPUB import foundation](0098-local-epub-import.md) | Accepted; extended by 0099; owner verification pending |
+| [ADR 0099: Readium EPUB reader](0099-local-epub-reader.md) | Accepted; owner verification pending; extends 0098 |

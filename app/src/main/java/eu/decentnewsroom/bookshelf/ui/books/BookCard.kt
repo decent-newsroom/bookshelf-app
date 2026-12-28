@@ -25,6 +25,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import java.io.File
 import eu.decentnewsroom.bookshelf.data.mercury.TrustedCoverImagePolicy
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.data.reader.BookReadingPresentation
@@ -39,6 +40,7 @@ fun BookCard(
     supportingContent: (@Composable () -> Unit)? = null,
     trailingAction: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
+    localCoverPath: String? = null,
 ) {
     Card(
         modifier = Modifier
@@ -53,6 +55,7 @@ fun BookCard(
             statusLabel = statusLabel,
             supportingContent = supportingContent,
             trailingAction = trailingAction,
+            localCoverPath = localCoverPath,
         )
         footer?.invoke()
     }
@@ -87,12 +90,13 @@ internal fun BookCardHeader(
     statusLabel: String? = null,
     supportingContent: (@Composable () -> Unit)? = null,
     trailingAction: (@Composable () -> Unit)? = null,
+    localCoverPath: String? = null,
 ) {
     Row(
         modifier = modifier.padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BookCover(book)
+        BookCover(book, localCoverPath = localCoverPath)
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(book.type.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
@@ -131,6 +135,7 @@ fun BookCover(
     badgeBackgroundColor: Color = MaterialTheme.colorScheme.surface,
     badgeProgressColor: Color = MaterialTheme.colorScheme.primary,
     badgeCheckColor: Color = MaterialTheme.colorScheme.onPrimary,
+    localCoverPath: String? = null,
 ) {
     androidx.compose.foundation.layout.Box(
         modifier = modifier
@@ -144,7 +149,7 @@ fun BookCover(
             color = monogramColor,
             fontWeight = FontWeight.Bold,
         )
-        TrustedCoverImagePolicy.sanitize(book.coverImageUrl)?.let { coverUrl ->
+        (localCoverPath?.let(::File) ?: TrustedCoverImagePolicy.sanitize(book.coverImageUrl))?.let { coverUrl ->
             AsyncImage(
                 model = coverUrl,
                 contentDescription = "Cover art for ${book.title}",

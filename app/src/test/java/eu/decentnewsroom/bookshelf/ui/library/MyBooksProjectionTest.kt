@@ -1,6 +1,7 @@
 package eu.decentnewsroom.bookshelf.ui.library
 
 import eu.decentnewsroom.bookshelf.data.reader.BookReadingPresentation
+import eu.decentnewsroom.bookshelf.data.epub.EpubBook
 import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import org.junit.Assert.assertEquals
@@ -13,6 +14,17 @@ class MyBooksProjectionTest {
         language = null, releaseDate = null, version = null, type = "book", topics = emptyList(),
         relay = null, createdAt = 0, chapterCount = 0, chapterRefs = emptyList(),
     )
+
+    @Test fun `local epubs follow saved books in default order and participate in title sort`() {
+        val saved = listOf(book("nostr-1", "Zulu", "Alice"), book("nostr-2", "Middle", "Bob"))
+        val epubs = listOf(EpubBook("first", "Alpha", "Cora"), EpubBook("second", "Beta", "Dana"))
+        val all = mergeEpubBooks(saved, epubs)
+        assertEquals(listOf("nostr-1", "nostr-2", "local-epub:first", "local-epub:second"),
+            projectMyBooks(all, LibraryOptions(), emptyMap(), emptyMap(), emptyMap()).map { it.coordinate })
+        assertEquals(listOf("EPUB", "EPUB"), all.takeLast(2).map { it.type })
+        assertEquals(listOf("local-epub:first", "local-epub:second", "nostr-2", "nostr-1"),
+            projectMyBooks(all, LibraryOptions(sort = LibrarySort.TITLE), emptyMap(), emptyMap(), emptyMap()).map { it.coordinate })
+    }
 
     @Test fun `cached content matches participate in other filters`() {
         val books = listOf(book("a", "First", "Alice"), book("b", "Second", "Bob"))

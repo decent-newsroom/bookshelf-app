@@ -7,6 +7,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Import EPUB files into My Books with local metadata, covers and duplicate detection, and open them with Readium, contents navigation and a saved position.
 - Combine duplicate missing-section notices in the reader.
 
 ## [v0.2.9]

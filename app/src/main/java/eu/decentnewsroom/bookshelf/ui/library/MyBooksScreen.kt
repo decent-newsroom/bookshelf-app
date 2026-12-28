@@ -1,6 +1,8 @@
 package eu.decentnewsroom.bookshelf.ui.library
 
 import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,6 +49,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import eu.decentnewsroom.bookshelf.data.epub.EpubBook
+import eu.decentnewsroom.bookshelf.data.epub.EpubRepository
+import eu.decentnewsroom.bookshelf.ui.epub.EpubReaderActivity
 import eu.decentnewsroom.bookshelf.data.reader.BookReadingPresentation
 import eu.decentnewsroom.bookshelf.AppGraph
 import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
@@ -54,7 +60,9 @@ import eu.decentnewsroom.bookshelf.ui.books.BookCard
 import eu.decentnewsroom.bookshelf.ui.components.Notice
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
 import eu.decentnewsroom.bookshelf.ui.components.SwipeToRemove
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal enum class LibrarySort(val title: String) { INDEX("Bookshelf order"), TITLE("Title"), AUTHOR("Author"), PROGRESS("Percentage read"), OPENED("Last opened") }
 
@@ -129,6 +137,15 @@ internal fun projectMyBooks(
     }
 }
 
+/** Local EPUBs follow saved publications in the default bookshelf order. */
+internal fun mergeEpubBooks(books: List<BookSummary>, epubs: List<EpubBook>): List<BookSummary> =
+    books + epubs.map { epub ->
+        BookSummary(id = epub.id, coordinate = "local-epub:${epub.id}", pubkey = "", identifier = epub.id,
+            title = epub.title, summary = null, authors = listOf(epub.author), coverImageUrl = null,
+            sourceUrl = null, language = null, releaseDate = null, version = null, type = "EPUB",
+            topics = emptyList(), relay = null, createdAt = 0, chapterCount = 0, chapterRefs = emptyList())
+    }
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MyBooksScreen(
@@ -140,8 +157,29 @@ fun MyBooksScreen(
     labelsByBook: Map<String, Set<String>> = emptyMap(),
     onEditLabels: (BookSummary) -> Unit = {},
     onSyncLabels: (() -> Unit)? = null,
+    onOpenEpub: ((EpubBook) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val epubRepository = remember(context) { EpubRepository(context.applicationContext) }
+    var epubBooks by remember(epubRepository) { mutableStateOf(epubRepository.books()) }
+    var epubError by remember { mutableStateOf<String?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) scope.launch {
+            importing = true
+            epubError = null
+            var failures = 0
+            for (uri in uris) {
+                try { epubRepository.importEpub(uri) } catch (e: CancellationException) { throw e } catch (e: Exception) { failures++ }
+            }
+            epubBooks = epubRepository.books()
+            if (failures > 0) epubError = "Could not import $failures EPUB file(s)."
+            importing = false
+        }
+    }
+    val epubByCoordinate = remember(epubBooks) { epubBooks.associateBy { "local-epub:${it.id}" } }
+    val allBooks = remember(books, epubBooks) { mergeEpubBooks(books, epubBooks) }
     val store = remember(context) { LibraryOptionsStore(context.applicationContext) }
     var options by remember(store) { mutableStateOf(store.read()) }
     var showMenu by rememberSaveable { mutableStateOf(false) }
@@ -150,7 +188,7 @@ fun MyBooksScreen(
     var contentMatches by remember { mutableStateOf(emptySet<String>()) }
     var searchingContents by remember { mutableStateOf(false) }
     fun update(value: LibraryOptions) { options = value; store.write(value) }
-    LaunchedEffect(options.query, books) {
+    LaunchedEffect(options.query, allBooks) {
         contentMatches = emptySet()
         searchingContents = options.query.isNotBlank()
         if (searchingContents) {
@@ -159,8 +197,8 @@ fun MyBooksScreen(
             searchingContents = false
         }
     }
-    val visible = remember(books, options, labelsByBook, presentations, readingProgress, contentMatches, audiobookOpenedAt) {
-        projectMyBooks(books, options, labelsByBook, presentations, readingProgress, contentMatches, audiobookOpenedAt)
+    val visible = remember(allBooks, options, labelsByBook, presentations, readingProgress, contentMatches, audiobookOpenedAt) {
+        projectMyBooks(allBooks, options, labelsByBook, presentations, readingProgress, contentMatches, audiobookOpenedAt)
     }
     val groups = if (options.groupLabels) {
         val names = visible.flatMap { labelsByBook[it.coordinate].orEmpty() }.distinct().sortedBy { it.lowercase() }
@@ -173,9 +211,11 @@ fun MyBooksScreen(
             item {
                 Text("My Books", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 error?.let { Notice(it) }
+                epubError?.let { Notice(it) }
+                TextButton(onClick = { picker.launch(arrayOf("application/epub+zip")) }, enabled = !importing) { Text(if (importing) "Importing EPUB…" else "Import EPUB") }
             }
-            item { Text("${books.size} books saved on this device.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (books.isEmpty()) item { Text("Save books from search results. They stay on this device even without a login.") }
+            item { Text("${allBooks.size} books saved on this device.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (allBooks.isEmpty()) item { Text("Save books from search results or import an EPUB. They stay on this device even without a login.") }
             else if (visible.isEmpty()) item {
                 Column { Text(if (searchingContents) "Searching saved chapter contents…" else "No books match your filters."); TextButton(onClick = { update(options.clearFilters()) }) { Text("Clear filters") } }
             }
@@ -184,9 +224,10 @@ fun MyBooksScreen(
                     Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
                 items(groupBooks, key = { "saved:$index:${it.coordinate}" }) { book ->
+                    val epub = epubByCoordinate[book.coordinate]
                     val labels = labelsByBook[book.coordinate].orEmpty().sortedBy { it.lowercase() }
                     SwipeToRemove(label = "Remove ${book.title} from My Books", onRemove = { pendingRemoval = book }, swipeThresholdFraction = 0.75f) {
-                        BookCard(book, savedCoordinates.contains(book.coordinate), { onOpen(book) }, { onLongPress(book) }, footer = {
+                        BookCard(book, epub != null || savedCoordinates.contains(book.coordinate), { if (epub != null) { if (onOpenEpub != null) onOpenEpub(epub) else context.startActivity(EpubReaderActivity.intent(context, epub.id)) } else onOpen(book) }, { if (epub == null) onLongPress(book) }, statusLabel = if (epub != null) "Local copy" else null, localCoverPath = epub?.coverPath, footer = {
                             if (labels.isNotEmpty()) FlowRow(
                                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -208,8 +249,8 @@ fun MyBooksScreen(
         AlertDialog(
             onDismissRequest = { pendingRemoval = null },
             title = { Text("Remove from My Books?") },
-            text = { Text("Remove ${book.title} from My Books?") },
-            confirmButton = { TextButton(onClick = { pendingRemoval = null; onRemove(book) }) { Text("Remove") } },
+            text = { Text(if (book.coordinate in epubByCoordinate) "Remove ${book.title} and delete its local EPUB file?" else "Remove ${book.title} from My Books?") },
+            confirmButton = { TextButton(onClick = { pendingRemoval = null; val epub = epubByCoordinate[book.coordinate]; if (epub != null) { epubRepository.remove(epub.id); epubBooks = epubRepository.books() } else onRemove(book) }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { pendingRemoval = null }) { Text("Cancel") } },
         )
     }
@@ -235,7 +276,7 @@ fun MyBooksScreen(
                 Switch(checked = options.groupLabels, onCheckedChange = { update(options.copy(groupLabels = it)) }, modifier = Modifier.semantics { contentDescription = "Group by label" })
                 Text("Group by label", modifier = Modifier.padding(start = 12.dp))
             }
-            val authors = (books.flatMap { it.authors }.filter { it.isNotBlank() } + options.authors).distinct().sortedBy { it.lowercase() }
+            val authors = (allBooks.flatMap { it.authors }.filter { it.isNotBlank() } + options.authors).distinct().sortedBy { it.lowercase() }
             val labels = (labelsByBook.values.flatten() + options.labels).distinct().sortedBy { it.lowercase() }
             if (authors.isNotEmpty()) {
                 SecondaryButton(onClick = { showAuthors = !showAuthors }) {

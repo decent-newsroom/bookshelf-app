@@ -13,6 +13,7 @@ Bookshelf is a native Kotlin/Jetpack Compose Android app. `AppGraph` owns proces
 | `data/mercury` | REST access, publication mapping, chapter-source settings/retrieval |
 | `data/rendering` | AsciiDoc rendering and HTML cache |
 | `data/bookshelf` | Device-local saved books and kind-30045 directory rules |
+| `data/epub` | Device-local EPUB import, validation, metadata and original files |
 | `data/reader` | Reader preferences and device-local resume/presentation |
 | `data/audiobook` | Download catalog, audio cache, and audiobook network policy |
 | `playback` | Android media session, audiobook queue, and device-local listening bookmarks |
@@ -22,6 +23,12 @@ Bookshelf is a native Kotlin/Jetpack Compose Android app. `AppGraph` owns proces
 | `ui` | Compose shell and bounded feature screens; `ui/shell` owns Android signer/share/clipboard effects |
 
 Shared controls and contextual tooltips live in `ui/components` and `ui/onboarding`. Settings and tutorials have dedicated UI packages.
+
+## Local EPUB imports
+
+My Books can import multiple EPUB files through the Android document picker without an account. `EpubRepository` copies each original into `filesDir/bookshelf/epubs`, identifies exact duplicate files by SHA-256, validates bounded archive contents and stores metadata and a local cover separately. Imports reject unsafe archive paths, excessive expansion and unsupported encryption. EPUB cards follow saved Nostr books in the default bookshelf order and show an EPUB label. Removing one deletes its local file and metadata after confirmation. No EPUB content or local path is published to Nostr.
+
+Opening an EPUB card launches Readium's EPUB navigator on the app-private file, with contents navigation and a locally persisted Readium locator. Removing the EPUB also clears its saved position. Publisher-script controls are deferred, and remote-resource blocking is not yet enforced; an EPUB may therefore execute scripts or request remote resources. Readium integration requires owner build and device verification. Annotations, external identity and social features remain planned. See [ADR 0098](decisions/0098-local-epub-import.md) and [ADR 0099](decisions/0099-local-epub-reader.md).
 
 The app shell and reader menu share four icon destinations with accessible names: Home, My Books, Audiobooks, and Settings. System Back from a player or loading screen opened from Audiobooks returns to that tab. Back from top-level destinations, search, and other reader openings returns to Home. Returning Home clears transient navigation and cancels book opening; request guards prevent dismissed work from reopening a reader. The app shell retains Home's list position across reader visits.
 

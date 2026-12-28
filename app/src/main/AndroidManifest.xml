@@ -26,6 +26,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.Bookshelf">
+        <activity android:name=".ui.epub.EpubReaderActivity" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:launchMode="singleTop"
