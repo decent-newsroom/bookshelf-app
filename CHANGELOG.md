@@ -7,6 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Use the saved reader font size and line height in reflowable EPUBs.
+- Give EPUB pages the same top and bottom spacing as the regular reader.
 - Group My Books filter, search and EPUB import actions in an expandable menu, and place Clear filters at the top of the filter sheet.
 - Mark a book as read from its book menu.
 - Tap an EPUB page to hide or show both reader controls without changing the page layout.

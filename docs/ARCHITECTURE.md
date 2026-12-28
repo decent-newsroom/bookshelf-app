@@ -28,7 +28,7 @@ Shared controls and contextual tooltips live in `ui/components` and `ui/onboardi
 
 My Books can import multiple EPUB files through the Android document picker without an account. `EpubRepository` copies each original into `filesDir/bookshelf/epubs`, identifies exact duplicate files by SHA-256, validates bounded archive contents and stores metadata and a local cover separately. Imports reject unsafe archive paths, excessive expansion and unsupported encryption. EPUB cards follow saved Nostr books in the default bookshelf order and show an EPUB label. Removing one deletes its local file and metadata after confirmation. No EPUB content or local path is published to Nostr.
 
-Opening an EPUB card launches Readium's EPUB navigator on the app-private file. The reader initializes the app graph when recreated and applies the saved theme to the controls and Readium page colors. Readium locators persist locally. Removing the EPUB also clears its saved position.
+Opening an EPUB card launches Readium's EPUB navigator on the app-private file. The reader initializes the app graph when recreated and applies the saved theme to the controls and Readium page colors. Reflowable books use the saved reader font size and line height at open. Readium requires disabling publisher styles for custom line spacing. Fixed-layout books keep their original typography. Readium locators persist locally. Removing the EPUB also clears its saved position.
 
 The EPUB controls overlay the navigator so hiding and showing them leaves pagination unchanged. Both bars start visible and toggle together on unhandled page taps from Readium. The Contents sheet handles its own dismissal.
 

@@ -18,7 +18,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.FileUpload
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AlertDialog
@@ -30,6 +34,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -252,11 +258,32 @@ fun MyBooksScreen(
                     Icon(Icons.Outlined.MoreVert, contentDescription = if (options.hasFilters) "My Books actions, filters active" else "My Books actions")
                 }
             }
-            DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
-                DropdownMenuItem(text = { Text("Filter & sort") }, onClick = { showActions = false; showMenu = true })
-                DropdownMenuItem(text = { Text("Search") }, onClick = { showActions = false; showSearch = true })
+            DropdownMenu(
+                expanded = showActions,
+                onDismissRequest = { showActions = false },
+                shape = MaterialTheme.shapes.medium,
+                containerColor = MaterialTheme.colorScheme.surface,
+            ) {
+                val actionColors = MenuDefaults.itemColors(
+                    textColor = MaterialTheme.colorScheme.onSurface,
+                    leadingIconColor = MaterialTheme.colorScheme.primary,
+                )
+                DropdownMenuItem(
+                    text = { Text("Filter & sort") },
+                    leadingIcon = { Icon(Icons.Outlined.FilterList, contentDescription = null) },
+                    colors = actionColors,
+                    onClick = { showActions = false; showMenu = true },
+                )
+                DropdownMenuItem(
+                    text = { Text("Search") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    colors = actionColors,
+                    onClick = { showActions = false; showSearch = true },
+                )
                 DropdownMenuItem(
                     text = { Text(if (importing) "Importing EPUB…" else "Import EPUB") },
+                    leadingIcon = { Icon(Icons.Outlined.FileUpload, contentDescription = null) },
+                    colors = actionColors,
                     enabled = !importing,
                     onClick = { showActions = false; picker.launch(arrayOf("application/epub+zip")) },
                 )
@@ -275,7 +302,20 @@ fun MyBooksScreen(
     if (showSearch) ModalBottomSheet(onDismissRequest = { showSearch = false }) {
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Search My Books", style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(value = options.query, onValueChange = { update(options.copy(query = it)) }, label = { Text("Search title, author or cached contents") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(
+                value = options.query,
+                onValueChange = { update(options.copy(query = it)) },
+                label = { Text("Search title, author or cached contents") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                trailingIcon = {
+                    if (options.query.isNotEmpty()) {
+                        IconButton(onClick = { update(options.copy(query = "")) }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+            )
             Text("Content search includes chapters available offline.", style = MaterialTheme.typography.bodySmall)
         }
     }

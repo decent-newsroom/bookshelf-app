@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.unit.Density
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentActivity
@@ -35,19 +36,20 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
-import org.readium.r2.navigator.epub.EpubPreferences
 import org.readium.r2.navigator.input.InputListener
 import org.readium.r2.navigator.input.TapEvent
 import org.readium.r2.navigator.preferences.Color as ReadiumColor
 import org.readium.r2.navigator.preferences.Theme as ReadiumTheme
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.publication.presentation.presentation
 import org.readium.r2.shared.util.asset.AssetRetriever
 import org.readium.r2.shared.util.http.DefaultHttpClient
 import org.readium.r2.shared.util.getOrElse
 import org.readium.r2.shared.util.toUrl
 import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.parser.DefaultPublicationParser
+import kotlin.math.roundToInt
 
 /** Hosts Readium's EPUB navigator. The imported archive remains in app-private storage. */
 class EpubReaderActivity : FragmentActivity() {
@@ -86,7 +88,8 @@ class EpubReaderActivity : FragmentActivity() {
         val book = repository.books().firstOrNull { it.id == bookId }
         if (book == null) { finish(); return }
         val file = repository.file(book)
-        val readerTheme = AppGraph.readerSettings.readerPreferences.value.theme
+        val readerPreferences = AppGraph.readerSettings.readerPreferences.value
+        val readerTheme = readerPreferences.theme
         val colors = readerTheme.readerColors
         val root = FrameLayout(this).apply {
             setBackgroundColor(colors.background.toArgb())
@@ -154,8 +157,12 @@ class EpubReaderActivity : FragmentActivity() {
                 )
             }
         }
-        // Keep the navigator's viewport stable so toggling the bars never repaginates the book.
-        root.addView(container, FrameLayout.LayoutParams(-1, -1))
+        // Match the regular reader's 18 dp vertical padding independently of the overlay controls.
+        val pageMargin = (18 * resources.displayMetrics.density).roundToInt()
+        root.addView(container, FrameLayout.LayoutParams(-1, -1).apply {
+            topMargin = pageMargin
+            bottomMargin = pageMargin
+        })
         root.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         root.addView(footer, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(root)
@@ -179,7 +186,10 @@ class EpubReaderActivity : FragmentActivity() {
                 }
                 val factory = EpubNavigatorFactory(opened).createFragmentFactory(
                     initialLocator = saved,
-                    initialPreferences = EpubPreferences(
+                    initialPreferences = readerPreferences.epubTypography(
+                        density = Density(this@EpubReaderActivity),
+                        layout = opened.metadata.presentation.layout,
+                    ).copy(
                         theme = when (readerTheme) {
                             ReaderTheme.Paper -> ReadiumTheme.LIGHT
                             ReaderTheme.Sepia -> ReadiumTheme.SEPIA
