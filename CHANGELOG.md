@@ -7,20 +7,18 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.2.7]
+
 - Enlarge the existing launcher book within the adaptive icon foreground.
 - Mention that a book’s naddr can be pasted into the search bar in the Search tutorial.
 - Add a link to the Bookshelf chat room on the About page.
 - Import public read marks from the signed-in account into finished history and My Books, even when new local finish marks remain private.
 - Import personal labels and deletion requests published by the signed-in account on other devices, retaining offline edits when relay reads are incomplete.
 - Choose whether Home shows default shelves or loads community shelves, and control whether book and chapter relay hints are followed.
-
 - Publish personal book labels through an account-specific privacy setting, with signed Nostr events and durable relay retries.
 - Search and sort My Books, filter by author or personal labels, hide read books, and group saved books into label booklists.
-
 - Open community bookshelves to browse their complete book lists, with incremental loading and retry for unavailable books.
-
 - Discover recent community bookshelves on Home, with links to their books.
-
 - Replace audiobook download trash buttons with a swipe-left removal gesture and confirmation.
 - Swipe left on a My Books card to remove it, revealing a trash icon on a red background.
 - Keep division information from overlapping the reading progress heading, and allow it to wrap within the card.
