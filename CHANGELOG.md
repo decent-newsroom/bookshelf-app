@@ -7,7 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-- Restyle the EPUB reader controls to match the app and make navigation easier to use.
+- Match EPUB pages and controls to Paper, Sepia and Night, show the current section and book progress, and browse nested sections in a collapsible Contents sheet.
+- Recover missing EPUB contents from navigation files, chapter headings and document titles, including for previously imported books.
 - Show the book title above Contents and Highlights in the reader controls.
 - Import EPUB files into My Books with local metadata, covers and duplicate detection, and open them with Readium, contents navigation and a saved position.
 - Combine duplicate missing-section notices in the reader.
