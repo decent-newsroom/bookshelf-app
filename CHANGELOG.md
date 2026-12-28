@@ -7,6 +7,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Arrange label choices in wrapping rows in the label editor.
+- Save a typed personal label directly from the keyboard or Add label action.
+- Show personal labels inside My Books cards.
+- Use a filter icon for the My Books filter and sort button.
+- Remove the redundant label editing button beneath My Books cards.
+
 ## [v0.2.7]
 
 - Enlarge the existing launcher book within the adaptive icon foreground.

@@ -15,11 +15,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -155,21 +160,24 @@ fun MyBooksScreen(
                     Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
                 items(groupBooks, key = { "saved:$index:${it.coordinate}" }) { book ->
-                    Column {
-                        SwipeToRemove(label = "Remove ${book.title} from My Books", onRemove = { onRemove(book) }) {
-                            BookCard(book, savedCoordinates.contains(book.coordinate), { onOpen(book) }, { onLongPress(book) })
-                        }
-                        val labels = labelsByBook[book.coordinate].orEmpty().sortedBy { it.lowercase() }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            labels.forEach { label -> AssistChip(onClick = { onEditLabels(book) }, label = { Text(label) }, modifier = Modifier.semantics { contentDescription = "$label, edit labels for ${book.title}" }) }
-                            TextButton(onClick = { onEditLabels(book) }, modifier = Modifier.semantics { contentDescription = "Edit labels for ${book.title}" }) { Text(if (labels.isEmpty()) "Add labels" else "Edit labels") }
-                        }
+                    val labels = labelsByBook[book.coordinate].orEmpty().sortedBy { it.lowercase() }
+                    SwipeToRemove(label = "Remove ${book.title} from My Books", onRemove = { onRemove(book) }) {
+                        BookCard(book, savedCoordinates.contains(book.coordinate), { onOpen(book) }, { onLongPress(book) }, footer = {
+                            if (labels.isNotEmpty()) FlowRow(
+                                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                labels.forEach { label -> AssistChip(onClick = { onEditLabels(book) }, label = { Text(label) }, modifier = Modifier.semantics { contentDescription = "$label, edit labels for ${book.title}" }) }
+                            }
+                        })
                     }
                 }
             }
         }
-        ExtendedFloatingActionButton(onClick = { showMenu = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
-            Text(if (options.hasFilters) "Filter & sort •" else "Filter & sort")
+        FloatingActionButton(onClick = { showMenu = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
+            BadgedBox(badge = { if (options.hasFilters) Badge() }) {
+                Icon(Icons.Outlined.FilterList, contentDescription = if (options.hasFilters) "Filter and sort, filters active" else "Filter and sort")
+            }
         }
     }
     if (showMenu) ModalBottomSheet(onDismissRequest = { showMenu = false }) {
