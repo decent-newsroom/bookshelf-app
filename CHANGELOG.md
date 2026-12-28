@@ -7,6 +7,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Enlarge the existing launcher book within the adaptive icon foreground.
 - Mention that a book’s naddr can be pasted into the search bar in the Search tutorial.
 - Add a link to the Bookshelf chat room on the About page.
 - Import public read marks from the signed-in account into finished history and My Books, even when new local finish marks remain private.
