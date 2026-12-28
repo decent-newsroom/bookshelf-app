@@ -64,6 +64,15 @@ class ChapterSourcesTest {
     }
 
     @Test
+    fun sourceRelayIsIncludedAtTheLimitOnlyWhenHintsAreEnabled() {
+        val configured = (1..8).map { "wss://relay$it.example" }
+        val enabled = ChapterRelayUrls.mergeWithHints(configured, listOf("wss://chapter.example"), sourceRelay = "wss://source.example")
+        assertEquals(8, enabled.size)
+        assertTrue("wss://source.example" in enabled)
+        assertEquals(configured, ChapterRelayUrls.mergeWithHints(configured, emptyList(), followHints = false, sourceRelay = "wss://source.example"))
+    }
+
+    @Test
     fun emptyConfiguredRelayListUsesDefaultsBeforeAddingHints() {
         assertEquals(
             ChapterRelayUrls.DEFAULTS + "wss://hint.example",

@@ -98,9 +98,19 @@ Two existing records share number 0015. Their descriptive filenames remain stabl
 | [ADR 0089: Audiobook opening timestamps](0089-audiobook-opened-timestamps.md) | Accepted; owner verification pending |
 | [ADR 0090: Exclude personal directories from community shelves](0090-community-shelf-personal-directories.md) | Accepted; owner verification pending |
 | [ADR 0091: Resolve community shelf author profiles](0091-community-shelf-author-profiles.md) | Accepted; owner verification pending |
+| [ADR 0092: Retry community books on their hinted relay](0092-community-shelf-hinted-retry.md) | Accepted; owner verification pending |
+| [ADR 0093: Carry community source relays into chapter loading](0093-community-source-chapter-relay.md) | Accepted; owner verification pending |
 
 | [ADR 0083: Open complete community bookshelves](0083-open-community-bookshelves.md) | Accepted; extends 0082 |
 
 | [ADR 0084: Discovery and relay hint preferences](0084-discovery-and-relay-hint-preferences.md) | Accepted; extends 0082/0083 |
 
 Update supersession links when revising a decision. Proposed/deferred slices are not implementation claims, and acceptance checklists are not evidence that runtime verification passed.
+
+| [ADR 0094: Background reader loading](0094-background-reader-loading.md) | Accepted; owner verification pending; extends 0078 |
+
+| [ADR 0095: Configurable offline reading storage](0095-configurable-offline-storage.md) | Accepted; owner verification pending; extends 0094 |
+
+| [ADR 0096: Remove refresh content cap](0096-remove-refresh-content-cap.md) | Accepted; owner verification pending; extends 0079 |
+
+| [ADR 0097: Temporary reader snapshots](0097-temporary-reader-snapshots.md) | Accepted; owner verification pending; extends 0094 and 0095 |

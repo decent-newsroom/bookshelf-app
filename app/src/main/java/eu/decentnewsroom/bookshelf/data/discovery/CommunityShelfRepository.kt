@@ -3,6 +3,7 @@ package eu.decentnewsroom.bookshelf.data.discovery
 import eu.decentnewsroom.bookshelf.data.bookshelf.BookshelfDirectoryRules
 import eu.decentnewsroom.bookshelf.data.mercury.MercuryBookRepository
 import eu.decentnewsroom.bookshelf.data.nostr.NostrRelayClient
+import eu.decentnewsroom.bookshelf.data.nostr.normalizeSecureRelayUrl
 import eu.decentnewsroom.bookshelf.domain.NostrEvent
 import eu.decentnewsroom.bookshelf.domain.BookReference
 import eu.decentnewsroom.bookshelf.domain.BookSummary
@@ -33,9 +34,20 @@ class CommunityShelfRepository(
                     ?: reference.eventId?.let { relay.fetchPublicationEventsByIds(listOf(it), listOf(hint)) }
                     ?: emptyList()
                 results += events.mapNotNull(books::mapIndexEvent).filter { matchesReference(reference, it) }
+                    .map { it.copy(discoveryRelayHint = normalizeSecureRelayUrl(hint)) }
             } catch (failure: CancellationException) { throw failure } catch (_: Exception) { }
         }
         return results
+    }
+
+    suspend fun loadFromHint(reference: BookReference): BookSummary? {
+        if (!followRelayHints()) return null
+        val hint = normalizeSecureRelayUrl(reference.relay) ?: return null
+        val events = reference.coordinate?.let { relay.fetchPublicationIndexes(listOf(it), listOf(hint), onlyHintedRelays = true) }
+            ?: reference.eventId?.let { relay.fetchPublicationEventsByIds(listOf(it), listOf(hint), onlyHintedRelays = true) }
+            ?: return null
+        return events.mapNotNull(books::mapIndexEvent).firstOrNull { matchesReference(reference, it) }
+            ?.copy(discoveryRelayHint = hint)
     }
     suspend fun load(): List<CommunityShelf> {
         val events = latestCommunityDirectories(relay.fetchCommunityDirectories())

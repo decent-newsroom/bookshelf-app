@@ -43,6 +43,8 @@ data class BookSummary(
     val structureFingerprint: String? = null,
     val audioDurationSeconds: Long? = null,
     val labelsByNamespace: Map<String, List<String>> = emptyMap(),
+    /** Secure relay used to resolve this index from a community shelf reference. */
+    val discoveryRelayHint: String? = null,
 ) {
     val isAudiobook: Boolean get() = type.equals(AUDIOBOOK_TYPE, ignoreCase = true)
     val canOpen: Boolean get() = childRefs.isNotEmpty() || chapterRefs.isNotEmpty()

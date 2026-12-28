@@ -326,8 +326,9 @@ class NostrRelayClient(
     suspend fun fetchPublicationIndexes(
         coordinates: List<String>,
         relayHints: List<String> = emptyList(),
+        onlyHintedRelays: Boolean = false,
     ): List<NostrEvent> {
-        val relaySet = readRelays().apply {
+        val relaySet = (if (onlyHintedRelays) linkedSetOf() else readRelays()).apply {
             relayHints.mapNotNull(::normalizeSecureRelayUrl).mapNotNull(RelayUrlNormalizer::normalizeOrNull).forEach(::add)
         }.take(MAX_PUBLICATION_LOOKUP_RELAYS).toCollection(LinkedHashSet())
         return coordinates.mapNotNull(::parsePublicationCoordinate).distinct().mapNotNull { coordinate ->
@@ -353,10 +354,10 @@ class NostrRelayClient(
     }
 
     /** Resolves exact publication event IDs, optionally using secure relay hints. */
-    suspend fun fetchPublicationEventsByIds(ids: List<String>, relayHints: List<String> = emptyList()): List<NostrEvent> {
+    suspend fun fetchPublicationEventsByIds(ids: List<String>, relayHints: List<String> = emptyList(), onlyHintedRelays: Boolean = false): List<NostrEvent> {
         val validIds = ids.filter { it.matches(Regex("^[a-fA-F0-9]{64}$")) }.map { it.lowercase() }.distinct()
         if (validIds.isEmpty()) return emptyList()
-        val relays = readRelays().apply {
+        val relays = (if (onlyHintedRelays) linkedSetOf() else readRelays()).apply {
             relayHints.mapNotNull(::normalizeSecureRelayUrl).mapNotNull(RelayUrlNormalizer::normalizeOrNull).forEach(::add)
         }.take(MAX_PUBLICATION_LOOKUP_RELAYS).toCollection(LinkedHashSet())
         return fetchAll(Filter(kinds = listOf(BookKinds.PUBLICATION_INDEX), ids = validIds), relays) { event ->
@@ -775,7 +776,7 @@ internal fun relayListFromVerifiedEvent(event: NostrEvent): UserRelayList {
 }
 
 /** Avoid handing cleartext relay URLs to Quartz, which deliberately rejects them. */
-private fun normalizeSecureRelayUrl(rawUrl: String?): String? {
+internal fun normalizeSecureRelayUrl(rawUrl: String?): String? {
     val trimmed = rawUrl?.trim().orEmpty()
     if (!trimmed.startsWith("wss://", ignoreCase = true)) return null
     val canonicalScheme = "wss://" + trimmed.substring("wss://".length)

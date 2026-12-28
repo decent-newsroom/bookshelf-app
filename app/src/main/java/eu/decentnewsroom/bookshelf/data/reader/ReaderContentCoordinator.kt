@@ -18,15 +18,17 @@ class ReaderContentCoordinator(
     private val chapterHtmlCache: ChapterHtmlCache,
     private val isInternetAvailable: () -> Boolean,
 ) {
-    /** Return the saved snapshot without waiting for network or rendering work. */
+    /** Return a retained snapshot without waiting for network or rendering work. */
+    @Suppress("UNUSED_PARAMETER")
     suspend fun cached(book: BookSummary, isSaved: Boolean): BookDetail? =
-        if (isSaved) offlineBookCache.load(book.coordinate) else null
+        offlineBookCache.load(book.coordinate)
 
     /** Refresh a displayed snapshot without writing over concurrent reader downloads. */
     suspend fun refreshOpened(cached: BookDetail, book: BookSummary): BookDetail {
         check(isInternetAvailable())
         val baseline = listOf(cached.summary, book)
             .maxWith(compareBy<BookSummary> { it.createdAt }.thenBy { it.id })
+            .copy(discoveryRelayHint = book.discoveryRelayHint ?: cached.summary.discoveryRelayHint)
         val remote = repository.openLatestBook(baseline)
         val previous = cached.chapters.associateBy { it.reference.coordinate }
         val chapters = remote.chapters.map { chapter ->
@@ -41,21 +43,22 @@ class ReaderContentCoordinator(
         return prepareForDisplay(mergeReaderSnapshots(cached, remote.copy(chapters = chapters)))
     }
 
+    @Suppress("UNUSED_PARAMETER")
     suspend fun open(book: BookSummary, isSaved: Boolean): BookDetail {
-        val cached = if (isSaved) offlineBookCache.load(book.coordinate) else null
+        val cached = offlineBookCache.load(book.coordinate)
         if (!isInternetAvailable()) {
             val saved = cached ?: throw OfflineBookUnavailableException
             return if (saved.summary.isAudiobook) saved else chapterHtmlCache.renderNormalizedBlocks(saved)
         }
         val remote = try {
-            repository.openBook(book)
+            repository.openBook(book.copy(discoveryRelayHint = book.discoveryRelayHint ?: cached?.summary?.discoveryRelayHint))
         } catch (exception: CancellationException) {
             throw exception
         } catch (exception: Exception) {
             cached ?: throw exception
         }
         val detail = prepareForDisplay(mergeReaderSnapshots(cached, remote))
-        if (isSaved) saveSnapshot(detail)
+        saveSnapshot(detail)
         return detail
     }
 
@@ -130,6 +133,7 @@ class ReaderContentCoordinator(
         if (!isInternetAvailable()) throw IllegalStateException("Connect to the internet to refresh this book.")
         val baseline = listOfNotNull(book, cached?.summary)
             .maxWith(compareBy<BookSummary> { it.createdAt }.thenBy { it.id })
+            .copy(discoveryRelayHint = book.discoveryRelayHint ?: cached?.summary?.discoveryRelayHint)
         val remote = repository.refreshBook(baseline)
         check(remote.summary.sectionStreamKnown && !remote.truncated && remote.missingChapterCount == 0) {
             "The full updated book could not be downloaded. Your existing copy has been kept."

@@ -26,6 +26,8 @@ import java.util.UUID
 
 interface ChapterEventSource {
     suspend fun fetchChapters(references: List<ChapterReference>): List<NostrEvent>
+    suspend fun fetchChaptersWithSourceRelay(references: List<ChapterReference>, sourceRelay: String?): List<NostrEvent> =
+        fetchChapters(references)
 }
 
 /** Quartz-backed chapter relay source with one shared relay pool for active subscriptions. */
@@ -40,6 +42,10 @@ class PersistentNostrChapterSource(
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
     override suspend fun fetchChapters(references: List<ChapterReference>): List<NostrEvent> {
+        return fetchChaptersWithSourceRelay(references, null)
+    }
+
+    override suspend fun fetchChaptersWithSourceRelay(references: List<ChapterReference>, sourceRelay: String?): List<NostrEvent> {
         val normalizedReferences = references.distinctBy(ChapterReference::coordinate)
         if (normalizedReferences.isEmpty()) return emptyList()
 
@@ -47,6 +53,7 @@ class PersistentNostrChapterSource(
             defaultRelayUrls = relayUrls(),
             relayHints = normalizedReferences.map(ChapterReference::relay),
             followHints = followRelayHints(),
+            sourceRelay = sourceRelay,
         ).mapNotNull(RelayUrlNormalizer::normalizeOrNull).toCollection(LinkedHashSet())
         if (relays.isEmpty()) return emptyList()
 

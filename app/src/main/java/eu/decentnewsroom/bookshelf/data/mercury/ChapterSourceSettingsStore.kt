@@ -64,10 +64,15 @@ object ChapterRelayUrls {
      * Hints are untrusted, so malformed entries are ignored and they can never
      * increase a fetch beyond the normal relay connection limit.
      */
-    fun mergeWithHints(defaultRelayUrls: Iterable<String>, relayHints: Iterable<String?>, followHints: Boolean = true): List<String> {
+    fun mergeWithHints(defaultRelayUrls: Iterable<String>, relayHints: Iterable<String?>, followHints: Boolean = true, sourceRelay: String? = null): List<String> {
         val configuredRelays = normalize(defaultRelayUrls)
         val merged = (configuredRelays.ifEmpty { DEFAULTS }).toCollection(linkedSetOf())
         if (!followHints) return merged.toList()
+        val source = sourceRelay?.let { runCatching { normalizeRelayUrl(it.trim()) }.getOrNull() }
+        if (source != null && source !in merged) {
+            if (merged.size >= MAX_RELAY_COUNT) merged.remove(merged.last())
+            merged += source
+        }
         relayHints.forEach { hint ->
             val relayUrl =
                 hint?.let { runCatching { normalizeRelayUrl(it.trim()) }.getOrNull() }

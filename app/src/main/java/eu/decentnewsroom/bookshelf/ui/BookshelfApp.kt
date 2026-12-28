@@ -363,6 +363,9 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             onRetry = viewModel::retryCommunityShelf,
                             onOpen = viewModel::openBook,
                             onLongPress = viewModel::showBookActions,
+                            followRelayHints = state.discoverySettings.followRelayHints,
+                            hintMessage = state.communityHintMessage,
+                            onLoadFromHint = viewModel::loadCommunityBookFromHint,
                         )
 
                         state.tab == BookshelfTab.Home -> HomeScreen(
@@ -441,6 +444,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                                     removeLocalRelay = settingsViewModel::removeLocalRelay,
                                     clearSelectedCaches = settingsViewModel::clearSelectedCaches,
                                     refreshStorage = settingsViewModel::refreshStats,
+                                    setOfflineBookAllowanceMb = settingsViewModel::setOfflineBookAllowanceMb,
                                     clearPending = settingsViewModel::clearPendingPublications,
                                     setReadingPrivacy = settingsViewModel::setReadingPrivacy,
                                     setPublishLabels = settingsViewModel::setPublishLabels,
