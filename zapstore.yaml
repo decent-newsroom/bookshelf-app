@@ -16,6 +16,12 @@ description: |
     in the background, and Bookshelf remembers your listening position.
   - Highlight passages and connect a Nostr signer to publish ratings and reviews.
 icon: ./app/src/main/ic_launcher-playstore.png
+images:
+  - ./screenshots/01-bookshelf.png
+  - ./screenshots/02-audiobook.png
+  - ./screenshots/03-reader.png
+  - ./screenshots/04-reading-progress.png
+  - ./screenshots/05-book-actions.png
 tags:
   - books
   - reading

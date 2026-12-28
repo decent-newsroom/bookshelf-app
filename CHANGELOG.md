@@ -7,6 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Add screenshots to the Zapstore listing.
+
 ## [v0.2.8]
 
 - Exclude personal My Books directories from community bookshelf discovery.
