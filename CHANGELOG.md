@@ -7,6 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Restyle the EPUB reader controls to match the app and make navigation easier to use.
+- Show the book title above Contents and Highlights in the reader controls.
 - Import EPUB files into My Books with local metadata, covers and duplicate detection, and open them with Readium, contents navigation and a saved position.
 - Combine duplicate missing-section notices in the reader.
 

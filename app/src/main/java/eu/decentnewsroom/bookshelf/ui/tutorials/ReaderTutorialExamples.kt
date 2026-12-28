@@ -49,7 +49,7 @@ internal fun ReaderTutorialExample(example: TutorialExample) {
                 ReaderNavigationCard(colors, {}, {}, settingsAction = { ReaderDisplaySettingsAction {} }) {
                     ReaderSaveAction(false, {})
                 }
-                ReaderChapterActionsCard(colors, {}, onShowHighlights = {})
+                ReaderChapterActionsCard(book.title, colors, {}, onShowHighlights = {})
                 TutorialContents()
             }
             TutorialExample.ReadingComfort -> {

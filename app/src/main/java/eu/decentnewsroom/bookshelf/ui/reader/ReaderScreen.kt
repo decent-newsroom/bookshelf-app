@@ -465,6 +465,7 @@ internal fun ReaderScreen(
             )
             ReaderControlsMenu(
                 isSaved = isSaved,
+                bookTitle = detail.summary.title,
                 colors = colors,
                 onBack = onBack,
                 onToggleSaved = onToggleSaved,

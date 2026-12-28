@@ -45,13 +45,14 @@ import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 @Composable
 internal fun ReaderControlsMenu(
     isSaved: Boolean,
+    bookTitle: String,
     colors: ReaderColors, onBack: () -> Unit, onToggleSaved: () -> Unit, onBookActions: () -> Unit,
     onShowContents: () -> Unit, onShowSettings: () -> Unit, onShowHighlights: () -> Unit,
     progressControls: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth().padding(12.dp).verticalScroll(rememberScrollState())) {
-        ReaderControlCards(colors, onBack, onBookActions, onShowContents, onShowSettings, onShowHighlights, progressControls) {
+        ReaderControlCards(bookTitle, colors, onBack, onBookActions, onShowContents, onShowSettings, onShowHighlights, progressControls) {
             ReaderSaveAction(isSaved, onToggleSaved)
         }
     }
@@ -59,6 +60,7 @@ internal fun ReaderControlsMenu(
 
 @Composable
 private fun ReaderControlCards(
+    bookTitle: String,
     colors: ReaderColors,
     onBack: () -> Unit,
     onBookActions: () -> Unit,
@@ -75,7 +77,7 @@ private fun ReaderControlCards(
             saveAction = saveAction,
         )
         Spacer(Modifier.height(12.dp))
-        ReaderChapterActionsCard(colors, onShowContents, onShowHighlights)
+        ReaderChapterActionsCard(bookTitle, colors, onShowContents, onShowHighlights)
         Spacer(Modifier.height(24.dp))
         ReaderProgressCard(colors, progressControls)
     }
@@ -152,12 +154,20 @@ internal fun ReaderSaveAction(isSaved: Boolean, onToggleSaved: () -> Unit) {
 
 @Composable
 internal fun ReaderChapterActionsCard(
+    bookTitle: String,
     colors: ReaderColors,
     onShowContents: () -> Unit,
     onShowHighlights: () -> Unit,
 ) {
     ReaderMenuCard(colors) {
         Column {
+            Text(
+                bookTitle,
+                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 14.dp, end = 14.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.text,
+            )
             ReaderChapterAction("Contents", colors, onShowContents)
             HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = colors.track)
             ReaderChapterAction("Highlights", colors, onShowHighlights)
@@ -214,7 +224,7 @@ internal fun ReaderHeader(
     progressControls: @Composable () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ReaderControlCards(colors, onBack, onBookActions, onShowContents, onShowSettings, onShowHighlights, progressControls) {
+        ReaderControlCards(detail.summary.title, colors, onBack, onBookActions, onShowContents, onShowSettings, onShowHighlights, progressControls) {
             OnboardingTooltip(
                 visible = showBookListTip,
                 text = "Save adds this book to your personal My Books list. Remove takes it out again.",
