@@ -27,7 +27,7 @@ import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
 import com.vitorpamplona.quartz.nip19Bech32.bech32.Bech32
 
 internal fun communityShelfDisplayTitle(title: String): String =
-    Regex("(?<![^\\s-])\\p{L}").replace(title) { it.value.titlecase() }
+    Regex("(?<![^\\s-])\\p{L}").replace(title) { it.value.replaceFirstChar { char -> char.titlecase() } }
 
 internal fun communityShelfAuthor(shelf: CommunityShelf): String {
     shelf.authorName?.takeIf { it.isNotBlank() }?.let { return it }
