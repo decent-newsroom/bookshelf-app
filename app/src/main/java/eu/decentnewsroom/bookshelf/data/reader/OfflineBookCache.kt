@@ -27,25 +27,31 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 
 /**
- * Durable snapshots of reader content for books saved on this device.
+ * Reader snapshots for saved books and recently opened temporary books.
  *
  * This cache deliberately excludes [eu.decentnewsroom.bookshelf.domain.NostrEvent]
  * (the signed source event is not needed to render a cached book). Entries are
- * bounded so a malformed or unexpectedly large remote book cannot consume all
- * private storage. A later coordinator decides which saved books to retain.
+ * retained under a configurable total storage allowance. A single snapshot is
+ * kept even if it exceeds that allowance.
  */
 class OfflineBookCache private constructor(
     private val directory: File,
     private val maxEntries: Int,
-    private val maxSnapshotBytes: Long,
-    private val maxTotalBytes: Long,
+    initialTotalBytes: Long,
+    private val persistAllowance: (Long) -> Unit,
+    private val savedCoordinates: () -> Set<String>,
+    private val nowMillis: () -> Long,
     private val maxChapters: Int,
 ) {
-    constructor(context: Context) : this(
+    constructor(context: Context, savedCoordinates: () -> Set<String> = { emptySet() }) : this(
         directory = File(File(context.applicationContext.filesDir, STORAGE_DIRECTORY), CACHE_DIRECTORY),
         maxEntries = MAX_ENTRIES,
-        maxSnapshotBytes = MAX_DETAIL_BYTES,
-        maxTotalBytes = MAX_TOTAL_BYTES,
+        initialTotalBytes = context.applicationContext.getSharedPreferences("offline-reader-cache", Context.MODE_PRIVATE)
+            .getLong("allowanceBytes", MAX_TOTAL_BYTES).coerceAtLeast(0L),
+        persistAllowance = { value -> context.applicationContext.getSharedPreferences("offline-reader-cache", Context.MODE_PRIVATE)
+            .edit().putLong("allowanceBytes", value).apply() },
+        savedCoordinates = savedCoordinates,
+        nowMillis = System::currentTimeMillis,
         maxChapters = MAX_CHAPTERS,
     )
 
@@ -54,30 +60,43 @@ class OfflineBookCache private constructor(
         cacheRoot: File,
         cacheDirectoryName: String = CACHE_DIRECTORY,
         maxEntries: Int = MAX_ENTRIES,
-        maxSnapshotBytes: Long = MAX_DETAIL_BYTES,
         maxTotalBytes: Long = MAX_TOTAL_BYTES,
         maxChapters: Int = MAX_CHAPTERS,
+        savedCoordinates: () -> Set<String> = { emptySet() },
+        nowMillis: () -> Long = System::currentTimeMillis,
     ) : this(
         directory = File(File(cacheRoot, STORAGE_DIRECTORY), cacheDirectoryName),
         maxEntries = maxEntries,
-        maxSnapshotBytes = maxSnapshotBytes,
-        maxTotalBytes = maxTotalBytes,
+        initialTotalBytes = maxTotalBytes,
+        persistAllowance = {},
+        savedCoordinates = savedCoordinates,
+        nowMillis = nowMillis,
         maxChapters = maxChapters,
     )
 
     private val mutex = Mutex()
+    @Volatile private var maxTotalBytes: Long = initialTotalBytes
+
+    /** Zero means no configured total limit. Changes apply when the next snapshot is saved. */
+    val storageAllowanceBytes: Long get() = maxTotalBytes
+
+    fun setStorageAllowanceBytes(value: Long) {
+        require(value >= 0L)
+        persistAllowance(value)
+        maxTotalBytes = value
+    }
 
     init {
         require(maxEntries > 0) { "maxEntries must be positive." }
-        require(maxSnapshotBytes > 0) { "maxSnapshotBytes must be positive." }
-        require(maxTotalBytes >= maxSnapshotBytes) { "maxTotalBytes must fit one snapshot." }
+        require(initialTotalBytes >= 0) { "Storage allowance must not be negative." }
         require(maxChapters > 0) { "maxChapters must be positive." }
     }
 
     /** Saves a complete reader snapshot. Existing snapshots are replaced atomically. */
     suspend fun save(book: BookDetail) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val bytes = encodeDetail(book, maxSnapshotBytes, maxChapters)
+            pruneExpired()
+            val bytes = encodeDetail(book, Long.MAX_VALUE, maxChapters)
             directory.mkdirs()
             val destination = fileFor(book.summary.coordinate)
             val temporary = File(directory, destination.name + ".tmp")
@@ -102,11 +121,12 @@ class OfflineBookCache private constructor(
     suspend fun load(bookCoordinate: String): BookDetail? = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (bookCoordinate.isBlank()) return@withLock null
+            pruneExpired()
             val file = fileFor(bookCoordinate)
-            if (!file.isFile || file.length() > maxSnapshotBytes) return@withLock null
+            if (!file.isFile || file.length() > Int.MAX_VALUE.toLong()) return@withLock null
             val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@withLock null
-            decodeDetail(bytes, bookCoordinate, maxSnapshotBytes, maxChapters)?.also {
-                file.setLastModified(System.currentTimeMillis())
+            decodeDetail(bytes, bookCoordinate, Long.MAX_VALUE, maxChapters)?.also {
+                file.setLastModified(nowMillis())
             }
         }
     }
@@ -120,8 +140,8 @@ class OfflineBookCache private constructor(
             currentCoroutineContext().ensureActive()
             val book = mutex.withLock {
                 val file = fileFor(coordinate)
-                if (!file.isFile || file.length() > maxSnapshotBytes) null
-                else runCatching { file.readBytes() }.getOrNull()?.let { decodeDetail(it, coordinate, maxSnapshotBytes, maxChapters) }
+                if (!file.isFile || file.length() > Int.MAX_VALUE.toLong()) null
+                else runCatching { file.readBytes() }.getOrNull()?.let { decodeDetail(it, coordinate, Long.MAX_VALUE, maxChapters) }
             }
             if (book?.chapters?.any { chapter ->
                     chapter.available && (chapter.title.contains(needle, ignoreCase = true) ||
@@ -144,13 +164,21 @@ class OfflineBookCache private constructor(
     }
 
     suspend fun stats(): OfflineBookCacheStats = withContext(Dispatchers.IO) {
-        mutex.withLock { readStats() }
+        mutex.withLock { pruneExpired(); readStats() }
+    }
+
+    private fun pruneExpired() {
+        val protectedFiles = savedCoordinates().mapTo(mutableSetOf()) { fileFor(it).name }
+        val cutoff = nowMillis() - TEMPORARY_TTL_MILLIS
+        snapshotFiles().forEach { file ->
+            if (file.name !in protectedFiles && file.lastModified() <= cutoff) file.delete()
+        }
     }
 
     private fun prune(protectedFile: File) {
         val files = snapshotFiles().sortedBy(File::lastModified).toMutableList()
         var totalBytes = files.sumOf(File::length)
-        while (files.size > maxEntries || totalBytes > maxTotalBytes) {
+        while (files.size > maxEntries || (maxTotalBytes > 0 && totalBytes > maxTotalBytes)) {
             val oldestIndex = files.indexOfFirst { it != protectedFile }
             if (oldestIndex < 0) break
             val oldest = files.removeAt(oldestIndex)
@@ -308,8 +336,6 @@ class OfflineBookCache private constructor(
             occurrenceKey.length in 1..MAX_KEY_CHARS && reference.coordinate.length <= MAX_KEY_CHARS &&
             reference.identifier.length <= MAX_KEY_CHARS && reference.pubkey.length <= MAX_KEY_CHARS &&
             (summary == null || summary.length <= MAX_TEXT_CHARS) &&
-            (content == null || content.length <= MAX_CONTENT_CHARS) &&
-            (renderedHtml == null || renderedHtml.length <= MAX_CONTENT_CHARS) &&
             (!isDeferred || (!available && content == null && renderedHtml == null && audio == null)) &&
             (audio == null || (available && AudiobookMetadata.isValidTrack(audio)))
 
@@ -338,15 +364,15 @@ class OfflineBookCache private constructor(
         private const val MAX_OUTLINE_NODES = 5_000
         private const val MAX_OUTLINE_DEPTH = 16
         private const val MAX_KEY_CHARS = 16_384
-        private const val MAX_ENTRIES = 32
+        private const val MAX_ENTRIES = Int.MAX_VALUE
+        internal const val TEMPORARY_TTL_MILLIS = 7L * 24 * 60 * 60 * 1000
         // A snapshot can retain placeholders for every leaf in the bounded outline;
-        // the independent byte limit still bounds the amount of cached content.
+        // the outline limit still bounds the number of cached occurrences.
         private const val MAX_CHAPTERS = MAX_OUTLINE_NODES
         private const val LEGACY_CAPPED_CHAPTER_COUNT = 500
-        internal const val MAX_DETAIL_BYTES = 16L * 1024 * 1024
-        private const val MAX_TOTAL_BYTES = 256L * 1024 * 1024
+        internal const val MAX_DETAIL_BYTES = 64L * 1024 * 1024
+        private const val MAX_TOTAL_BYTES = 1024L * 1024 * 1024
         private const val MAX_TEXT_CHARS = 1_000_000
-        private const val MAX_CONTENT_CHARS = 8_000_000
         // Persist the known-stream flag even when true, distinguishing refreshed
         // exactly-500-section books from ambiguous pre-tracking cache snapshots.
         private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }

@@ -63,6 +63,7 @@ class SettingsViewModel(
             localRelayUrl = localRelay.relayUrl.value,
             isOnline = connectivity.isOnline,
             savedBookCount = bookshelf.savedBooks.value.size,
+            offlineBookAllowanceBytes = offlineBookCache.storageAllowanceBytes,
             relayConfiguration = relaySync.relayConfiguration,
             syncState = relaySync.state.value,
             signerSession = relaySync.activeSession.value,
@@ -95,6 +96,13 @@ class SettingsViewModel(
             }
         }
         refreshStats()
+    }
+
+    fun setOfflineBookAllowanceMb(megabytes: Long) {
+        if (megabytes < 0 || megabytes > Long.MAX_VALUE / (1024 * 1024)) return
+        val bytes = megabytes * 1024 * 1024
+        offlineBookCache.setStorageAllowanceBytes(bytes)
+        _uiState.update { it.copy(offlineBookAllowanceBytes = bytes, message = "Offline reading allowance updated.") }
     }
 
     fun setShowDefaultShelves(value: Boolean) = discoverySettings.setShowDefaultShelves(value)

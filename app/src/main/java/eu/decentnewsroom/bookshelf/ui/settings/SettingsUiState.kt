@@ -35,6 +35,7 @@ data class SettingsUiState(
     val recommendationCacheStats: BookRecommendationCacheStats = BookRecommendationCacheStats(),
     val ratingCacheStats: BookRatingCacheStats = BookRatingCacheStats(),
     val offlineBookCacheStats: OfflineBookCacheStats = OfflineBookCacheStats(),
+    val offlineBookAllowanceBytes: Long = 1024L * 1024 * 1024,
     val audiobookDownloadStats: AudiobookDownloadStats = AudiobookDownloadStats(),
     val isRefreshingStats: Boolean = false,
     val isClearingCaches: Boolean = false,

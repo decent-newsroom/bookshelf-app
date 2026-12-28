@@ -1,6 +1,6 @@
 # ADR 0079: Batched book refresh
 
-- Status: Accepted
+- Status: Accepted; refresh and snapshot byte limits superseded by [ADR 0096](0096-remove-refresh-content-cap.md) and [ADR 0095](0095-configurable-offline-storage.md)
 - Date: 2026-12-25
 - Extends: 0062, 0078
 

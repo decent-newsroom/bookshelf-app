@@ -59,7 +59,10 @@ class ReaderContentBatchTest {
             assertEquals(book.chapters[0].content, cached.chapters[0].content)
             assertEquals(book.chapters[0].renderedHtml, cached.chapters[0].renderedHtml)
             assertEquals(0, requests)
-            assertEquals(null, coordinator.cached(book.summary, isSaved = false))
+            assertEquals(book.chapters[0].content, coordinator.cached(book.summary, isSaved = false)?.chapters?.get(0)?.content)
+            val offline = ReaderContentCoordinator(repository, cache, ChapterHtmlCache(root, PlainTextChapterRenderer())) { false }
+            assertEquals(book.chapters[0].content, offline.open(book.summary, isSaved = false).chapters[0].content)
+            assertEquals(0, requests)
         } finally { root.deleteRecursively() }
     }
 

@@ -123,6 +123,7 @@ data class SettingsActions(
     val removeLocalRelay: () -> Unit = {},
     val clearSelectedCaches: (Set<CacheSelection>) -> Unit = {},
     val refreshStorage: () -> Unit = {},
+    val setOfflineBookAllowanceMb: (Long) -> Unit = {},
     val clearPending: () -> Unit = {},
     val setReadingPrivacy: (Boolean?, Boolean?, Set<String>) -> Unit = { _, _, _ -> },
     val setPublishLabels: (Boolean) -> Unit = {},
@@ -588,6 +589,20 @@ private fun StorageSettings(state: SettingsUiState, actions: SettingsActions, re
         }
     } }
     item { if (state.pendingHighlightCount + state.pendingReviewCount > 0) Text("Clear pending accepts the current distribution as delivered, clears delivery errors, and stops retries for these highlights and reviews. Signed events stay saved.", style = MaterialTheme.typography.bodySmall) }
+    sectionTitle("Offline reading storage")
+    item {
+        var allowance by rememberSaveable(state.offlineBookAllowanceBytes) {
+            mutableStateOf((state.offlineBookAllowanceBytes / (1024 * 1024)).toString())
+        }
+        val value = allowance.toLongOrNull()
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = allowance, onValueChange = { allowance = it },
+                label = { Text("Storage allowance (MiB)") }, singleLine = true)
+            Text("Enter 0 for unlimited. Older offline books may be removed when new content is saved. A single book can exceed the allowance.", style = MaterialTheme.typography.bodySmall)
+            SecondaryButton(onClick = { value?.let(actions.setOfflineBookAllowanceMb) },
+                enabled = value != null && value >= 0 && value <= Long.MAX_VALUE / (1024 * 1024)) { Text("Save allowance") }
+        }
+    }
     sectionTitle("Disposable caches")
     item { if (state.isRefreshingStats || state.isClearingCaches) LinearProgressIndicator(Modifier.fillMaxWidth()) }
     item { CacheClearActions(state, actions) }

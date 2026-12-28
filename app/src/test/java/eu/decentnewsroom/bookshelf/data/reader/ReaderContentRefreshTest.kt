@@ -150,9 +150,10 @@ class ReaderContentRefreshTest {
             assertEquals(chapter(5).id, cache.load(saved.coordinate)?.chapters?.single()?.id)
 
             body = chapter(7)
-            val tooSmall = ReaderContentCoordinator(repository, OfflineBookCache(root, maxSnapshotBytes = 1),
+            root.resolve("bookshelf/blocked-cache").writeText("not a directory")
+            val unavailableStorage = ReaderContentCoordinator(repository, OfflineBookCache(root, cacheDirectoryName = "blocked-cache"),
                 ChapterHtmlCache(root, renderer)) { true }
-            assertTrue(runCatching { tooSmall.refresh(saved) }.isFailure)
+            assertTrue(runCatching { unavailableStorage.refresh(saved) }.isFailure)
             assertEquals(chapter(5).id, cache.load(saved.coordinate)?.chapters?.single()?.id)
 
             cancelChapters = true

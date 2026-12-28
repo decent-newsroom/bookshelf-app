@@ -174,7 +174,54 @@ class OfflineBookCacheTest {
     }
 
     @Test
-    fun totalByteBudgetEvictsOldSnapshotsAndOversizeWriteKeepsPreviousCopy() = runBlocking {
+    fun temporarySnapshotsExpireAfterOneWeekButSavedSnapshotsRemain() = runBlocking {
+        val root = Files.createTempDirectory("reader-cache-expiry").toFile()
+        try {
+            var now = System.currentTimeMillis()
+            val savedCoordinates = mutableSetOf<String>()
+            val cache = OfflineBookCache(root, savedCoordinates = { savedCoordinates.toSet() }, nowMillis = { now })
+            val template = bookDetail()
+            val temporary = template.copy(summary = template.summary.copy(coordinate = "temporary"))
+            val saved = template.copy(summary = template.summary.copy(coordinate = "saved"))
+            cache.save(temporary)
+            cache.save(saved)
+            savedCoordinates.add(saved.summary.coordinate)
+
+            now += OfflineBookCache.TEMPORARY_TTL_MILLIS - 1_000
+            assertTrue(cache.load(temporary.summary.coordinate) != null)
+            now += 2_000
+            assertTrue(cache.load(temporary.summary.coordinate) != null) // Access extends the lifetime.
+            now += OfflineBookCache.TEMPORARY_TTL_MILLIS + 1_000
+            assertNull(cache.load(temporary.summary.coordinate))
+            assertTrue(cache.load(saved.summary.coordinate) != null)
+            assertEquals(1, cache.stats().entryCount)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun changingAllowanceAppliesOnSaveAndZeroDisablesByteEviction() = runBlocking {
+        val root = Files.createTempDirectory("reader-cache-allowance").toFile()
+        try {
+            val template = bookDetail()
+            val first = template.copy(summary = template.summary.copy(coordinate = "first"))
+            val second = template.copy(summary = template.summary.copy(coordinate = "second"))
+            val size = OfflineBookCache.encodeDetail(first).size.toLong()
+            val cache = OfflineBookCache(root, maxTotalBytes = 0)
+            cache.save(first)
+            cache.save(second)
+            assertEquals(2, cache.stats().entryCount)
+            cache.setStorageAllowanceBytes(size)
+            cache.save(second)
+            assertNull(cache.load(first.summary.coordinate))
+            assertTrue(cache.load(second.summary.coordinate) != null)
+            cache.setStorageAllowanceBytes(0)
+            cache.save(first)
+            assertEquals(2, cache.stats().entryCount)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun totalByteBudgetEvictsOldSnapshotsAndKeepsOversizeBook() = runBlocking {
         val root = Files.createTempDirectory("reader-cache-budget").toFile()
         try {
             val template = bookDetail()
@@ -182,10 +229,9 @@ class OfflineBookCacheTest {
                 template.copy(summary = template.summary.copy(coordinate = "${template.summary.coordinate}-$index"))
             }
             val sizes = books.map { OfflineBookCache.encodeDetail(it).size.toLong() }
-            val cache = OfflineBookCache(root, maxSnapshotBytes = sizes.maxOrNull()!! + 1,
-                maxTotalBytes = sizes[0] + sizes[1])
+            val cache = OfflineBookCache(root, maxTotalBytes = sizes[0] + sizes[1])
             cache.save(books[0])
-            root.resolve("bookshelf/reader-cache-v1").listFiles()!!.single().setLastModified(1)
+            root.resolve("bookshelf/reader-cache-v1").listFiles()!!.single().setLastModified(System.currentTimeMillis() - 10_000)
             cache.save(books[1])
             cache.save(books[2])
             assertNull(cache.load(books[0].summary.coordinate))
@@ -196,8 +242,8 @@ class OfflineBookCacheTest {
             val tooLarge = books[2].copy(chapters = books[2].chapters.map {
                 it.copy(content = "x".repeat((sizes.maxOrNull()!! + 1).toInt()))
             })
-            assertTrue(runCatching { cache.save(tooLarge) }.isFailure)
-            assertEquals(books[2].chapters.single().content,
+            cache.save(tooLarge)
+            assertEquals(tooLarge.chapters.single().content,
                 requireNotNull(cache.load(books[2].summary.coordinate)).chapters.single().content)
         } finally { root.deleteRecursively() }
     }

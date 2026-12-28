@@ -302,7 +302,10 @@ object AppGraph {
             chapterHtmlCacheStore = ChapterHtmlCache(appContext)
         }
         if (offlineBookCacheStore == null) {
-            offlineBookCacheStore = OfflineBookCache(appContext)
+            offlineBookCacheStore = OfflineBookCache(appContext) {
+                eu.decentnewsroom.bookshelf.data.bookshelf.BookshelfDirectoryRules
+                    .extractBookReferences(localBookshelf.directoryTags.value).mapTo(mutableSetOf()) { it.coordinate }
+            }
         }
         if (readerContentCoordinatorStore == null) {
             readerContentCoordinatorStore = ReaderContentCoordinator(
