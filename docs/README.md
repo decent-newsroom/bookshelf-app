@@ -28,6 +28,10 @@ These records summarize implemented slices; they do not establish that builds or
 | [My Books filters and labels](plans/my-books-filters-and-labels.md) | Implemented; owner build/device verification pending |
 | [Full-text search and recommendations](plans/full-text-search-and-recommendations.md) | Implemented, including persistent recommendation cache |
 | [Tutorial component illustrations](plans/tutorial-component-illustrations.md) | Implemented for all 22 steps; owner build/device verification pending |
+| [Native book narration](plans/native-book-narration.md) | Proposed feature; implementation and device validation pending |
+| [Narration foundation, Phase 1](plans/native-book-narration-phase-1.md) | Detailed proposed implementation plan; owner verification pending |
+| [Local EPUB publications](plans/epub-local-publications.md) | Proposed local format with Nostr social layer |
+| [Libation audiobook library](plans/libation-audiobook-library.md) | Proposed private audiobook import and library integration |
 
 ## References and historical evidence
 
@@ -42,3 +46,4 @@ These records summarize implemented slices; they do not establish that builds or
 Describe implemented behavior in `ARCHITECTURE.md`. Update it and add or supersede an ADR when changing boundaries, persistence, networking, lifecycle, or important invariants. Label proposals explicitly and record implemented features/fixes under `CHANGELOG.md`'s Unreleased section.
 
 Keep operational commands in `DEVELOPMENT.md`, rationale in ADRs, and approved copy under `tutorials/`. Link instead of repeating them. Retain historical ADRs and audit evidence with clear status/supersession notes. Documentation-only consolidation does not require a new architectural decision.
+
