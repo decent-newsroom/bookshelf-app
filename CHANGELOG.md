@@ -7,6 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Show community bookshelf authors' profile names, with shortened npub fallback.
+- Title-case community bookshelf names and their section heading.
 - Add screenshots to the Zapstore listing.
 
 ## [v0.2.8]

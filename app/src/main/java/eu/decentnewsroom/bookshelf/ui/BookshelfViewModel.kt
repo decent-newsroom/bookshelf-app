@@ -2339,6 +2339,29 @@ class BookshelfViewModel(
             try {
                 val shelves = communityShelfRepository.load()
                 _uiState.update { if (communityGeneration == generation) it.copy(communityShelves = shelves, isLoadingCommunityShelves = false, communityShelfMessage = if (shelves.isEmpty()) "No community bookshelves found on these relays." else null) else it }
+                coroutineScope {
+                    shelves.map { it.pubkey }.distinct().chunked(4).forEach { batch ->
+                        batch.map { pubkey -> async {
+                            suspend fun loadName(refresh: Boolean) {
+                                val profile = try {
+                                    if (refresh) nostrProfiles.refreshProfile(pubkey) else nostrProfiles.cachedProfile(pubkey)
+                                } catch (failure: CancellationException) {
+                                    throw failure
+                                } catch (_: Exception) { null }
+                                profile?.preferredName?.takeIf { it.isNotBlank() }?.let { name ->
+                                    _uiState.update { state ->
+                                        if (communityGeneration != generation) state else state.copy(
+                                            communityShelves = state.communityShelves.map { if (it.pubkey == pubkey) it.copy(authorName = name) else it },
+                                            openCommunityShelf = state.openCommunityShelf?.let { if (it.pubkey == pubkey) it.copy(authorName = name) else it },
+                                        )
+                                    }
+                                }
+                            }
+                            loadName(false)
+                            if (connectivity.isOnline) loadName(true)
+                        } }.awaitAll()
+                    }
+                }
             } catch (failure: CancellationException) {
                 throw failure
             } catch (_: Exception) {

@@ -97,6 +97,7 @@ Two existing records share number 0015. Their descriptive filenames remain stabl
 | [ADR 0088: Search cached My Books chapter content](0088-local-my-books-content-search.md) | Accepted; owner verification pending |
 | [ADR 0089: Audiobook opening timestamps](0089-audiobook-opened-timestamps.md) | Accepted; owner verification pending |
 | [ADR 0090: Exclude personal directories from community shelves](0090-community-shelf-personal-directories.md) | Accepted; owner verification pending |
+| [ADR 0091: Resolve community shelf author profiles](0091-community-shelf-author-profiles.md) | Accepted; owner verification pending |
 
 | [ADR 0083: Open complete community bookshelves](0083-open-community-bookshelves.md) | Accepted; extends 0082 |
 

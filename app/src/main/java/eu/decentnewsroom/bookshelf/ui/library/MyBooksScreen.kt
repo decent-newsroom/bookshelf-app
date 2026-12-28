@@ -52,6 +52,7 @@ import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.ui.books.BookCard
 import eu.decentnewsroom.bookshelf.ui.components.Notice
+import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
 import eu.decentnewsroom.bookshelf.ui.components.SwipeToRemove
 import kotlinx.coroutines.delay
 
@@ -237,15 +238,15 @@ fun MyBooksScreen(
             val authors = (books.flatMap { it.authors }.filter { it.isNotBlank() } + options.authors).distinct().sortedBy { it.lowercase() }
             val labels = (labelsByBook.values.flatten() + options.labels).distinct().sortedBy { it.lowercase() }
             if (authors.isNotEmpty()) {
-                TextButton(onClick = { showAuthors = !showAuthors }) {
+                SecondaryButton(onClick = { showAuthors = !showAuthors }) {
                     Text(if (showAuthors) "Hide authors" else "Show authors (${options.authors.size} selected)")
                 }
                 if (showAuthors) authors.forEach { author -> SelectionRow(author, author in options.authors) { selected -> update(options.copy(authors = if (selected) options.authors + author else options.authors - author)) } }
             }
             if (labels.isNotEmpty()) Text("Labels", style = MaterialTheme.typography.titleSmall)
             labels.forEach { label -> SelectionRow(label, label in options.labels) { selected -> update(options.copy(labels = if (selected) options.labels + label else options.labels - label)) } }
-            TextButton(onClick = { update(options.clearFilters()) }) { Text("Clear filters") }
-            onSyncLabels?.let { sync -> TextButton(onClick = sync) { Text("Sync personal labels") } }
+            SecondaryButton(onClick = { update(options.clearFilters()) }) { Text("Clear filters") }
+            onSyncLabels?.let { sync -> SecondaryButton(onClick = sync) { Text("Sync personal labels") } }
         }
     }
 }

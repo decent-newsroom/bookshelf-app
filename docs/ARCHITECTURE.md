@@ -263,6 +263,8 @@ Android 11 and lower exclude shared preferences, databases, and durable `filesDi
 
 Home queries configured read relays for recent verified kind 30045 directories while validated internet is available. Discovery excludes the personal `my-book-collection` identifier, selects the newest revision per author and `d` identifier, preserves publication-reference order, and resolves up to 24 kind 30040 books in each of up to eight shelves through the existing API and relay lookup paths (with relay fallback limited to eight unresolved references per shelf). Titles use the `title` tag or the identifier. Results are session-only and never modify My Books; reconnect or Retry refreshes them. Relay limits and unavailable publication metadata can leave shelves or books undiscovered. See [ADR 0090](decisions/0090-community-shelf-personal-directories.md).
 
+Community shelf author names use the shared verified profile cache, then refresh through the existing profile relay routes in batches of four while online. Shelves remain visible during lookup, and a shortened npub is shown when a name is unavailable. Profile results update both Home and the open shelf and are discarded when discovery is replaced or disabled. See [ADR 0091](decisions/0091-community-shelf-author-profiles.md).
+
 Opening a community shelf retains its complete ordered references and resolves them incrementally in batches. Unresolved entries stay visible and can be retried; loaded results remain available for the current session when offline.
 
 

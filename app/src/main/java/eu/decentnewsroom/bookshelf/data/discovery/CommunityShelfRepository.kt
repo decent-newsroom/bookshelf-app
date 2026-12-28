@@ -98,7 +98,8 @@ internal fun matchesReference(ref: BookReference, book: BookSummary): Boolean =
     if (ref.coordinate != null) ref.coordinate == book.coordinate else ref.eventId?.equals(book.id, ignoreCase = true) == true
 
 data class CommunityShelf(val id: String, val title: String, val pubkey: String,
-    val books: List<BookSummary>, val truncated: Boolean, val references: List<BookReference> = emptyList())
+    val books: List<BookSummary>, val truncated: Boolean, val references: List<BookReference> = emptyList(),
+    val authorName: String? = null)
 
 internal fun latestCommunityDirectories(events: List<NostrEvent>): List<NostrEvent> = events
     .filter { event ->

@@ -21,6 +21,20 @@ import eu.decentnewsroom.bookshelf.ui.books.BookCard
 import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
 import eu.decentnewsroom.bookshelf.ui.components.LoadingInline
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
+import com.vitorpamplona.quartz.nip19Bech32.bech32.Bech32
+
+internal fun communityShelfDisplayTitle(title: String): String =
+    Regex("(?<![^\\s-])\\p{L}").replace(title) { it.value.titlecase() }
+
+internal fun communityShelfAuthor(shelf: CommunityShelf): String {
+    shelf.authorName?.takeIf { it.isNotBlank() }?.let { return it }
+    val npub = runCatching {
+        require(shelf.pubkey.matches(Regex("[0-9a-fA-F]{64}")))
+        val bytes = shelf.pubkey.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        Bech32.encodeBytes("npub", bytes, Bech32.Encoding.Bech32)
+    }.getOrNull()
+    return npub?.let { "${it.take(12)}…${it.takeLast(4)}" } ?: "${shelf.pubkey.take(12)}…"
+}
 
 @Composable
 fun CommunityShelfScreen(shelf: CommunityShelf, books: List<BookSummary>, loading: Boolean,
@@ -31,10 +45,10 @@ fun CommunityShelfScreen(shelf: CommunityShelf, books: List<BookSummary>, loadin
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 BackCloseButton(onBack)
-                Text(shelf.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                Text(communityShelfDisplayTitle(shelf.title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             }
         }
-        item { Text("By ${shelf.pubkey.take(12)}… · ${shelf.references.size} books") }
+        item { Text("By ${communityShelfAuthor(shelf)} · ${shelf.references.size} books") }
         if (loading) item { LoadingInline("Loading books...") }
         if (!loading && missing > 0) item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
