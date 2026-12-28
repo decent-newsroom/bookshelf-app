@@ -7,6 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.2.9]
+
 - Cache opened books outside My Books for fast reopening, expiring unused copies after one week.
 - Allow full book refreshes with more than 8 MiB of chapter content.
 - Make offline reading storage configurable and remove the per-book snapshot size limit.
