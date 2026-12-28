@@ -51,6 +51,18 @@ class MyBooksProjectionTest {
         assertEquals(options, options.copy(descending = false).selectSort(LibrarySort.OPENED))
     }
 
+    @Test fun `last opened sorts audiobook openings alongside text reader activity`() {
+        val text = book("text", "Text", "Alice")
+        val audio = book("audio", "Audio", "Bob").copy(type = "audiobook")
+        val unknown = book("unknown", "Unknown", "Cora").copy(type = "audiobook")
+        val progress = mapOf("text" to ReadingProgress("text", 0, 1, 100))
+        val books = listOf(text, unknown, audio)
+        val options = LibraryOptions().selectSort(LibrarySort.OPENED)
+        val opened = mapOf("audio" to 200L)
+        assertEquals(listOf("audio", "text", "unknown"), projectMyBooks(books, options, emptyMap(), emptyMap(), progress, audiobookOpenedAt = opened).map { it.coordinate })
+        assertEquals(listOf("text", "audio", "unknown"), projectMyBooks(books, options.copy(descending = false), emptyMap(), emptyMap(), progress, audiobookOpenedAt = opened).map { it.coordinate })
+    }
+
     @Test fun `clear filters preserves sort and grouping`() {
         val result = LibraryOptions(query = "a", sort = LibrarySort.OPENED, descending = true, authors = setOf("A"), labels = setOf("L"), hideRead = true, groupLabels = true).clearFilters()
         assertEquals(LibraryOptions(sort = LibrarySort.OPENED, descending = true, groupLabels = true), result)

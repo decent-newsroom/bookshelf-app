@@ -94,6 +94,7 @@ internal fun projectMyBooks(
     books: List<BookSummary>, options: LibraryOptions, labelsByBook: Map<String, Set<String>>,
     presentations: Map<String, BookReadingPresentation>, progress: Map<String, ReadingProgress>,
     contentMatches: Set<String> = emptySet(),
+    audiobookOpenedAt: Map<String, Long> = emptyMap(),
 ): List<BookSummary> {
     val query = options.query.trim()
     val filtered = books.filter { book ->
@@ -108,7 +109,7 @@ internal fun projectMyBooks(
         LibrarySort.TITLE -> book.title.lowercase()
         LibrarySort.AUTHOR -> book.authors.firstOrNull()?.takeIf { it.isNotBlank() }?.lowercase()
         LibrarySort.PROGRESS -> presentations[book.coordinate]?.percentage
-        LibrarySort.OPENED -> progress[book.coordinate]?.updatedAtMillis?.takeIf { it > 0 }
+        LibrarySort.OPENED -> (if (book.isAudiobook) audiobookOpenedAt[book.coordinate] else progress[book.coordinate]?.updatedAtMillis)?.takeIf { it > 0 }
     }
     return filtered.sortedWith { a, b ->
         val first = key(a)
@@ -134,6 +135,7 @@ fun MyBooksScreen(
     error: String?, onLongPress: (BookSummary) -> Unit, onRemove: (BookSummary) -> Unit,
     presentations: Map<String, BookReadingPresentation> = emptyMap(),
     readingProgress: Map<String, ReadingProgress> = emptyMap(),
+    audiobookOpenedAt: Map<String, Long> = emptyMap(),
     labelsByBook: Map<String, Set<String>> = emptyMap(),
     onEditLabels: (BookSummary) -> Unit = {},
     onSyncLabels: (() -> Unit)? = null,
@@ -156,8 +158,8 @@ fun MyBooksScreen(
             searchingContents = false
         }
     }
-    val visible = remember(books, options, labelsByBook, presentations, readingProgress, contentMatches) {
-        projectMyBooks(books, options, labelsByBook, presentations, readingProgress, contentMatches)
+    val visible = remember(books, options, labelsByBook, presentations, readingProgress, contentMatches, audiobookOpenedAt) {
+        projectMyBooks(books, options, labelsByBook, presentations, readingProgress, contentMatches, audiobookOpenedAt)
     }
     val groups = if (options.groupLabels) {
         val names = visible.flatMap { labelsByBook[it.coordinate].orEmpty() }.distinct().sortedBy { it.lowercase() }
@@ -219,7 +221,7 @@ fun MyBooksScreen(
             LibrarySort.entries.forEach { sort ->
                 FilterChip(selected = options.sort == sort, onClick = { update(options.selectSort(sort)) }, label = { Text(sort.title) })
             }
-            if (options.sort == LibrarySort.OPENED) Text("Based on text reading activity; audiobook openings are not tracked here.", style = MaterialTheme.typography.bodySmall)
+            if (options.sort == LibrarySort.OPENED) Text("Based on text reading activity and audiobook openings on this device.", style = MaterialTheme.typography.bodySmall)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(checked = options.descending, onCheckedChange = { update(options.copy(descending = it)) }, modifier = Modifier.semantics { contentDescription = "Descending sort" })
                 Text("Descending", modifier = Modifier.padding(start = 12.dp))

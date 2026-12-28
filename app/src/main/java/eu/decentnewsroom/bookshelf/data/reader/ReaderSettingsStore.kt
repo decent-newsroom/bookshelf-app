@@ -26,6 +26,8 @@ class ReaderSettingsStore(context: Context) {
 
     private val _progress = MutableStateFlow(loadProgress())
     val progress: StateFlow<Map<String, ReadingProgress>> = _progress.asStateFlow()
+    private val _audiobookOpenedAt = MutableStateFlow(loadAudiobookOpenedAt())
+    val audiobookOpenedAt: StateFlow<Map<String, Long>> = _audiobookOpenedAt.asStateFlow()
     private var pendingProgressPersistence: Map<String, ReadingProgress>? = null
     private var cachedBookMetadata: BookReadingMetadata? = null
 
@@ -141,6 +143,13 @@ class ReaderSettingsStore(context: Context) {
             readerEntryScrollOffsetPx = retainedReaderEntryOffset(existing, book),
         )
         updateProgress(coordinate, next, persist = true)
+    }
+
+    fun recordAudiobookOpened(coordinate: String) {
+        if (coordinate.isBlank()) return
+        val updated = _audiobookOpenedAt.value + (coordinate to System.currentTimeMillis())
+        _audiobookOpenedAt.value = updated
+        sharedPreferences.edit { putString(KEY_AUDIOBOOK_OPENED_AT, json.encodeToString(updated)) }
     }
 
     /** Normalizes a saved row to the current edition without treating an open as reading activity. */
@@ -302,6 +311,11 @@ class ReaderSettingsStore(context: Context) {
         return runCatching { json.decodeFromString<Map<String, ReadingProgress>>(raw) }.getOrDefault(emptyMap())
     }
 
+    private fun loadAudiobookOpenedAt(): Map<String, Long> {
+        val raw = sharedPreferences.getString(KEY_AUDIOBOOK_OPENED_AT, null) ?: return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, Long>>(raw) }.getOrDefault(emptyMap())
+    }
+
     private fun saveProgress(progress: Map<String, ReadingProgress>) {
         sharedPreferences.edit { putString(KEY_READING_PROGRESS, json.encodeToString(progress)) }
     }
@@ -312,6 +326,7 @@ class ReaderSettingsStore(context: Context) {
         const val PREFERENCES_NAME = "bookshelf_reader"
         const val KEY_READER_PREFERENCES = "reader_preferences"
         const val KEY_READING_PROGRESS = "reading_progress"
+        const val KEY_AUDIOBOOK_OPENED_AT = "audiobook_opened_at"
         const val MIN_FONT_SIZE_SP = 14f
         const val MAX_FONT_SIZE_SP = 28f
         const val MIN_LINE_HEIGHT_MULTIPLIER = 1.2f

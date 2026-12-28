@@ -369,6 +369,11 @@ class BookshelfViewModel(
             }
         }
         viewModelScope.launch {
+            readerSettings.audiobookOpenedAt.collect { opened ->
+                _uiState.update { it.copy(audiobookOpenedAt = opened) }
+            }
+        }
+        viewModelScope.launch {
             onboardingTips.seenTips.collect { seenTips ->
                 _uiState.update { it.copy(seenOnboardingTips = seenTips) }
             }
@@ -792,6 +797,7 @@ class BookshelfViewModel(
         val active = audiobookPlayback.state.value.activeBook ?: return
         if (_uiState.value.selectedBook == active) return
         if (_uiState.value.tab == BookshelfTab.Audiobooks) selectTab(BookshelfTab.Audiobooks) else returnHome()
+        readerSettings.recordAudiobookOpened(active.summary.coordinate)
         _uiState.update { it.copy(selectedBook = active, readerOpenRequestId = UUID.randomUUID().toString()) }
     }
 
@@ -1066,6 +1072,7 @@ class BookshelfViewModel(
                     }
                 }
                 currentCoroutineContext().ensureActive()
+                if (detail.summary.isAudiobook) readerSettings.recordAudiobookOpened(detail.summary.coordinate)
                 val session = UUID.randomUUID().toString()
                 _uiState.update {
                     it.copy(
@@ -2566,6 +2573,7 @@ data class BookshelfUiState(
     val pendingRatingSignRequest: PendingRatingSignRequest? = null,
     val readerPreferences: ReaderPreferences = ReaderPreferences(),
     val readingProgress: Map<String, ReadingProgress> = emptyMap(),
+    val audiobookOpenedAt: Map<String, Long> = emptyMap(),
     val seenOnboardingTips: Set<OnboardingTip> = emptySet(),
     val localRelayUrl: String? = null,
     val isBroadcastingBook: Boolean = false,

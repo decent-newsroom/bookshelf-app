@@ -399,6 +399,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             onRemove = viewModel::toggleSaved,
                             presentations = presentations,
                             readingProgress = state.readingProgress,
+                            audiobookOpenedAt = state.audiobookOpenedAt,
                             labelsByBook = personalLabels,
                             onEditLabels = { if (labelsBelongToOwner) { labelError = null; editingLabels = it } },
                             onSyncLabels = if (labelsBelongToOwner && labelOwner != null && state.isOnline) viewModel::refreshPersonalLabels else null,

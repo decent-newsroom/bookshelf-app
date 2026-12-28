@@ -7,7 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-- Sort My Books by most recent reader activity when selecting Last opened, and explain its audiobook limitation.
+- Include audiobook openings in My Books' Last opened sort.
+- Sort My Books by most recent activity when selecting Last opened.
 - Require a longer swipe to trigger book removal in My Books.
 - Ask for confirmation before removing a book with a swipe in My Books.
 - Search locally cached chapter contents from My Books.
