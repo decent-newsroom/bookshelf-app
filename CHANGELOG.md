@@ -7,6 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Group My Books filter, search and EPUB import actions in an expandable menu, and place Clear filters at the top of the filter sheet.
+- Mark a book as read from its book menu.
 - Tap an EPUB page to hide or show both reader controls without changing the page layout.
 - Match EPUB pages and controls to Paper, Sepia and Night, show the current section and book progress, and browse nested sections in a collapsible Contents sheet.
 - Recover missing EPUB contents from navigation files, chapter headings and document titles, including for previously imported books.

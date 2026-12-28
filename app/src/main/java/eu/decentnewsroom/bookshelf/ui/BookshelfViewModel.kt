@@ -1694,6 +1694,14 @@ class BookshelfViewModel(
             readerSettings.completeReadingCycle(book)
         }
     }
+
+    fun markBookAsRead(book: BookSummary) {
+        readerTrackingGate.invalidatePendingAdvances()
+        coordinatedReadingAction {
+            readingState.finish(book)
+            readerSettings.completeReadingCycle(book.coordinate)
+        }
+    }
     fun syncReading() = readingAction { readingState.sync(manual = true) }
     fun completeReadingSignature(id: String?, eventJson: String) = readingAction { readingState.completeSignature(id, eventJson) }
     fun failReadingSignature(id: String?, message: String) = readingAction { readingState.failSignature(id, message) }

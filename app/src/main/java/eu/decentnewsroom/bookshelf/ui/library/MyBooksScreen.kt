@@ -18,13 +18,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -183,6 +185,8 @@ fun MyBooksScreen(
     val store = remember(context) { LibraryOptionsStore(context.applicationContext) }
     var options by remember(store) { mutableStateOf(store.read()) }
     var showMenu by rememberSaveable { mutableStateOf(false) }
+    var showActions by remember { mutableStateOf(false) }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
     var showAuthors by rememberSaveable { mutableStateOf(false) }
     var pendingRemoval by remember { mutableStateOf<BookSummary?>(null) }
     var contentMatches by remember { mutableStateOf(emptySet<String>()) }
@@ -209,11 +213,14 @@ fun MyBooksScreen(
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                Text("My Books", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                error?.let { Notice(it) }
-                epubError?.let { Notice(it) }
-                TextButton(onClick = { picker.launch(arrayOf("application/epub+zip")) }, enabled = !importing) { Text(if (importing) "Importing EPUB…" else "Import EPUB") }
+                Text(
+                    "My Books",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
+            error?.let { message -> item { Notice(message) } }
+            epubError?.let { message -> item { Notice(message) } }
             item { Text("${allBooks.size} books saved on this device.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (allBooks.isEmpty()) item { Text("Save books from search results or import an EPUB. They stay on this device even without a login.") }
             else if (visible.isEmpty()) item {
@@ -239,9 +246,20 @@ fun MyBooksScreen(
                 }
             }
         }
-        FloatingActionButton(onClick = { showMenu = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
-            BadgedBox(badge = { if (options.hasFilters) Badge() }) {
-                Icon(Icons.Outlined.FilterList, contentDescription = if (options.hasFilters) "Filter and sort, filters active" else "Filter and sort")
+        Box(Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
+            FloatingActionButton(onClick = { showActions = true }) {
+                BadgedBox(badge = { if (options.hasFilters) Badge() }) {
+                    Icon(Icons.Outlined.MoreVert, contentDescription = if (options.hasFilters) "My Books actions, filters active" else "My Books actions")
+                }
+            }
+            DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                DropdownMenuItem(text = { Text("Filter & sort") }, onClick = { showActions = false; showMenu = true })
+                DropdownMenuItem(text = { Text("Search") }, onClick = { showActions = false; showSearch = true })
+                DropdownMenuItem(
+                    text = { Text(if (importing) "Importing EPUB…" else "Import EPUB") },
+                    enabled = !importing,
+                    onClick = { showActions = false; picker.launch(arrayOf("application/epub+zip")) },
+                )
             }
         }
     }
@@ -254,11 +272,17 @@ fun MyBooksScreen(
             dismissButton = { TextButton(onClick = { pendingRemoval = null }) { Text("Cancel") } },
         )
     }
+    if (showSearch) ModalBottomSheet(onDismissRequest = { showSearch = false }) {
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Search My Books", style = MaterialTheme.typography.titleLarge)
+            OutlinedTextField(value = options.query, onValueChange = { update(options.copy(query = it)) }, label = { Text("Search title, author or cached contents") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Text("Content search includes chapters available offline.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
     if (showMenu) ModalBottomSheet(onDismissRequest = { showMenu = false }) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Filter & sort", style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(value = options.query, onValueChange = { update(options.copy(query = it)) }, label = { Text("Search title, author or cached contents") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-            Text("Content search includes chapters available offline.", style = MaterialTheme.typography.bodySmall)
+            SecondaryButton(onClick = { update(options.clearFilters()) }) { Text("Clear filters") }
             Text("Sort by", style = MaterialTheme.typography.titleSmall)
             LibrarySort.entries.forEach { sort ->
                 FilterChip(selected = options.sort == sort, onClick = { update(options.selectSort(sort)) }, label = { Text(sort.title) })
@@ -286,7 +310,6 @@ fun MyBooksScreen(
             }
             if (labels.isNotEmpty()) Text("Labels", style = MaterialTheme.typography.titleSmall)
             labels.forEach { label -> SelectionRow(label, label in options.labels) { selected -> update(options.copy(labels = if (selected) options.labels + label else options.labels - label)) } }
-            SecondaryButton(onClick = { update(options.clearFilters()) }) { Text("Clear filters") }
             onSyncLabels?.let { sync -> SecondaryButton(onClick = sync) { Text("Sync personal labels") } }
         }
     }

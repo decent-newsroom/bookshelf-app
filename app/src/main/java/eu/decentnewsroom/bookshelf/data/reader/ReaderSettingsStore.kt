@@ -235,7 +235,10 @@ class ReaderSettingsStore(context: Context) {
 
     /** Clears only local reread evidence after an explicit finish has been saved successfully. */
     fun completeReadingCycle(book: BookDetail) {
-        val coordinate = book.summary.coordinate
+        completeReadingCycle(book.summary.coordinate)
+    }
+
+    fun completeReadingCycle(coordinate: String) {
         val existing = _progress.value[coordinate] ?: return
         val completed = readingCycleCompletedProgress(existing)
         if (completed != existing) updateProgress(coordinate, completed, persist = true)

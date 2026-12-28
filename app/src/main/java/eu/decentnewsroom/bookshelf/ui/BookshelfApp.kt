@@ -533,6 +533,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                 isOnline = state.isOnline,
                 onRefresh = { viewModel.refreshDownloadedBook(book) },
                 onEditLabels = if (labelsBelongToOwner) ({ viewModel.dismissBookActions(); labelError = null; editingLabels = book }) else null,
+                onMarkAsRead = { viewModel.dismissBookActions(); viewModel.markBookAsRead(book) },
             )
         }
         editingLabels?.let { book ->
