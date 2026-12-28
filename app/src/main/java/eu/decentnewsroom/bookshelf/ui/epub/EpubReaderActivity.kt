@@ -5,8 +5,8 @@ package eu.decentnewsroom.bookshelf.ui.epub
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.Gravity
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -36,6 +36,8 @@ import org.json.JSONObject
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.epub.EpubPreferences
+import org.readium.r2.navigator.input.InputListener
+import org.readium.r2.navigator.input.TapEvent
 import org.readium.r2.navigator.preferences.Color as ReadiumColor
 import org.readium.r2.navigator.preferences.Theme as ReadiumTheme
 import org.readium.r2.shared.publication.Locator
@@ -57,6 +59,14 @@ class EpubReaderActivity : FragmentActivity() {
     private var contents by mutableStateOf(EpubReaderContents())
     private var currentIndex by mutableStateOf(-1)
     private var contentsOpen by mutableStateOf(false)
+    private var controlsVisible by mutableStateOf(true)
+    private val pageInput = object : InputListener {
+        override fun onTap(event: TapEvent): Boolean {
+            if (!ready || contentsOpen) return false
+            controlsVisible = !controlsVisible
+            return true
+        }
+    }
     private var bookId = ""
     private val preferences by lazy { getSharedPreferences("epub-reading-v1", Context.MODE_PRIVATE) }
 
@@ -78,8 +88,7 @@ class EpubReaderActivity : FragmentActivity() {
         val file = repository.file(book)
         val readerTheme = AppGraph.readerSettings.readerPreferences.value.theme
         val colors = readerTheme.readerColors
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val root = FrameLayout(this).apply {
             setBackgroundColor(colors.background.toArgb())
             ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
                 val padding = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -92,13 +101,15 @@ class EpubReaderActivity : FragmentActivity() {
             setContent { BookshelfTheme(readerTheme, content) }
         }
         val header = composeView {
-            EpubReaderHeader(
-                title = book.title,
-                contentsEnabled = contents.entries.isNotEmpty(),
-                colors = colors,
-                onBack = ::finish,
-                onContents = { contentsOpen = true },
-            )
+            EpubBarVisibility(visible = controlsVisible, atTop = true) {
+                EpubReaderHeader(
+                    title = book.title,
+                    contentsEnabled = contents.entries.isNotEmpty(),
+                    colors = colors,
+                    onBack = ::finish,
+                    onContents = { contentsOpen = true },
+                )
+            }
             if (contentsOpen) {
                 EpubContentsSheet(
                     entries = contents.entries,
@@ -130,20 +141,23 @@ class EpubReaderActivity : FragmentActivity() {
             })
         }
         val footer = composeView {
-            EpubReaderFooter(
-                ready = ready,
-                progress = progress,
-                chapterTitle = contents.entries.getOrNull(currentIndex)?.title,
-                contentsEnabled = contents.entries.isNotEmpty(),
-                colors = colors,
-                onPrevious = { navigator?.goBackward() },
-                onNext = { navigator?.goForward() },
-                onContents = { contentsOpen = true },
-            )
+            EpubBarVisibility(visible = controlsVisible, atTop = false) {
+                EpubReaderFooter(
+                    ready = ready,
+                    progress = progress,
+                    chapterTitle = contents.entries.getOrNull(currentIndex)?.title,
+                    contentsEnabled = contents.entries.isNotEmpty(),
+                    colors = colors,
+                    onPrevious = { navigator?.goBackward() },
+                    onNext = { navigator?.goForward() },
+                    onContents = { contentsOpen = true },
+                )
+            }
         }
-        root.addView(header, LinearLayout.LayoutParams(-1, -2))
-        root.addView(container, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(footer, LinearLayout.LayoutParams(-1, -2))
+        // Keep the navigator's viewport stable so toggling the bars never repaginates the book.
+        root.addView(container, FrameLayout.LayoutParams(-1, -1))
+        root.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        root.addView(footer, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(root)
         root.requestApplyInsets()
 
@@ -182,6 +196,7 @@ class EpubReaderActivity : FragmentActivity() {
                     .commitNow()
                 val reader = supportFragmentManager.findFragmentByTag(NAVIGATOR_TAG) as EpubNavigatorFragment
                 navigator = reader
+                reader.addInputListener(pageInput)
                 ready = true
                 // Optional archive recovery must not delay page turns or saving the initial position.
                 val readingOrder = opened.readingOrder
@@ -206,6 +221,7 @@ class EpubReaderActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        navigator?.removeInputListener(pageInput)
         super.onDestroy()
         publication?.close()
         publication = null

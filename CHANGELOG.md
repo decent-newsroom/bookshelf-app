@@ -7,6 +7,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Tap an EPUB page to hide or show both reader controls without changing the page layout.
 - Match EPUB pages and controls to Paper, Sepia and Night, show the current section and book progress, and browse nested sections in a collapsible Contents sheet.
 - Recover missing EPUB contents from navigation files, chapter headings and document titles, including for previously imported books.
 - Show the book title above Contents and Highlights in the reader controls.

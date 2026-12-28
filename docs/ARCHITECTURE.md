@@ -30,6 +30,8 @@ My Books can import multiple EPUB files through the Android document picker with
 
 Opening an EPUB card launches Readium's EPUB navigator on the app-private file. The reader initializes the app graph when recreated and applies the saved theme to the controls and Readium page colors. Readium locators persist locally. Removing the EPUB also clears its saved position.
 
+The EPUB controls overlay the navigator so hiding and showing them leaves pagination unchanged. Both bars start visible and toggle together on unhandled page taps from Readium. The Contents sheet handles its own dismissal.
+
 The reader builds the Contents sheet off the UI thread after attaching the navigator. It prefers Readium's outline, then tries bounded local EPUB navigation documents and finally derives labels from headings, document titles or section numbers. Only local reading-order targets are selectable. Nested groups and in-document anchors are retained. The outline is rebuilt on open without modifying imports or saved locators. See [ADR 0100](decisions/0100-epub-contents-recovery.md).
 
 Publisher-script controls are deferred, and remote-resource blocking is not yet enforced. An EPUB may therefore execute scripts or request remote resources. Readium integration requires owner build and device verification. Annotations, external identity and social features remain planned. See [ADR 0098](decisions/0098-local-epub-import.md) and [ADR 0099](decisions/0099-local-epub-reader.md).
