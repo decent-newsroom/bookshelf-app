@@ -8,13 +8,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 - Cache opened books outside My Books for fast reopening, expiring unused copies after one week.
-
 - Allow full book refreshes with more than 8 MiB of chapter content.
-
 - Make offline reading storage configurable and remove the per-book snapshot size limit.
-
 - Load remaining book sections in the background, retain more than 500 sections in the reader, and save batches for offline reading with larger cache limits.
-
 - Use a community book's suggested source relay when loading its chapters.
 - Offer to retry unavailable community books on their suggested secure relay.
 - Show unavailable community shelf books as cards with blank covers and their identifiers.

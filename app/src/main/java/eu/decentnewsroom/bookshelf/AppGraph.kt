@@ -304,7 +304,7 @@ object AppGraph {
         if (offlineBookCacheStore == null) {
             offlineBookCacheStore = OfflineBookCache(appContext) {
                 eu.decentnewsroom.bookshelf.data.bookshelf.BookshelfDirectoryRules
-                    .extractBookReferences(localBookshelf.directoryTags.value).mapTo(mutableSetOf()) { it.coordinate }
+                    .extractBookReferences(localBookshelf.directoryTags.value).mapNotNullTo(mutableSetOf()) { it.coordinate }
             }
         }
         if (readerContentCoordinatorStore == null) {
