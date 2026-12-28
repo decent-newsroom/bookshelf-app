@@ -101,7 +101,10 @@ data class CommunityShelf(val id: String, val title: String, val pubkey: String,
     val books: List<BookSummary>, val truncated: Boolean, val references: List<BookReference> = emptyList())
 
 internal fun latestCommunityDirectories(events: List<NostrEvent>): List<NostrEvent> = events
-    .filter { event -> event.tags.count { it.firstOrNull() == "d" } == 1 && event.tags.first { it.firstOrNull() == "d" }.getOrNull(1) != null }
+    .filter { event ->
+        val identifiers = event.tags.filter { it.firstOrNull() == "d" }
+        identifiers.size == 1 && identifiers.single().getOrNull(1)?.let { it != BookshelfDirectoryRules.IDENTIFIER } == true
+    }
     .groupBy { event -> event.pubkey.lowercase() to event.tags.first { it.firstOrNull() == "d" }[1] }
     .values.mapNotNull { revisions -> revisions.sortedWith(compareByDescending<NostrEvent> { it.createdAt }.thenBy { it.id }).firstOrNull() }
     .sortedWith(compareByDescending<NostrEvent> { it.createdAt }.thenBy { it.id })

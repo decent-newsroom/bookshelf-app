@@ -18,6 +18,16 @@ class CommunityShelfRepositoryTest {
         )
         assertEquals(listOf("new", "other"), latestCommunityDirectories(events).map { it.id })
     }
+    @Test fun excludesPersonalDirectoriesWithoutExcludingTheirAuthorsOtherShelves() {
+        fun event(id: String, author: String, identifier: String, time: Long) =
+            NostrEvent(id = id, pubkey = author, createdAt = time, kind = 30045, tags = listOf(listOf("d", identifier)))
+        val events = listOf(
+            event("personal", "alice", BookshelfDirectoryRules.IDENTIFIER, 10),
+            event("shelf", "alice", "favorite-books", 5),
+            event("other-personal", "bob", BookshelfDirectoryRules.IDENTIFIER, 9),
+        )
+        assertEquals(listOf("shelf"), latestCommunityDirectories(events).map { it.id })
+    }
     @Test fun shelfReferencesKeepMoreThanTheHomePreviewInOrder() {
         val author = "a".repeat(64)
         val tags = (1..40).map { listOf("a", "30040:$author:book-$it") }

@@ -7,6 +7,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.2.8]
+
+- Exclude personal My Books directories from community bookshelf discovery.
 - Include audiobook openings in My Books' Last opened sort.
 - Sort My Books by most recent activity when selecting Last opened.
 - Require a longer swipe to trigger book removal in My Books.

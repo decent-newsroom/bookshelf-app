@@ -261,7 +261,7 @@ Android 11 and lower exclude shared preferences, databases, and durable `filesDi
 
 ### Community bookshelf discovery
 
-Home queries configured read relays for recent verified kind 30045 directories while validated internet is available. Discovery selects the newest revision per author and `d` identifier, preserves publication-reference order, and resolves up to 24 kind 30040 books in each of up to eight shelves through the existing API and relay lookup paths (with relay fallback limited to eight unresolved references per shelf). Titles use the `title` tag or the identifier. Results are session-only and never modify My Books; reconnect or Retry refreshes them. Relay limits and unavailable publication metadata can leave shelves or books undiscovered.
+Home queries configured read relays for recent verified kind 30045 directories while validated internet is available. Discovery excludes the personal `my-book-collection` identifier, selects the newest revision per author and `d` identifier, preserves publication-reference order, and resolves up to 24 kind 30040 books in each of up to eight shelves through the existing API and relay lookup paths (with relay fallback limited to eight unresolved references per shelf). Titles use the `title` tag or the identifier. Results are session-only and never modify My Books; reconnect or Retry refreshes them. Relay limits and unavailable publication metadata can leave shelves or books undiscovered. See [ADR 0090](decisions/0090-community-shelf-personal-directories.md).
 
 Opening a community shelf retains its complete ordered references and resolves them incrementally in batches. Unresolved entries stay visible and can be retried; loaded results remain available for the current session when offline.
 
