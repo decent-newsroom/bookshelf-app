@@ -7,6 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Combine duplicate missing-section notices in the reader.
+
 ## [v0.2.9]
 
 - Cache opened books outside My Books for fast reopening, expiring unused copies after one week.

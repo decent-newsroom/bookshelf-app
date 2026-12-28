@@ -394,17 +394,12 @@ internal fun ReaderScreen(
                             progressControls = progressControls,
                         )
                         if (!detail.summary.sectionStreamKnown) {
-                            Text("Some parts could not be resolved. The complete chapter count and reading progress are unavailable.", color = colors.muted)
                             if (!canLoadChapterBatch) Text("Connect to the internet to retry loading the contents.", color = colors.muted)
                             SecondaryButton(
                                 onClick = onRetryOutline,
                                 enabled = canLoadChapterBatch && !isLoadingChapterBatch && !isDownloadingRemainingChapters,
                             ) { Text(if (isLoadingChapterBatch) "Loading contents…" else "Retry loading contents") }
                         }
-                        if (detail.truncated) Text("This reader loaded only part of the publication. Some sections may be unavailable.", color = colors.muted)
-                        val failedSections = detail.chapters.count { !it.available && !it.isDeferred }
-                        if (failedSections > 0) Text("$failedSections sections are unavailable. Their positions remain in the reading order.", color = colors.muted)
-                        if (detail.chapters.any { it.isDeferred }) Text("Additional sections load as you select them.", color = colors.muted)
                         if (isSaved && detail.chapters.any { it.isDeferred }) {
                             if (!canLoadChapterBatch) Text("Connect to the internet to download the remaining sections for offline reading.", color = colors.muted)
                             SecondaryButton(

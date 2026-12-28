@@ -241,7 +241,15 @@ internal fun ReaderHeader(
             }
         }
         detail.summary.summary?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.muted) }
-        if (detail.truncated || detail.chapters.any { !it.available && !it.isDeferred }) ReaderNotice("Some referenced chapters are not available on this device.", colors)
+        val failedSections = detail.chapters.count { !it.available && !it.isDeferred }
+        val hasDeferredSections = detail.chapters.any { it.isDeferred }
+        val notice = buildList {
+            if (!detail.summary.sectionStreamKnown) add("Some parts could not be resolved. The complete chapter count and reading progress are unavailable.")
+            if (failedSections > 0) add("$failedSections ${if (failedSections == 1) "section is" else "sections are"} unavailable. ${if (failedSections == 1) "Its position remains" else "Their positions remain"} in the reading order.")
+            if (hasDeferredSections) add("Additional sections load as you select them.")
+            else if (detail.truncated) add("Only part of the publication was loaded; some sections may be unavailable.")
+        }.joinToString(" ")
+        if (notice.isNotEmpty()) ReaderNotice(notice, colors)
     }
 }
 
