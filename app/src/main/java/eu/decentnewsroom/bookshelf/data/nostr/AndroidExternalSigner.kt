@@ -3,7 +3,6 @@ package eu.decentnewsroom.bookshelf.data.nostr
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import eu.decentnewsroom.bookshelf.domain.BookKinds
 import androidx.core.net.toUri
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
@@ -35,7 +34,7 @@ object AndroidExternalSigner {
         unsignedEventJson: String,
         requestId: String,
     ): Intent =
-        Intent(Intent.ACTION_VIEW, "nostrsigner:${Uri.encode(unsignedEventJson)}".toUri()).apply {
+        Intent(Intent.ACTION_VIEW, "nostrsigner:$unsignedEventJson".toUri()).apply {
             addCategory(Intent.CATEGORY_BROWSABLE)
             setPackage(session.packageName)
             putExtra("type", "sign_event")

@@ -7,6 +7,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Fix event signing requests being rejected by Amber because their payload was URL-encoded.
 - Arrange label choices in wrapping rows in the label editor.
 - Save a typed personal label directly from the keyboard or Add label action.
 - Show personal labels inside My Books cards.
