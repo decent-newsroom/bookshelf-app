@@ -18,8 +18,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
@@ -218,7 +218,7 @@ internal fun MyBooksScreen(
     var epubRows by remember(epubRepository) { mutableStateOf(emptyList<ShelfRow.Local>()) }
     var epubError by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
-    var showBlossomImport by rememberSaveable { mutableStateOf(false) }
+    var showEpubImport by rememberSaveable { mutableStateOf(false) }
     var blossomLink by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     suspend fun refreshEpubs() {
@@ -361,34 +361,31 @@ internal fun MyBooksScreen(
                 )
                 DropdownMenuItem(
                     text = { Text(if (importing) "Importing EPUB…" else "Import EPUB") },
-                    leadingIcon = { Icon(Icons.Outlined.FileUpload, contentDescription = null) },
+                    leadingIcon = { Icon(Icons.Outlined.Book, contentDescription = null) },
                     colors = actionColors,
                     enabled = !importing,
-                    onClick = { showActions = false; picker.launch(arrayOf("application/epub+zip")) },
-                )
-                DropdownMenuItem(
-                    text = { Text("Import EPUB from Blossom link") },
-                    leadingIcon = { Icon(Icons.Outlined.FileUpload, contentDescription = null) },
-                    colors = actionColors,
-                    enabled = !importing,
-                    onClick = { showActions = false; showBlossomImport = true },
+                    onClick = { showActions = false; showEpubImport = true },
                 )
             }
         }
     }
-    if (showBlossomImport) AlertDialog(
-        onDismissRequest = { showBlossomImport = false },
-        title = { Text("Import from Blossom") },
+    if (showEpubImport) AlertDialog(
+        onDismissRequest = { showEpubImport = false },
+        title = { Text("Import EPUB") },
         text = {
             Column {
-                Text("Paste a public HTTPS Blossom blob link. The EPUB will be saved on this device for offline reading.")
+                TextButton(onClick = {
+                    showEpubImport = false
+                    picker.launch(arrayOf("application/epub+zip"))
+                }) { Text("Choose local files") }
+                Text("Or paste a public HTTPS Blossom blob link. The EPUB will be saved on this device for offline reading.")
                 OutlinedTextField(value = blossomLink, onValueChange = { blossomLink = it }, label = { Text("Blossom link") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
             TextButton(enabled = blossomLink.isNotBlank(), onClick = {
                 val link = blossomLink
-                showBlossomImport = false
+                showEpubImport = false
                 scope.launch {
                     importing = true
                     epubError = null
@@ -406,7 +403,7 @@ internal fun MyBooksScreen(
                 }
             }) { Text("Import") }
         },
-        dismissButton = { TextButton(onClick = { showBlossomImport = false }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { showEpubImport = false }) { Text("Cancel") } },
     )
     pendingRemoval?.let { book ->
         AlertDialog(
