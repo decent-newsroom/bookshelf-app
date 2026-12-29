@@ -7,6 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Save matched Nostr books to My Books when importing Gutenberg links.
+- Import EPUBs from public HTTPS links and open an unambiguous matching Nostr publication for recognized Project Gutenberg links.
 - Keep long EPUB prose paragraphs together so internal reader blocks do not force a line break.
 - Space EPUB paragraphs without adding large gaps between internal chunks of the same paragraph.
 - Apply the selected text alignment to imported EPUBs even when publisher styles specify alignment.

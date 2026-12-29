@@ -4,6 +4,7 @@ import eu.decentnewsroom.bookshelf.domain.BookKinds
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -48,6 +49,22 @@ class LocalBookshelfStoreTest {
 
             assertFalse(removed.isSaved)
             assertTrue(LocalBookshelfStore(root).savedBooks.value.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun ensureSavedPersistsWithoutRemovingAnExistingBook() = runBlocking {
+        val root = Files.createTempDirectory("local-bookshelf-ensure").toFile()
+        try {
+            val book = bookSummary("gutenberg", "1")
+            val store = LocalBookshelfStore(root)
+            assertTrue(store.ensureSaved(book)!!.isSaved)
+            val tags = store.directoryTags.value
+            assertNull(store.ensureSaved(book))
+            assertEquals(tags, store.directoryTags.value)
+            assertEquals(listOf(book), LocalBookshelfStore(root).savedBooks.value)
         } finally {
             root.deleteRecursively()
         }

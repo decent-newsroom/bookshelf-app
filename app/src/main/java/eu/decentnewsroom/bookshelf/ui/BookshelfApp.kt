@@ -432,6 +432,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             epubRepository = AppGraph.epubRepository,
                             epubReadingStore = AppGraph.epubReadingStore,
                             onOpenEpub = { epubHash = it.sha256 },
+                            onImportNostrBook = viewModel::saveAndOpenBook,
                             onSyncLabels = if (labelsBelongToOwner && labelOwner != null && state.isOnline) viewModel::refreshPersonalLabels else null,
                         )
 

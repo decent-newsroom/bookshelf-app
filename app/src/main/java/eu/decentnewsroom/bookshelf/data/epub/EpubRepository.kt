@@ -42,14 +42,14 @@ class EpubRepository(context: Context) {
         resolver.openInputStream(uri) ?: throw IOException("Cannot open the selected EPUB")
     }
 
-    suspend fun importBlossomLink(link: String): EpubBook = withContext(Dispatchers.IO) {
+    suspend fun importLink(link: String): EpubBook = withContext(Dispatchers.IO) {
         val url = link.trim().toHttpUrlOrNull()
-            ?: throw IOException("Enter a valid HTTPS Blossom blob link")
+            ?: throw IOException("Enter a valid public HTTPS EPUB link")
+        if (!url.isPublicMediaUrl()) throw IOException("Enter a valid public HTTPS EPUB link")
         val expected = blossomHash(link)
-            ?: throw IOException("Enter an HTTPS Blossom link containing a SHA-256 blob hash")
         val request = Request.Builder().url(url).get().build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("Blossom server returned HTTP ${response.code}")
+            if (!response.isSuccessful) throw IOException("EPUB server returned HTTP ${response.code}")
             val body = response.body
             if (body.contentLength() > EPUB_ARCHIVE_BYTES) epubLimit("EPUB exceeds the 256 MiB import limit")
             importStream(expected) { body.byteStream() }
@@ -252,3 +252,16 @@ internal fun blossomHash(link: String): String? {
     return Regex("(?i)^([0-9a-f]{64})(?:\\.[a-z0-9]+)?$").matchEntire(name)
         ?.groupValues?.get(1)?.lowercase()
 }
+
+/** Recognize Gutenberg's stable ebook, file and cache URL forms. */
+internal fun gutenbergIdFromUrl(link: String): String? {
+    val url = link.trim().toHttpUrlOrNull() ?: return null
+    if (!url.isPublicMediaUrl()) return null
+    if (url.host != "gutenberg.org" && !url.host.endsWith(".gutenberg.org")) return null
+    return Regex("^/(?:ebooks|files|cache/epub)/(\\d+)(?:/|\\.(?:epub|html|txt)|$)")
+        .find(url.encodedPath)?.groupValues?.get(1)?.trimStart('0')?.ifEmpty { "0" }
+}
+
+internal fun gutenbergIdFromIdentifier(identifier: String): String? =
+    Regex("(?i)^pg(\\d+)(?:[-_].*)?$").matchEntire(identifier.trim())
+        ?.groupValues?.get(1)?.trimStart('0')?.ifEmpty { "0" }

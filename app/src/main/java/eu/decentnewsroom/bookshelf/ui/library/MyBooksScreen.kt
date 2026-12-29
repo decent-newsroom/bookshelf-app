@@ -59,6 +59,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import eu.decentnewsroom.bookshelf.data.epub.EpubBook
 import eu.decentnewsroom.bookshelf.data.epub.EpubRepository
+import eu.decentnewsroom.bookshelf.data.epub.gutenbergIdFromUrl
+import eu.decentnewsroom.bookshelf.data.epub.gutenbergIdFromIdentifier
+import eu.decentnewsroom.bookshelf.data.mercury.BookSearchQuery
+import eu.decentnewsroom.bookshelf.data.mercury.SearchScope
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPublicationId
 import eu.decentnewsroom.bookshelf.data.epub.EpubReadingStore
 import eu.decentnewsroom.bookshelf.ui.books.LocalEpubBookCard
@@ -213,13 +217,14 @@ internal fun MyBooksScreen(
     epubRepository: EpubRepository,
     epubReadingStore: EpubReadingStore,
     onOpenEpub: (ReaderPublicationId.LocalEpub) -> Unit,
+    onImportNostrBook: (BookSummary) -> Unit,
 ) {
     val context = LocalContext.current
     var epubRows by remember(epubRepository) { mutableStateOf(emptyList<ShelfRow.Local>()) }
     var epubError by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
     var showEpubImport by rememberSaveable { mutableStateOf(false) }
-    var blossomLink by rememberSaveable { mutableStateOf("") }
+    var epubLink by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     suspend fun refreshEpubs() {
         epubRows = epubRepository.books().map { book ->
@@ -378,25 +383,47 @@ internal fun MyBooksScreen(
                     showEpubImport = false
                     picker.launch(arrayOf("application/epub+zip"))
                 }) { Text("Choose local files") }
-                Text("Or paste a public HTTPS Blossom blob link. The EPUB will be saved on this device for offline reading.")
-                OutlinedTextField(value = blossomLink, onValueChange = { blossomLink = it }, label = { Text("Blossom link") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Or paste a public HTTPS EPUB link, including a Blossom link. Imported EPUBs are saved on this device for offline reading.")
+                OutlinedTextField(value = epubLink, onValueChange = { epubLink = it }, label = { Text("EPUB link") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
-            TextButton(enabled = blossomLink.isNotBlank(), onClick = {
-                val link = blossomLink
+            TextButton(enabled = epubLink.isNotBlank(), onClick = {
+                val link = epubLink
                 showEpubImport = false
                 scope.launch {
                     importing = true
                     epubError = null
                     try {
-                        epubRepository.importBlossomLink(link)
-                        refreshEpubs()
-                        blossomLink = ""
+                        val gutenbergId = gutenbergIdFromUrl(link)
+                        val matchingBook = gutenbergId?.let { id ->
+                            try {
+                                AppGraph.mercuryBooks.search(BookSearchQuery(text = "pg$id", scope = SearchScope.IDENTIFIER))
+                                    .map { it.book }
+                                    .filter { book ->
+                                        val sourceId = book.sourceUrl?.let(::gutenbergIdFromUrl)
+                                        if (sourceId != null) sourceId == id
+                                        else gutenbergIdFromIdentifier(book.identifier) == id
+                                    }
+                                    .distinctBy { it.coordinate }
+                                    .singleOrNull()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                        if (matchingBook != null) {
+                            onImportNostrBook(matchingBook)
+                        } else {
+                            epubRepository.importLink(link)
+                            refreshEpubs()
+                        }
+                        epubLink = ""
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
-                        epubError = failure.message ?: "Could not import this EPUB from Blossom."
+                        epubError = failure.message ?: "Could not import this EPUB from the link."
                     } finally {
                         importing = false
                     }

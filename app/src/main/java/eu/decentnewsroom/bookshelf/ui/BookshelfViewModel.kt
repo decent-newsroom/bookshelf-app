@@ -2206,7 +2206,15 @@ class BookshelfViewModel(
         }
     }
 
-    fun toggleSaved(book: BookSummary) {
+    fun toggleSaved(book: BookSummary) = changeSaved(book, ensureSaved = false)
+
+    fun saveAndOpenBook(book: BookSummary) = changeSaved(book, ensureSaved = true)
+
+    private fun changeSaved(book: BookSummary, ensureSaved: Boolean) {
+        if (ensureSaved && localBookshelf.isSaved(book.coordinate)) {
+            openBook(book)
+            return
+        }
         val state = _uiState.value
         val session = state.signerSession
 
@@ -2227,7 +2235,12 @@ class BookshelfViewModel(
         }
         viewModelScope.launch {
             try {
-                val change = localBookshelf.toggle(book)
+                val change = if (ensureSaved) localBookshelf.ensureSaved(book) else localBookshelf.toggle(book)
+                if (ensureSaved) openBook(book)
+                if (change == null) {
+                    _uiState.update { it.copy(isPublishingDirectory = false) }
+                    return@launch
+                }
                 if (change.isSaved) {
                     _uiState.value.selectedBook?.takeIf { it.summary.coordinate == book.coordinate }?.let { readerContent.cacheOpenedBook(it) }
                 }

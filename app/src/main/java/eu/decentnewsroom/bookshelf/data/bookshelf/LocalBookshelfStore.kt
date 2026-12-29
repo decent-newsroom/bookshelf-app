@@ -74,6 +74,16 @@ class LocalBookshelfStore private constructor(
             }
         }
 
+    /** Add a book only if absent, atomically with other bookshelf changes. */
+    suspend fun ensureSaved(book: BookSummary): LocalBookshelfChange? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (isSaved(book.coordinate)) return@withLock null
+            val nextTags = BookshelfDirectoryRules.toggleBook(_directoryTags.value, book)
+            persistAndApply(nextTags, _savedBooks.value + book)
+            LocalBookshelfChange(isSaved = true, tags = nextTags)
+        }
+    }
+
     fun isSaved(coordinate: String): Boolean =
         BookshelfDirectoryRules
             .extractBookReferences(_directoryTags.value)
