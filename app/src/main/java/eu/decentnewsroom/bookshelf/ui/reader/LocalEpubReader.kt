@@ -14,7 +14,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -32,7 +31,6 @@ import eu.decentnewsroom.bookshelf.ui.ChapterLinkPolicy
 import eu.decentnewsroom.bookshelf.ui.books.BookCoverContent
 import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
-import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 import eu.decentnewsroom.bookshelf.ui.theme.readerColors
 import java.io.File
 import java.util.UUID
@@ -64,29 +62,6 @@ private data class EpubRow(val occurrence: EpubSpineOccurrence, val block: Reade
 private data class EpubVisiblePosition(val row: EpubRow, val offsetPx: Int, val atEnd: Boolean)
 
 private const val EPUB_HEADER_KEY = "epub-reader-header"
-
-@Composable
-private fun EpubMetadataCard(book: EpubBook, colors: ReaderColors) {
-    ReaderMenuCard(colors) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            BookCoverContent(
-                title = book.title,
-                image = book.coverPath?.let(::File),
-                modifier = Modifier.size(width = 88.dp, height = 124.dp),
-                containerColor = colors.track,
-                monogramColor = colors.accent,
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(book.title, style = MaterialTheme.typography.headlineSmall, color = colors.text)
-                Text(book.author.ifBlank { "Unknown author" }, style = MaterialTheme.typography.bodyLarge, color = colors.muted)
-                if (book.publisher.isNotBlank()) {
-                    Text(book.publisher, style = MaterialTheme.typography.bodySmall, color = colors.muted,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-    }
-}
 
 private data class EpubTextLayout(val offset: Int, val result: TextLayoutResult, val topPx: Int) {
     val end get() = offset + result.layoutInput.text.length
@@ -568,7 +543,23 @@ private fun EpubReaderContent(
             },
         ) {
             if (auxiliary == null) item(key = EPUB_HEADER_KEY) {
-                EpubMetadataCard(opened.book, colors)
+                val book = opened.book
+                val sectionCount = if (spine.size == 1) "1 section" else "${spine.size} sections"
+                ReaderHeader(
+                    title = book.title,
+                    author = book.author,
+                    details = listOfNotNull(book.publisher.takeIf(String::isNotBlank), sectionCount).joinToString(" · "),
+                    summary = book.description.takeIf(String::isNotBlank)?.take(4_000),
+                    colors = colors,
+                    onBack = onBack,
+                    onShowContents = { showContents = true },
+                    onShowSettings = { showSettings = true },
+                    onShowHighlights = { showHighlights = true },
+                    progressControls = progressControls,
+                    cover = { modifier ->
+                        BookCoverContent(book.title, book.coverPath?.let(::File), modifier, colors.track, colors.accent)
+                    },
+                )
             }
             items(rows, key = { it.key }, contentType = { it.block?.part?.javaClass }) { row ->
                 val occurrence = row.occurrence

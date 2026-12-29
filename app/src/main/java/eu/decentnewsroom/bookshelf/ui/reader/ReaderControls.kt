@@ -225,8 +225,38 @@ internal fun ReaderHeader(
     showBookListTip: Boolean, onBookListTipDismissed: () -> Unit,
     progressControls: @Composable () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ReaderControlCards(detail.summary.title, colors, onBack, onBookActions, onShowContents, onShowSettings, onShowHighlights, progressControls) {
+    val failedSections = detail.chapters.count { !it.available && !it.isDeferred }
+    val hasDeferredSections = detail.chapters.any { it.isDeferred }
+    val notice = buildList {
+        if (!detail.summary.sectionStreamKnown) add("Some parts could not be resolved. The complete chapter count and reading progress are unavailable.")
+        if (failedSections > 0) add("$failedSections ${if (failedSections == 1) "section is" else "sections are"} unavailable. ${if (failedSections == 1) "Its position remains" else "Their positions remain"} in the reading order.")
+        if (hasDeferredSections) add("Additional sections load as you select them.")
+        else if (detail.truncated) add("Only part of the publication was loaded; some sections may be unavailable.")
+    }.joinToString(" ")
+    ReaderHeader(
+        title = detail.summary.title,
+        author = detail.summary.authors.joinToString(", "),
+        details = if (detail.summary.sectionStreamKnown) "${detail.availableChapterCount} / ${detail.summary.chapterCount} chapters available"
+            else "${detail.availableChapterCount} chapters available · total unknown",
+        summary = detail.summary.summary,
+        colors = colors,
+        onBack = onBack,
+        onBookActions = onBookActions,
+        onShowContents = onShowContents,
+        onShowSettings = onShowSettings,
+        onShowHighlights = onShowHighlights,
+        progressControls = progressControls,
+        cover = { modifier ->
+            BookCover(
+                detail.summary, modifier, colors.track, colors.accent,
+                readingPresentation = null,
+                badgeBackgroundColor = colors.controls,
+                badgeProgressColor = colors.accent,
+                badgeCheckColor = colors.controls,
+            )
+        },
+        notice = notice,
+        saveAction = {
             OnboardingTooltip(
                 visible = showBookListTip,
                 text = "Save adds this book to your personal My Books list. Remove takes it out again.",
@@ -234,33 +264,38 @@ internal fun ReaderHeader(
             ) {
                 ReaderSaveAction(isSaved, onToggleSaved)
             }
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            BookCover(
-                detail.summary,
-                Modifier.size(width = 88.dp, height = 124.dp),
-                colors.track,
-                colors.accent,
-                readingPresentation = null,
-                badgeBackgroundColor = colors.controls,
-                badgeProgressColor = colors.accent,
-                badgeCheckColor = colors.controls,
-            )
-            Spacer(Modifier.width(14.dp)); Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(text = detail.summary.title, style = MaterialTheme.typography.headlineMedium, color = colors.text, fontWeight = FontWeight.Bold)
-                Text("by ${detail.summary.authors.joinToString(", ").ifBlank { "Unknown author" }}", style = MaterialTheme.typography.bodyLarge, color = colors.muted)
-                Text(if (detail.summary.sectionStreamKnown) "${detail.availableChapterCount} / ${detail.summary.chapterCount} chapters available" else "${detail.availableChapterCount} chapters available · total unknown", style = MaterialTheme.typography.labelLarge, color = colors.muted)
+        },
+    )
+}
+
+@Composable
+internal fun ReaderHeader(
+    title: String,
+    author: String,
+    details: String,
+    summary: String?,
+    colors: ReaderColors,
+    onBack: () -> Unit,
+    onShowContents: () -> Unit,
+    onShowSettings: () -> Unit,
+    onShowHighlights: () -> Unit,
+    progressControls: @Composable () -> Unit,
+    cover: @Composable (Modifier) -> Unit,
+    onBookActions: (() -> Unit)? = null,
+    notice: String = "",
+    saveAction: @Composable () -> Unit = {},
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        ReaderControlCards(title, colors, onBack, onBookActions, onShowContents, onShowSettings, onShowHighlights, progressControls, saveAction)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
+            cover(Modifier.size(width = 88.dp, height = 124.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.headlineMedium, color = colors.text, fontWeight = FontWeight.Bold)
+                Text("by ${author.ifBlank { "Unknown author" }}", style = MaterialTheme.typography.bodyLarge, color = colors.muted)
+                Text(details, style = MaterialTheme.typography.labelLarge, color = colors.muted)
             }
         }
-        detail.summary.summary?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.muted) }
-        val failedSections = detail.chapters.count { !it.available && !it.isDeferred }
-        val hasDeferredSections = detail.chapters.any { it.isDeferred }
-        val notice = buildList {
-            if (!detail.summary.sectionStreamKnown) add("Some parts could not be resolved. The complete chapter count and reading progress are unavailable.")
-            if (failedSections > 0) add("$failedSections ${if (failedSections == 1) "section is" else "sections are"} unavailable. ${if (failedSections == 1) "Its position remains" else "Their positions remain"} in the reading order.")
-            if (hasDeferredSections) add("Additional sections load as you select them.")
-            else if (detail.truncated) add("Only part of the publication was loaded; some sections may be unavailable.")
-        }.joinToString(" ")
+        summary?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.muted) }
         if (notice.isNotEmpty()) ReaderNotice(notice, colors)
     }
 }
