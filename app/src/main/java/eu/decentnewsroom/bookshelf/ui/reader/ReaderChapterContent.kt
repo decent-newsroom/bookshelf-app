@@ -31,7 +31,6 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -40,7 +39,6 @@ import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.BaselineShift
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
@@ -54,7 +52,6 @@ import eu.decentnewsroom.bookshelf.data.reader.ParagraphAlignment
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPreferences
 import eu.decentnewsroom.bookshelf.data.rendering.ChapterBlockKind
 import eu.decentnewsroom.bookshelf.data.rendering.ChapterImageSource
-import eu.decentnewsroom.bookshelf.data.rendering.ChapterTextAlignment
 import eu.decentnewsroom.bookshelf.data.rendering.ChapterTextDirection
 import eu.decentnewsroom.bookshelf.data.rendering.LegacyChapterAnnotations
 import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterBlock
@@ -385,19 +382,8 @@ private class ChapterPartRenderer(
             ChapterTextDirection.Auto -> TextDirection.Content
             null -> TextDirection.Unspecified
         }
-        val preferredAlignment = when {
-            preferences.paragraphAlignment == ParagraphAlignment.Justified -> TextAlign.Justify
-            visible.alignment == ChapterTextAlignment.Center -> TextAlign.Center
-            visible.alignment == ChapterTextAlignment.Right -> TextAlign.Right
-            visible.alignment == ChapterTextAlignment.Left -> TextAlign.Left
-            visible.alignment == ChapterTextAlignment.Start -> TextAlign.Start
-            visible.alignment == ChapterTextAlignment.End -> TextAlign.End
-            visible.alignment == ChapterTextAlignment.Justify -> TextAlign.Justify
-            visible.direction == ChapterTextDirection.RightToLeft -> TextAlign.Start
-            else -> TextAlign.Unspecified
-        }
         val level = visible.headingLevel
-        val style = TextStyle(textAlign = preferredAlignment, textDirection = direction).let { base ->
+        val style = readerChapterTextStyle(preferences, direction).let { base ->
             if (level == null) base else base.copy(
                 fontSize = (preferences.fontSizeSp * if (level == 1) 1.4f else 1.2f).sp,
                 lineHeight = (preferences.fontSizeSp * preferences.lineHeightMultiplier * 1.2f).sp,

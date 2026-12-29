@@ -7,6 +7,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Keep long EPUB prose paragraphs together so internal reader blocks do not force a line break.
+- Space EPUB paragraphs without adding large gaps between internal chunks of the same paragraph.
+- Apply the selected text alignment to imported EPUBs even when publisher styles specify alignment.
 - Import EPUBs from public HTTPS Blossom links into My Books for offline reading, verifying the blob hash.
 - Use the standard reader header for EPUB cover art, metadata and controls. Render image-only covers that wrap local raster images in SVG.
 - Clarify that removing an EPUB deletes its Bookshelf copy and associated data while keeping the imported source file.

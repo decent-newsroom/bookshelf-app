@@ -125,3 +125,7 @@ Update supersession links when revising a decision. Proposed/deferred slices are
 | [ADR 0101: Read local EPUBs in the native Compose reader](0101-native-epub-reader.md) | Accepted and implemented in source. Extends 0076 and 0098. Owner verification pending |
 
 | [ADR 0102: Import EPUBs from Blossom links](0102-blossom-epub-import.md) | Accepted; owner verification pending; extends 0098 and 0101 |
+
+| [ADR 0103: Reader alignment precedence](0103-reader-alignment-precedence.md) | Accepted; owner verification pending; extends 0101 |
+
+| [ADR 0104: EPUB paragraph blocks](0104-epub-paragraph-blocks.md) | Accepted; owner verification pending; extends 0101 |

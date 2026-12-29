@@ -45,6 +45,7 @@ internal fun ReaderSurface(
     showMenusTip: Boolean = false,
     onDismissMenusTip: () -> Unit = {},
     scrollEnabled: Boolean = true,
+    itemSpacing: androidx.compose.ui.unit.Dp = 24.dp,
     menu: @Composable (Modifier) -> Unit,
     content: LazyListScope.() -> Unit,
 ) {
@@ -73,7 +74,7 @@ internal fun ReaderSurface(
                 state = listState,
                 modifier = Modifier.fillMaxSize().then(readerInput),
                 contentPadding = PaddingValues(horizontal = 22.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
+                verticalArrangement = Arrangement.spacedBy(itemSpacing),
                 userScrollEnabled = scrollEnabled && !showNavigationMenus,
                 content = content,
             )

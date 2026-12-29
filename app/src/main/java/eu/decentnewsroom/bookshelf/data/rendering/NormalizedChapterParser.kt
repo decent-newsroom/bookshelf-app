@@ -400,7 +400,9 @@ private class InlineText(private val checkActive: () -> Unit) {
         return buildList {
             do {
                 checkActive()
-                var end = (start + MaxBlockCharacters).coerceAtMost(length)
+                // Keep prose together so layout never inserts a line break mid-paragraph.
+                // Verbatim text remains bounded as it can contain many preserved lines.
+                var end = if (verbatim) (start + MaxBlockCharacters).coerceAtMost(length) else length
                 if (end < length) {
                     val whitespace = text.lastIndexOf(' ', end - 1)
                     val newline = text.lastIndexOf('\n', end - 1)

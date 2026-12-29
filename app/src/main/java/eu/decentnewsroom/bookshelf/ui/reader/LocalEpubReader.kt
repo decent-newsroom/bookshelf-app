@@ -26,6 +26,7 @@ import eu.decentnewsroom.bookshelf.data.reader.ReaderPublicationId
 import eu.decentnewsroom.bookshelf.data.reader.ReaderTheme
 import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterBlock
 import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterDocument
+import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterPart
 import eu.decentnewsroom.bookshelf.ui.BookshelfTab
 import eu.decentnewsroom.bookshelf.ui.ChapterLinkPolicy
 import eu.decentnewsroom.bookshelf.ui.books.BookCoverContent
@@ -62,6 +63,12 @@ private data class EpubRow(val occurrence: EpubSpineOccurrence, val block: Reade
 private data class EpubVisiblePosition(val row: EpubRow, val offsetPx: Int, val atEnd: Boolean)
 
 private const val EPUB_HEADER_KEY = "epub-reader-header"
+
+internal fun epubBlockEndsParagraph(part: ReaderChapterPart): Boolean = when (part) {
+    is ReaderChapterPart.Text -> part.anchorText.endsWith('\n')
+    is ReaderChapterPart.Block -> part.parts.lastOrNull()?.let(::epubBlockEndsParagraph) ?: true
+    else -> true
+}
 
 private data class EpubTextLayout(val offset: Int, val result: TextLayoutResult, val topPx: Int) {
     val end get() = offset + result.layoutInput.text.length
@@ -203,7 +210,7 @@ private fun EpubReaderContent(
     val typographySignature = "${density.density}:${density.fontScale}:${preferences.fontFamily}:${preferences.fontSizeSp}:${preferences.lineHeightMultiplier}:${preferences.paragraphAlignment}"
     val latestTypography by rememberUpdatedState(typographySignature)
     val layoutWidth by remember(listState) { derivedStateOf { listState.layoutInfo.viewportSize.width } }
-    val layoutSignature = "$layoutWidth:$typographySignature"
+    val layoutSignature = "epub-paragraph-blocks-3:$layoutWidth:$typographySignature"
     var laidOutSignature by remember(opened) { mutableStateOf<String?>(null) }
     val rows by remember(opened) {
         derivedStateOf {
@@ -286,7 +293,7 @@ private fun EpubReaderContent(
             val listIndex = rowIndex + if (auxiliary == null) 1 else 0
             val showHeader = retry == 0 && opened.initialTarget == null && jump.position == null && occurrence == spine.first()
             val width = snapshotFlow { listState.layoutInfo.viewportSize.width }.first { it > 0 }
-            val signature = "$width:$latestTypography"
+            val signature = "epub-paragraph-blocks-3:$width:$latestTypography"
             val sameLayout = jump.position?.layout == signature && targetBlock?.key == jump.anchor?.blockKey &&
                 jump.position?.normalizationVersion == EPUB_NORMALIZATION_VERSION && offset == jump.anchor?.textOffset
             val scrollOffset = if (sameLayout) jump.position?.scrollOffsetPx?.coerceAtLeast(0) ?: 0 else 0
@@ -536,6 +543,7 @@ private fun EpubReaderContent(
             selectedTab = selectedTab,
             onTabSelected = onTabSelected,
             scrollEnabled = positioned,
+            itemSpacing = 0.dp,
             menu = { modifier ->
                 ReaderControlsMenu(true, opened.book.title, colors, onBack, null, null,
                     { showContents = true }, { showSettings = true }, { showHighlights = true },
@@ -545,7 +553,8 @@ private fun EpubReaderContent(
             if (auxiliary == null) item(key = EPUB_HEADER_KEY) {
                 val book = opened.book
                 val sectionCount = if (spine.size == 1) "1 section" else "${spine.size} sections"
-                ReaderHeader(
+                Box(Modifier.padding(bottom = 24.dp)) {
+                    ReaderHeader(
                     title = book.title,
                     author = book.author,
                     details = listOfNotNull(book.publisher.takeIf(String::isNotBlank), sectionCount).joinToString(" · "),
@@ -559,7 +568,8 @@ private fun EpubReaderContent(
                     cover = { modifier ->
                         BookCoverContent(book.title, book.coverPath?.let(::File), modifier, colors.track, colors.accent)
                     },
-                )
+                    )
+                }
             }
             items(rows, key = { it.key }, contentType = { it.block?.part?.javaClass }) { row ->
                 val occurrence = row.occurrence
@@ -568,35 +578,37 @@ private fun EpubReaderContent(
                         DisposableEffect(row.key, textLayouts) {
                             onDispose { textLayouts.remove(row.key) }
                         }
-                        ReaderDocumentBlock(
-                            state.document, block, preferences, colors,
-                            onLinkClick = { followLink(occurrence, it) },
-                            loadLocalImage = source::loadImage,
-                            onSaveSelection = { _, start, end ->
-                                val text = state.document.displayedText
-                                val safeStart = text.safeBoundary(start)
-                                val safeEnd = text.safeBoundary(end)
-                                val quote = if (safeEnd - safeStart in 1..4_000) text.substring(safeStart, safeEnd) else ""
-                                if (quote.isNotBlank()) {
-                                    val anchor = EpubTextAnchor.capture(occurrence.key, state.document, block.key, safeStart)
-                                    val highlight = EpubPrivateHighlight(UUID.randomUUID().toString(), anchor, quote, occurrence.path)
-                                    scope.launch {
-                                        try {
-                                            store.updateHighlights(bookId, opened.generation) { it + highlight }?.let { highlights = it }
-                                        } catch (cancelled: CancellationException) {
-                                            throw cancelled
-                                        } catch (failure: Exception) {
-                                            notice = failure.message ?: "Could not save the highlight."
+                        Box(Modifier.padding(bottom = if (epubBlockEndsParagraph(block.part)) 8.dp else 0.dp)) {
+                            ReaderDocumentBlock(
+                                state.document, block, preferences, colors,
+                                onLinkClick = { followLink(occurrence, it) },
+                                loadLocalImage = source::loadImage,
+                                onSaveSelection = { _, start, end ->
+                                    val text = state.document.displayedText
+                                    val safeStart = text.safeBoundary(start)
+                                    val safeEnd = text.safeBoundary(end)
+                                    val quote = if (safeEnd - safeStart in 1..4_000) text.substring(safeStart, safeEnd) else ""
+                                    if (quote.isNotBlank()) {
+                                        val anchor = EpubTextAnchor.capture(occurrence.key, state.document, block.key, safeStart)
+                                        val highlight = EpubPrivateHighlight(UUID.randomUUID().toString(), anchor, quote, occurrence.path)
+                                        scope.launch {
+                                            try {
+                                                store.updateHighlights(bookId, opened.generation) { it + highlight }?.let { highlights = it }
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (failure: Exception) {
+                                                notice = failure.message ?: "Could not save the highlight."
+                                            }
                                         }
-                                    }
-                                } else notice = "Select a shorter passage to save a highlight."
-                            },
-                            highlightRanges = highlightRanges[occurrence.key].orEmpty(),
-                            onTextLayout = { offset, layout, topPx ->
-                                val records = textLayouts.getOrPut(row.key) { mutableStateMapOf() }
-                                records[offset] = EpubTextLayout(offset, layout, topPx)
-                            },
-                        )
+                                    } else notice = "Select a shorter passage to save a highlight."
+                                },
+                                highlightRanges = highlightRanges[occurrence.key].orEmpty(),
+                                onTextLayout = { offset, layout, topPx ->
+                                    val records = textLayouts.getOrPut(row.key) { mutableStateMapOf() }
+                                    records[offset] = EpubTextLayout(offset, layout, topPx)
+                                },
+                            )
+                        }
                     }
                     is EpubSection.Unavailable -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(state.explanation, color = colors.text)

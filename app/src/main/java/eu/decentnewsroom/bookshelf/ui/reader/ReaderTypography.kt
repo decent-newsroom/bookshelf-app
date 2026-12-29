@@ -3,6 +3,7 @@ package eu.decentnewsroom.bookshelf.ui.reader
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.sp
 import eu.decentnewsroom.bookshelf.data.reader.ParagraphAlignment
 import eu.decentnewsroom.bookshelf.data.reader.ReaderFont
@@ -16,6 +17,9 @@ fun readerTextStyle(preferences: ReaderPreferences): TextStyle =
         lineHeight = (preferences.fontSizeSp * preferences.lineHeightMultiplier).sp,
         textAlign = preferences.paragraphAlignment.textAlign,
     )
+
+internal fun readerChapterTextStyle(preferences: ReaderPreferences, direction: TextDirection): TextStyle =
+    TextStyle(textAlign = preferences.paragraphAlignment.textAlign, textDirection = direction)
 
 private val ReaderFont.composeFontFamily: FontFamily
     get() = when (this) {

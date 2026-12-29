@@ -1,5 +1,6 @@
 package eu.decentnewsroom.bookshelf.data.rendering
 
+import eu.decentnewsroom.bookshelf.ui.reader.epubBlockEndsParagraph
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -74,17 +75,25 @@ class NormalizedChapterParserTest {
     }
 
     @Test
-    fun splitsOversizedTextAndSequentialTablesWithoutMovingAnchors() {
+    fun keepsLongParagraphWholeAndSequentialTablesKeepAnchors() {
         val doc = chapter(
             "<a name=\"start\"></a><p>${"a".repeat(4_095)}😀<span id=\"after\">end</span></p>" +
                 """<table data-reader-table-sequential="true"><tr><th>A</th><td id="second">B</td></tr></table>""",
         )
-        assertEquals(4_095, doc.blocks[0].part.anchorText.length)
-        assertTrue(doc.blocks[1].part.anchorText.startsWith("😀"))
+        assertEquals(4_101, doc.blocks[0].part.anchorText.length)
+        assertTrue(doc.blocks[0].part.anchorText.contains("😀end"))
         assertEquals(doc.blocks[0].key, doc.anchors.getValue("start").blockKey)
         assertEquals(4_097, doc.anchors.getValue("after").textOffset)
         assertEquals(doc.displayedText.indexOf('B'), doc.anchors.getValue("second").textOffset)
-        assertTrue(doc.blocks.drop(2).all { (it.part as ReaderChapterPart.Table).sequential })
+        assertTrue(doc.blocks.drop(1).all { (it.part as ReaderChapterPart.Table).sequential })
+    }
+
+    @Test
+    fun longParagraphsRemainSeparateAndHaveParagraphSpacing() {
+        val doc = chapter("<p>${"word ".repeat(1200)}</p><p>Next paragraph</p>")
+        assertEquals(2, doc.blocks.size)
+        assertTrue(epubBlockEndsParagraph(doc.blocks.first().part))
+        assertTrue(epubBlockEndsParagraph(doc.blocks.last().part))
     }
 
     @Test
