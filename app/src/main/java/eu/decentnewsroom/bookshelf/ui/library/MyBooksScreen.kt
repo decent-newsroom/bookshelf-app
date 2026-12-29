@@ -371,7 +371,7 @@ internal fun MyBooksScreen(
         AlertDialog(
             onDismissRequest = { pendingRemoval = null },
             title = { Text("Remove from My Books?") },
-            text = { Text(if (book is ShelfRow.Local) "Remove ${book.title} and delete its local EPUB file?" else "Remove ${book.title} from My Books?") },
+            text = { Text(if (book is ShelfRow.Local) "Remove ${book.title} and its Bookshelf files, reading data, and cached formatting? The EPUB you imported will remain in its original location." else "Remove ${book.title} from My Books?") },
             confirmButton = {
                 TextButton(onClick = {
                     pendingRemoval = null

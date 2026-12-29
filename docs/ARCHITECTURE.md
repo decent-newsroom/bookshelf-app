@@ -34,7 +34,7 @@ The EPUB route uses the shared Compose reader surface, display settings, Content
 
 A laid-out EPUB block anchors resume to an occurrence, UTF-16 offset, context and a layout-specific scroll hint. Changes of normalization or layout revalidate the anchor before reusing pixels. Auxiliary notes use return locations and do not update linear reading progress. Verified end requires available content for every linear occurrence and a laid-out endpoint in the final occurrence. Position writes are coalesced and flushed on reader disposal or lifecycle stop. Each import generation invalidates pending writes on removal. Nostr private highlights can omit signed evidence, which is required before requesting a publication signature.
 
-EPUB position and highlight files are independent of derivative caches, Nostr stores, cloud backup and device transfer. Settings lists EPUB formatting separately. Confirmed removal deletes only that import and its associated metadata, cover, native state and derivatives. See [ADR 0098](decisions/0098-local-epub-import.md), [ADR 0101](decisions/0101-native-epub-reader.md) and the [implementation record](plans/epub-local-publications.md).
+EPUB position and highlight files are independent of derivative caches, Nostr stores, cloud backup and device transfer. Settings lists EPUB formatting separately. Confirmed removal deletes the app-private EPUB copy and its associated metadata, cover, native state and derivatives. It leaves the source selected in the document picker untouched; the source URI is not retained for removal. See [ADR 0098](decisions/0098-local-epub-import.md), [ADR 0101](decisions/0101-native-epub-reader.md) and the [implementation record](plans/epub-local-publications.md).
 
 ## App navigation
 

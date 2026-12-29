@@ -132,6 +132,7 @@ class EpubRepository(context: Context) {
         return File(directory, "$id.highlights.json")
     }
 
+    /** Removes the app-private import and its data; the picker source is never retained or deleted. */
     suspend fun remove(id: String) = withContext(Dispatchers.IO) {
         val coroutine = currentCoroutineContext()
         require(HASH.matches(id))
