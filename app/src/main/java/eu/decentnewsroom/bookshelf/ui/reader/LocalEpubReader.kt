@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 private data class EpubJump(
     val target: EpubTarget,
@@ -365,7 +366,7 @@ private fun EpubReaderContent(
             val anchor = anchorAt(location, document) ?: return@snapshotFlow null
             val lastItem = (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.key as? String)?.let(rowByKey::get)
             val reachedEnd = location.atEnd && lastItem?.occurrence == spine.last() &&
-                lastItem?.block != null && lastItem.block.key == (sections[spine.last().key] as? EpubSection.Ready)?.document?.blocks?.lastOrNull()?.key &&
+                lastItem.block != null && lastItem.block.key == (sections[spine.last().key] as? EpubSection.Ready)?.document?.blocks?.lastOrNull()?.key &&
                 verifiedOrdinals.size == spine.size
             val ratio = if (reachedEnd) 1f else {
                 val fraction = anchor.textOffset.toFloat() / document.displayedText.length.coerceAtLeast(1)
@@ -377,7 +378,7 @@ private fun EpubReaderContent(
                 lastPosition = position.copy(updatedAtMillis = System.currentTimeMillis())
                 progress = position.fraction
             }
-        }.debounce(500).collect { observation ->
+        }.debounce(500.milliseconds).collect { observation ->
             if (observation != null) lastPosition?.let { store.queuePosition(bookId, opened.generation, it) }
         }
     }
