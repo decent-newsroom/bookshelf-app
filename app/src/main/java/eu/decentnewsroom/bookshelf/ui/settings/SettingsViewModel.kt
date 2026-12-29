@@ -237,6 +237,7 @@ class SettingsViewModel(
         _uiState.update { it.copy(isRefreshingStats = true, message = null) }
         try {
             coroutineScope {
+                val epub = async { AppGraph.epubCache.sizeBytes() }
                 val chapter = async { chapterCache.stats() }
                 val recommendation = async { recommendations.cacheStats() }
                 val rating = async { ratings.cacheStats() }
@@ -245,6 +246,7 @@ class SettingsViewModel(
                 val pendingReviews = async { reviews.pendingCount() }
                 _uiState.update {
                     it.copy(
+                        epubCacheBytes = epub.await(),
                         chapterCacheStats = chapter.await(),
                         recommendationCacheStats = recommendation.await(),
                         ratingCacheStats = rating.await(),
@@ -289,6 +291,7 @@ class SettingsViewModel(
                 targets.forEach { cache ->
                     try {
                         when (cache) {
+                            CacheSelection.Epub -> AppGraph.epubCache.clear()
                             CacheSelection.Chapters -> chapterCache.clear()
                             CacheSelection.Ratings -> ratings.clearCache()
                             CacheSelection.Recommendations -> recommendations.clearCache()

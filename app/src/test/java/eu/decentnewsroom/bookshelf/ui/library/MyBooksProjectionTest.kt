@@ -18,12 +18,14 @@ class MyBooksProjectionTest {
     @Test fun `local epubs follow saved books in default order and participate in title sort`() {
         val saved = listOf(book("nostr-1", "Zulu", "Alice"), book("nostr-2", "Middle", "Bob"))
         val epubs = listOf(EpubBook("first", "Alpha", "Cora"), EpubBook("second", "Beta", "Dana"))
-        val all = mergeEpubBooks(saved, epubs)
-        assertEquals(listOf("nostr-1", "nostr-2", "local-epub:first", "local-epub:second"),
-            projectMyBooks(all, LibraryOptions(), emptyMap(), emptyMap(), emptyMap()).map { it.coordinate })
-        assertEquals(listOf("EPUB", "EPUB"), all.takeLast(2).map { it.type })
-        assertEquals(listOf("local-epub:first", "local-epub:second", "nostr-2", "nostr-1"),
-            projectMyBooks(all, LibraryOptions(sort = LibrarySort.TITLE), emptyMap(), emptyMap(), emptyMap()).map { it.coordinate })
+        val all = saved.map { ShelfRow.Saved(it, emptySet(), null, false, null) } + epubs.map { ShelfRow.Local(it) }
+        val first = ShelfRow.Local(epubs[0]).id
+        val second = ShelfRow.Local(epubs[1]).id
+        val nostrFirst = ShelfRow.Saved(saved[0], emptySet(), null, false, null).id
+        val nostrSecond = ShelfRow.Saved(saved[1], emptySet(), null, false, null).id
+        assertEquals(listOf(nostrFirst, nostrSecond, first, second), projectShelf(all, LibraryOptions()).map { it.id })
+        assertEquals(listOf(first, second, nostrSecond, nostrFirst),
+            projectShelf(all, LibraryOptions(sort = LibrarySort.TITLE)).map { it.id })
     }
 
     @Test fun `cached content matches participate in other filters`() {

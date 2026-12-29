@@ -103,6 +103,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
+import eu.decentnewsroom.bookshelf.AppGraph
 import eu.decentnewsroom.bookshelf.data.discovery.CuratedShelf
 import eu.decentnewsroom.bookshelf.data.highlights.ReaderHighlight
 import eu.decentnewsroom.bookshelf.data.mercury.TrustedCoverImagePolicy
@@ -128,6 +129,8 @@ import eu.decentnewsroom.bookshelf.ui.components.BookshelfBottomBar
 import eu.decentnewsroom.bookshelf.ui.library.MyBooksScreen
 import eu.decentnewsroom.bookshelf.ui.ratings.RatingComposerSheet
 import eu.decentnewsroom.bookshelf.ui.ratings.RatingsSheet
+import eu.decentnewsroom.bookshelf.data.reader.ReaderPublicationId
+import eu.decentnewsroom.bookshelf.ui.reader.LocalEpubReader
 import eu.decentnewsroom.bookshelf.ui.reader.ReaderScreen
 import eu.decentnewsroom.bookshelf.ui.search.SearchScreen
 import eu.decentnewsroom.bookshelf.ui.shell.rememberExternalSignerActions
@@ -151,6 +154,7 @@ import kotlin.time.Duration.Companion.milliseconds
 fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val audioDownloads by viewModel.audiobookDownloadState.collectAsStateWithLifecycle()
+    var epubHash by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val labelOwner = state.signerSession?.pubkey
     val labelStore = eu.decentnewsroom.bookshelf.AppGraph.personalLabels
@@ -207,13 +211,14 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
         }
     }
     BackHandler(
-        enabled = state.selectedBook != null ||
+        enabled = epubHash != null || state.selectedBook != null ||
             state.isLoadingBook ||
             state.isSearchOpen ||
             state.openCommunityShelf != null ||
             state.tab != BookshelfTab.Home,
     ) {
-        if (state.selectedBook != null || state.isLoadingBook) viewModel.closeBook()
+        if (epubHash != null) epubHash = null
+        else if (state.selectedBook != null || state.isLoadingBook) viewModel.closeBook()
         else if (state.openCommunityShelf != null) viewModel.closeCommunityShelf()
         else viewModel.returnHome()
     }
@@ -237,7 +242,7 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (state.selectedBook == null) {
+                if (state.selectedBook == null && epubHash == null) {
                     Column {
                         AudiobookMiniPlayer(viewModel.audiobookPlayback, viewModel::reopenActiveAudiobook)
                         BookshelfBottomBar(
@@ -255,7 +260,26 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                 color = MaterialTheme.colorScheme.background,
             ) {
                 val selectedBook = state.selectedBook
+                val localHash = epubHash
                 when {
+                    localHash != null -> key(localHash) {
+                        LocalEpubReader(
+                            bookId = ReaderPublicationId.LocalEpub(localHash),
+                            repository = AppGraph.epubRepository,
+                            cache = AppGraph.epubCache,
+                            store = AppGraph.epubReadingStore,
+                            preferences = state.readerPreferences,
+                            selectedTab = state.tab,
+                            onBack = { epubHash = null },
+                            onTabSelected = { tab -> epubHash = null; viewModel.selectTab(tab) },
+                            onFontSize = viewModel::setReaderFontSize,
+                            onLineHeight = viewModel::setReaderLineHeight,
+                            onTheme = viewModel::setReaderTheme,
+                            onAlignment = viewModel::setReaderParagraphAlignment,
+                            onFont = AppGraph.readerSettings::setFontFamily,
+                        )
+                    }
+
                     selectedBook != null && selectedBook.summary.isAudiobook -> key(state.readerOpenRequestId) {
                         val coordinate = selectedBook.summary.coordinate
                         AudiobookScreen(
@@ -405,6 +429,9 @@ fun BookshelfApp(viewModel: BookshelfViewModel = viewModel()) {
                             audiobookOpenedAt = state.audiobookOpenedAt,
                             labelsByBook = personalLabels,
                             onEditLabels = { if (labelsBelongToOwner) { labelError = null; editingLabels = it } },
+                            epubRepository = AppGraph.epubRepository,
+                            epubReadingStore = AppGraph.epubReadingStore,
+                            onOpenEpub = { epubHash = it.sha256 },
                             onSyncLabels = if (labelsBelongToOwner && labelOwner != null && state.isOnline) viewModel::refreshPersonalLabels else null,
                         )
 

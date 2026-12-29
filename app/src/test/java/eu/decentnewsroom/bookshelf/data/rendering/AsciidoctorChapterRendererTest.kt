@@ -1,9 +1,5 @@
 package eu.decentnewsroom.bookshelf.data.rendering
 
-import androidx.compose.ui.text.AnnotatedString
-import eu.decentnewsroom.bookshelf.ui.reader.ChapterBlockKind
-import eu.decentnewsroom.bookshelf.ui.reader.ReaderChapterPart
-import eu.decentnewsroom.bookshelf.ui.reader.parseChapterContent
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,7 +30,7 @@ class AsciidoctorChapterRendererTest {
         """.trimIndent()
 
         val rendered = AsciidoctorChapterRenderer().render(source) as RenderedChapter.Html
-        val parts = parseChapterContent(rendered.html) { AnnotatedString(it) }
+        val parts = parseLegacyChapterContent(rendered.html, literalAnnotations)
         val example = parts.filterIsInstance<ReaderChapterPart.Verbatim>().single()
 
         assertTrue(rendered.html.contains("Welcome to The Orchard."))
@@ -63,7 +59,7 @@ class AsciidoctorChapterRendererTest {
             After both clips.
         """.trimIndent()
         val rendered = AsciidoctorChapterRenderer().render(source) as RenderedChapter.Html
-        val content = parseChapterContent(rendered.html) { AnnotatedString(it) }
+        val content = parseLegacyChapterContent(rendered.html, literalAnnotations)
 
         assertEquals(
             listOf("https://example.com/first.mp3?a=1&b=2", "https://example.com/last.ogg"),
@@ -88,7 +84,7 @@ class AsciidoctorChapterRendererTest {
             </div>
         """.trimIndent()
 
-        val content = parseChapterContent(html) { AnnotatedString(it) }
+        val content = parseLegacyChapterContent(html, literalAnnotations)
 
         assertEquals("https://example.com/clip.mp3", content.filterIsInstance<ReaderChapterPart.Audio>().single().source)
         assertFalse(content.joinToString("") { it.anchorText }.contains("Your browser"))
@@ -109,7 +105,7 @@ class AsciidoctorChapterRendererTest {
             After both figures.
         """.trimIndent()
         val rendered = AsciidoctorChapterRenderer().render(source) as RenderedChapter.Html
-        val content = parseChapterContent(rendered.html) { AnnotatedString(it) }
+        val content = parseLegacyChapterContent(rendered.html, literalAnnotations)
         val firstParagraph = content.first() as ReaderChapterPart.Text
         assertTrue(firstParagraph.text.text.contains("Before \uFFFC after."))
         assertEquals("Icon", firstParagraph.inlineImages.values.single().altText)
@@ -122,7 +118,7 @@ class AsciidoctorChapterRendererTest {
             ),
             content.mapNotNull { part ->
                 when (part) {
-                    is ReaderChapterPart.Figure -> part.image.source
+                    is ReaderChapterPart.Figure -> (part.image.reference as ChapterImageSource.Remote).url
                     is ReaderChapterPart.Audio -> part.source
                     else -> null
                 }
@@ -146,11 +142,13 @@ class AsciidoctorChapterRendererTest {
             </div>
             <p>After the figure.</p>
         """.trimIndent()
-        val content = parseChapterContent(html) { AnnotatedString(it) }
+        val content = parseLegacyChapterContent(html, literalAnnotations)
         val figure = content.filterIsInstance<ReaderChapterPart.Figure>().single()
 
         assertEquals("Boats & piers", figure.image.altText)
         assertEquals("Figure 1. The harbor", figure.caption?.text)
+        assertTrue(figure.captionStart > 1)
+        assertEquals("Figure 1. The harbor", figure.anchorText.substring(figure.captionStart))
         assertTrue(content.last().anchorText.contains("After the figure."))
     }
 
@@ -194,7 +192,7 @@ class AsciidoctorChapterRendererTest {
             |===
         """.trimIndent()
         val rendered = AsciidoctorChapterRenderer().render(source) as RenderedChapter.Html
-        val parts = parseChapterContent(rendered.html) { AnnotatedString(it) }
+        val parts = parseLegacyChapterContent(rendered.html, literalAnnotations)
             .filterNot { it is ReaderChapterPart.Text }
         val quote = parts[0] as ReaderChapterPart.Block
         assertEquals(ChapterBlockKind.Quote, quote.kind)
@@ -202,7 +200,7 @@ class AsciidoctorChapterRendererTest {
         assertTrue(quote.anchorText.contains("Persuasion"))
 
         assertEquals(
-            ReaderChapterPart.Verbatim(AnnotatedString("First line\n  Indented second line"), isVerse = true),
+            ReaderChapterPart.Verbatim(ReaderStyledText("First line\n  Indented second line"), isVerse = true),
             parts[1],
         )
         assertEquals(ReaderChapterPart.Divider, parts[2])
@@ -211,7 +209,7 @@ class AsciidoctorChapterRendererTest {
         assertEquals(ChapterBlockKind.CalloutList, callouts.kind)
         assertEquals("1", (callouts.parts.single() as ReaderChapterPart.Block).label)
         assertEquals(
-            ReaderChapterPart.Verbatim(AnnotatedString("This *stays* literal.\n  This line is indented."), isVerse = false),
+            ReaderChapterPart.Verbatim(ReaderStyledText("This *stays* literal.\n  This line is indented."), isVerse = false),
             parts[5],
         )
         val admonition = parts[6] as ReaderChapterPart.Block
@@ -232,7 +230,7 @@ class AsciidoctorChapterRendererTest {
             <hr>
             <audio controls src="https://example.com/clip.mp3"></audio>
         """.trimIndent()
-        val parts = parseChapterContent(html) { AnnotatedString(it) }.filterNot { it is ReaderChapterPart.Text }
+        val parts = parseLegacyChapterContent(html, literalAnnotations).filterNot { it is ReaderChapterPart.Text }
         val table = parts[0] as ReaderChapterPart.Table
         assertEquals("Lookup", table.captionText)
         assertEquals(2, table.rows[0][0].columns)
@@ -261,4 +259,11 @@ class AsciidoctorChapterRendererTest {
         assertFalse(html.contains("<style>"))
         assertFalse(html.contains(":root"))
     }
+}
+
+/** Characterizes the structure parser independently of Android's HTML-to-text conversion. */
+private val literalAnnotations = object : LegacyChapterAnnotations {
+    override fun html(fragment: String) = ReaderStyledText(fragment)
+    override fun plain(text: String) = ReaderStyledText(text)
+    override fun join(parts: List<ReaderChapterText>) = ReaderStyledText(parts.joinToString("") { it.text })
 }

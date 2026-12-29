@@ -134,10 +134,6 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.quartz)
-    implementation("androidx.fragment:fragment-ktx:1.8.9")
-    implementation("org.readium.kotlin-toolkit:readium-shared:3.1.2")
-    implementation("org.readium.kotlin-toolkit:readium-streamer:3.1.2")
-    implementation("org.readium.kotlin-toolkit:readium-navigator:3.1.2")
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 

@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +50,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightAnchors
 import eu.decentnewsroom.bookshelf.data.highlights.ReaderHighlight
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPreferences
+import eu.decentnewsroom.bookshelf.data.rendering.isReaderTextBoundary
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.ui.reader.readerTextStyle
 import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
@@ -61,7 +63,9 @@ internal fun uniquelySelectedRange(displayedText: String, selectedText: String):
     if (selectedText.isEmpty()) return null
     val start = displayedText.indexOf(selectedText)
     if (start < 0 || displayedText.indexOf(selectedText, start + 1) >= 0) return null
-    return start until (start + selectedText.length)
+    val end = start + selectedText.length
+    if (!displayedText.isReaderTextBoundary(start) || !displayedText.isReaderTextBoundary(end)) return null
+    return start until end
 }
 
 @Composable
@@ -75,11 +79,28 @@ internal fun HighlightableChapterText(
     highlightRanges: List<IntRange>? = null,
     inlineContent: Map<String, InlineTextContent> = emptyMap(),
 ) {
-    val selectionState = rememberSelectionState()
     val displayedText = text.text
     val ranges = highlightRanges ?: rememberChapterHighlightRanges(chapter, highlights, displayedText)
+    SelectableReaderText(text, ranges, preferences, colors, inlineContent, onSaveSelection = { first, end ->
+        onSaveHighlight(chapter, displayedText, first, end)
+    })
+}
+
+@Composable
+internal fun SelectableReaderText(
+    text: AnnotatedString,
+    ranges: List<IntRange>,
+    preferences: ReaderPreferences,
+    colors: ReaderColors,
+    inlineContent: Map<String, InlineTextContent> = emptyMap(),
+    textStyle: TextStyle = TextStyle(),
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onSaveSelection: ((Int, Int) -> Unit)? = null,
+) {
+    val selectionState = rememberSelectionState()
+    val displayedText = text.text
     val selectedText = selectionState.selectedTexts.singleOrNull()?.text
-    val selectedRange = selectedText?.let { uniquelySelectedRange(displayedText, it) }
+    val selectedRange = if (onSaveSelection != null) selectedText?.let { uniquelySelectedRange(displayedText, it) } else null
     val textLayoutResult = remember { mutableStateOf<TextLayoutResult?>(null) }
     val selectionControlGap = with(LocalDensity.current) { 48.dp.roundToPx() }
 
@@ -92,10 +113,14 @@ internal fun HighlightableChapterText(
                     preferences = preferences,
                     colors = colors,
                     inlineContent = inlineContent,
-                    onTextLayout = { textLayoutResult.value = it },
+                    textStyle = textStyle,
+                    onTextLayout = {
+                        if (onSaveSelection != null) textLayoutResult.value = it
+                        onTextLayout?.invoke(it)
+                    },
                 )
             }
-            if (selectedRange != null) {
+            if (selectedRange != null && onSaveSelection != null) {
                 textLayoutResult.value?.let { layout ->
                     val startBounds = layout.getBoundingBox(selectedRange.first)
                     val endBounds = layout.getBoundingBox(selectedRange.last.coerceAtMost(displayedText.lastIndex))
@@ -129,7 +154,7 @@ internal fun HighlightableChapterText(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Button(onClick = {
-                                    onSaveHighlight(chapter, displayedText, selectedRange.first, selectedRange.last + 1)
+                                    onSaveSelection(selectedRange.first, selectedRange.last + 1)
                                     selectionState.clear()
                                 }) { Text("Create highlight") }
                                 SecondaryButton(onClick = selectionState::clear) { Text("Cancel") }
@@ -139,7 +164,7 @@ internal fun HighlightableChapterText(
                 }
             }
         }
-        if (selectedText != null && selectedRange == null) {
+        if (onSaveSelection != null && selectedText != null && selectedRange == null) {
             Text(
                 "This passage appears more than once in the chapter. Refine the selection to save an exact highlight.",
                 style = MaterialTheme.typography.bodySmall,
@@ -180,6 +205,7 @@ internal fun HighlightedChapterText(
     colors: ReaderColors,
     inlineContent: Map<String, InlineTextContent> = emptyMap(),
     onTextLayout: (TextLayoutResult) -> Unit = {},
+    textStyle: TextStyle = TextStyle(),
 ) {
     val annotatedText = remember(text, ranges, colors.accent) {
         text.withHighlightRanges(ranges, colors.accent.copy(alpha = 0.24f))
@@ -189,7 +215,7 @@ internal fun HighlightedChapterText(
         modifier = Modifier.fillMaxWidth(),
         inlineContent = inlineContent,
         onTextLayout = onTextLayout,
-        style = MaterialTheme.typography.bodyLarge.merge(readerTextStyle(preferences)).copy(color = colors.text),
+        style = MaterialTheme.typography.bodyLarge.merge(readerTextStyle(preferences)).merge(textStyle).copy(color = colors.text),
     )
 }
 
@@ -260,7 +286,7 @@ internal fun HighlightCard(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SecondaryButton(onClick = onOpen) { Text("Jump to passage") }
             if (highlight.publishedEventId == null && deliveryStatus == null) {
-                SecondaryButton(onClick = onPublish) { Text("Publish") }
+                if (highlight.chapterEvent != null) SecondaryButton(onClick = onPublish) { Text("Publish") }
                 SecondaryButton(onClick = onDelete) { Text("Delete") }
             }
         }

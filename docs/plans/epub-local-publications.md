@@ -1,512 +1,105 @@
-I would implement EPUB support in Bookshelf as a **local publication format with a Nostr-native social layer**, rather than as another Nostr publication format.
+# Local EPUB publications
 
-The distinction is important: Bookshelf should become capable of reading books that do not exist on Nostr, without making those books second-class citizens in the rest of the application.
+**Implemented in source. Owner verification is pending.** [ADR 0101](../decisions/0101-native-epub-reader.md) places reflowable EPUB 2 and 3 in Bookshelf's Compose reader. The original import layout is unchanged. Readium and its locator prototype have been removed from the application.
 
-The EPUB remains the canonical publication. Nostr carries the reader's relationship with the publication.
+## Implementation record
 
-## **1. Architectural model**
+- My Books uses typed local EPUB hashes and saved Nostr rows. The picker reports individual import failures, retains successful imports and opens the private original through the native route.
+- The package index validates archive names, expansion, package layout, required content and encryption. It preserves spine occurrences and supplies nested Contents from publisher navigation or bounded heading recovery. Reads and recovery do not use external resolvers.
+- The reusable data-layer blocks represent text, semantic ranges, local image references and destinations. EPUB normalization uses a bounded semantic CSS subset. The Nostr adapter retains its legacy HTML spacing and selection projection.
+- The reader shares its Compose surface, typography, navigation controls, and text selection. Local documents load by occurrence and render as lazy rows. JPG, PNG, GIF and WebP images use a bounded raster decoder. Other image types use the text alternative when supplied. Auxiliary notes keep return locations and stay outside progression.
+- Device-local positions recover against UTF-16 text and context or a deterministic block. Independent atomic highlight files store private selections. The cache keeps normalized markup under `cacheDir/epub`. Settings can clear it independently of the original, metadata and reading state.
+- Laid-out text in prose, verse, tables and captions supplies line-level positioning. Destinations without a text layout use the containing block. Cross-block passage selection, complex publisher layout and styled vector image rendering remain limited.
 
-The publication stays local. Selected metadata and reader-generated content can be distributed.
+## Original implementation sequence
 
-This also establishes a useful architectural precedent for locally imported audiobooks. Bookshelf becomes format-agnostic at the library and social layers while retaining format-specific reading and playback engines.
+The sequence below describes the design inputs and verification requirements at the time of cutover. Its prototype references are historical.
 
-## **2. EPUB rendering engine**
 
-I would use [**Readium Kotlin Toolkit**](https://github.com/readium/kotlin-toolkit?utm_source=chatgpt.com) rather than implement EPUB parsing and rendering internally.
+Start with characterization tests. Steps 2 and 3 can proceed independently. Integrate both in steps 4–6 before switching My Books and retiring Readium in step 7. Keep each step reviewable with its own tests.
 
-It is specifically designed for native Android reading applications and provides the underlying rendering and navigation infrastructure without imposing its own library or reader UI.
+### 1. Capture the compatibility baseline
 
-| Capability                   | Readium support                             |
-| ---------------------------- | ------------------------------------------- |
-| EPUB 2 and EPUB 3            | Yes                                         |
-| Reflowable layout            | Yes                                         |
-| Fixed layout                 | Yes                                         |
-| Publisher stylesheets        | Yes                                         |
-| Embedded fonts               | Yes                                         |
-| Illustrations and SVG        | Supported, subject to rendering limitations |
-| Table of contents            | Yes                                         |
-| Pagination and scrolling     | Yes                                         |
-| Internal navigation          | Yes                                         |
-| Text selection               | Yes                                         |
-| Highlight decorations        | Yes                                         |
-| Persistent reading positions | Locator API                                 |
-| Full-text search             | Yes                                         |
-| Text-to-speech               | Yes                                         |
-| Readium LCP DRM              | Optional                                    |
+- Extend `EpubContentsTest` with small generated ZIPs containing real container, OPF, spine and navigation files. Exercise first import, duplicate detection and reopening from private storage. Use self-authored text and images.
+- Pair equivalent XHTML and AsciiDoc excerpts. Record expected semantic order, displayed text, spans, targets, captions and UTF-16 ranges. Include old cached HTML and highlights. `AsciidoctorChapterRendererTest` uses a test annotation callback, so also capture production spacing and selection on Android.
+- Exercise existing `ReaderNavigationTest`, `ReaderTextFormattingTest`, `HighlightReaderTest`, `ChapterLinkPolicyTest`, `ReaderContentCoordinatorOfflineTest` and `MyBooksProjectionTest` cases as the relevant code moves. Preserve the existing Nostr snapshot formats.
 
-Readium provides the publication model, parser and navigator. Bookshelf remains responsible for the application interface, storage and annotation management.
+### 2. Extract shared blocks and the reader boundary
 
+Today `BookshelfViewModel.openBook` can show a saved snapshot immediately. For newly prepared text, `ReaderContentCoordinator.prepareForDisplay` uses `ChapterHtmlCache.renderBook` and `AsciidoctorChapterRenderer` (`asciidoc-kmp`, CSS disabled). `ChapterSection` prefers `renderedHtml` and falls back to raw `content`.
 
-### **Faithful rendering**
+The shared parser still needs to be extracted. `HtmlChapterContent` invokes `parseChapterContent` inside Compose `remember`. `ReaderChapterBlocks.kt` uses Jsoup only for selected structures. Ordinary fragments and surrounding text go through `parseChapterMedia` in `ReaderChapterHtml.kt`, with pattern-based media handling and a Compose `AnnotatedString.fromHtml` callback.
 
-I would make the publisher's design the default, rather than automatically applying Bookshelf's typography.
+1. Move reusable structure, text, inline ranges, media and destination parsing into a non-UI component under `data/rendering`. Evolve `ReaderChapterPart` into a common representation. Keep colors, font metrics, `AnnotatedString`, inline content and click listeners in the Compose adapter. Preserve support for current and legacy AsciiDoc fragments.
+2. Keep one canonical displayed-text projection for selection, anchors and future consumers. Pin paragraph spacing, verse whitespace, U+FFFC image placeholders, figure caption offsets including leading text, table cell newlines and legacy highlight recovery. Use UTF-16 offsets with exclusive ends and safe Unicode boundaries. Verify these against step 1 before routing EPUBs through the parser.
+3. Generalize only the inputs consumed by `ReaderScreen`, `ReaderNavigation` and chapter selection. Use typed publication identity, display metadata, occurrence/parent/depth and entry kind, lazy document access, asset resolution, resume callbacks and available actions. Adapt `BookDetail` and `PublicationOutlineNode` at this boundary. Their references, event kinds and coordinates stay in the Nostr source. Keep its verification, fetching, batching, offline snapshots, revision checks, tracking and delivery unchanged.
+4. Share selection and private text anchors. `ReaderHighlight` and `BookshelfViewModel.saveHighlight` currently require an original `NostrEvent`. Separate private anchor data from publication evidence, preserve existing records and require verified evidence for Nostr publication. Never fabricate a chapter, event or coordinate. Expose only supported actions. Local highlights remain private. The same blocks must be readable outside Compose by [NAR-03](native-book-narration-phase-1.md#nar-03--implement-text-extraction) and future search.
 
-Expose two reading modes:
+### 3. Index the package safely
 
-**Original edition**
+- Extend `EpubRepository` to resolve `META-INF/container.xml`, the OPF manifest and ordered spine `itemref` occurrences. Check package and per-item layout, encryption and required media types when building the package index. Distinguish invalid archives, exceeded limits, fixed layout and unsupported DRM.
+- The importer currently checks encryption method names. For the existing font-obfuscation exception, also verify that every `CipherReference` resolves uniquely to an unused font in the manifest. Reject missing, ambiguous or non-font targets. Add a fixture declaring font obfuscation on XHTML.
+- Preserve current ceilings of 256 MiB input, 10,000 entries, 64 MiB per expanded entry, 512 MiB expanded total, 4 MiB XML, 256 XML levels, 100,000 XML elements and 16 MiB covers. Count bytes actually read, reject duplicate or unsafe entries and keep external entities and DTD processing disabled. Bound enumeration before allocating collections.
+- Unify `resolvePath` and `archivePath`. Split fragments from paths, decode once, normalize relative to the declaring file and match exact validated archive entries. Allow `../` within the archive. Reject escapes above root, absolute filesystem paths, authorities, schemes, backslashes, malformed escapes and ambiguous aliases. Resolve fragment-only links against the current document. Ignore publisher base overrides. Never pass an archive reference to a filesystem or URL loader.
+- Move listing and removal off the UI thread too. Check cancellation while copying, inflating, indexing and traversing. Propagate cancellation through recovery handlers, close streams and clean incomplete writes. One invalid file in a batch must yield a specific, recoverable error without hiding successful imports.
 
-Publisher typography, spacing, ornamentation and layout.
+### 4. Normalize one document at a time
 
-**Personal reading mode**
+Parse supplied local XHTML bytes with Jsoup. Feed sanitized semantic markup directly into the shared parser, bypassing AsciiDoc conversion. Preserve text nodes, Unicode, language, direction, inline order and meaningful whitespace. Unwrap unknown safe elements and retain readable descendants. Never display raw XHTML as the fallback.
 
-User-selected fonts, margins, line heights and colors.
+| Input | Native result |
+| --- | --- |
+| Headings, paragraphs, dialogue, ordered and unordered lists | Preserve levels, nesting, numbering, order and paragraph boundaries. Avoid repeating a generated chapter title above the same heading. |
+| Strong, italic, emphasis, superscript, subscript and inline code | Preserve nested runs and link ranges, including across line breaks. |
+| Block quotes, epigraphs, attribution, poetry, preformatted and literal text | Keep attribution, line breaks, intentional indentation and blank lines. Preserve line-internal styling. |
+| Rules, decorative scene separators, figures and inline images | Keep meaningful breaks and ornaments, alt text and selectable captions in order. |
+| Tables, footnotes, endnotes and cross-references | Keep headers, spans and captions. Preserve note text, links and return destinations. Degrade oversized table layout to ordered readable cells within limits. |
 
-Readium supports toggling publisher styles and overriding reading preferences for reflowable publications. Fixed-layout books necessarily have fewer customization options.
+Allow only bounded semantic hints from inline styles and local stylesheets, using simple selectors. Recognize emphasis, vertical alignment, preserved whitespace, verse indentation, alignment cues, hidden non-reading content and distinctions between prose, quotes and verse. Keep referenced notes reachable. Ignore arbitrary layout, colors, fonts, sizes, line heights, imports and URL-bearing rules. Bookshelf preferences win. Drop scripts, handlers, forms, frames, executable embeds and active media. Never execute publisher code or automatically load remote resources.
 
+Use typed local image references scoped to the book and originating XHTML. Validate manifest membership, type, byte count and decoded pixel bounds before display. Reuse `ChapterFigureImage`, `chapterInlineImage`, caption handling and `ContentScale.Fit` with a network-free local source. Preserve alt text on failure. Keep `ChapterRemoteImage`, `isPublicMediaUrl`, `AppGraph.chapterImageLoader` and guarded audio transport restricted to their existing remote use.
 
-This is particularly valuable for poetry, illustrated editions, textbooks and visually elaborate publications.
+Set explicit budgets for document bytes, DOM depth and node count, CSS work, block count, table dimensions, decoded pixels and concurrent work. Exercise each limit and one beyond it before cutover. Fail safely with a readable explanation if a whole chapter cannot be processed. Recovery samples are never chapter bodies.
 
-## **3. Import pipeline**
+### 5. Connect outline, links and lazy reading
 
-The import process should be entirely device-local and available even to users who are not logged into Nostr.
+- Derive the reading stream from linear spine order. Key each occurrence by file hash, spine ordinal and canonical manifest path. Keep repeated paths distinct. Use the existing hierarchical Contents presentation with independently keyed nodes and optional targets. Prefer EPUB 3 nav, then EPUB 2 NCX and legacy HTML contents. Preserve groups and fill gaps from bounded heading samples, document titles or numbered sections. Keep uncovered spine entries reachable even when other TOC entries are valid.
+- `ReaderNavigation` currently indexes one list item per chapter. Map each Contents destination to an occurrence plus optional decoded fragment. For example, `Text/part.xhtml#one` and `Text/part.xhtml#two` share one body and have separate jump targets. Map IDs and named anchors to block and UTF-16 offsets during normalization. For unlabelled blocks use the stable source element path and text-run ordinal. Keep identity independent of TOC labels, pagination and cache version.
+- Load a target before scrolling, wait for layout and use the visible anchor to highlight its section and ancestors. Prefer the current occurrence for same-document links. For repeated resources without other context use the first matching spine occurrence. A missing fragment falls back to the document start with feedback. Resolve linked auxiliary notes only from validated local manifest XHTML, with a return to the original passage and no extra linear progress. Send only explicit external taps through `ChapterLinkPolicy` and normalized-host confirmation.
+- Reuse the reader's lazy list, controls, navigation, typography and progress observations. `ChapterPartRenderer` currently iterates all parts of a composed chapter. Split large bodies into bounded lazy groups with stable keys and cumulative offsets. Retain the package index for the open session, load the visible or requested chapter first, bound adjacent prefetch and decode images on demand. Avoid whole-archive scans on navigation. Run ZIP access on IO and parsing off main. Cancel stale requests on navigation, close and removal, ignoring late results.
 
-Support Android's system file picker, opening EPUB attachments from other applications, and importing multiple files at once.
+### 6. Persist native reading positions
 
+| Lifetime | Proposed storage and rules |
+| --- | --- |
+| Local import | Keep `filesDir/bookshelf/epubs/<sha256>.epub`, `.json` and optional `.cover` unchanged. Reuse the original bytes as authority. Build missing indexes locally on demand without picker access or reimport. |
+| Durable local state | Use an independent atomic `<sha256>.position.json` beside the import. Keep it out of Nostr stores, `bookshelf_reader.xml` device transfer and cloud backup. Share appearance preferences. |
+| Disposable derivatives | Use `cacheDir/epub/` keyed by hash, normalization version and canonical resource. Bound disk and memory use, write atomically, evict least recently used entries and rebuild corrupt or stale data offline. Include size and clearing in Settings. Leave `ChapterHtmlCache` and Nostr snapshot controls independent. |
 
-Extract the following information from the EPUB package:
+Open at an explicit target, otherwise restore a valid native position. With neither, start at the first readable section. Save occurrence, fragment or deterministic block key, text offset, short context and a layout-specific scroll hint. Revalidate anchors after normalization changes, preferring context recovery within the document over stale pixels. Observe only laid-out reading positions. Coalesce scroll updates and flush on exit. Never save a placeholder, a transient note, or a stale session's observation over the last good position.
 
-| Metadata                 | Purpose                   |
-| ------------------------ | ------------------------- |
-| Title and subtitle       | Library display           |
-| Authors and contributors | Attribution               |
-| Language                 | Filtering and narration   |
-| ISBN                     | Social interoperability   |
-| Publication identifier   | Edition identification    |
-| Publisher                | Edition metadata          |
-| Publication date         | Bibliographic information |
-| Description              | Book detail screen        |
-| Subjects                 | Categories                |
-| Cover                    | Library presentation      |
-| Spine                    | Reading order             |
-| Navigation document      | Table of contents         |
-| Layout properties        | Rendering configuration   |
+Use the linear spine ordinal and approximate fraction through the current resource for local progress. Contents aliases, lazy groups and auxiliary notes do not increase the denominator. Reserve 100% for a verified end of the final readable occurrence with complete order and no missing content. Do not trigger Nostr tracking or completion.
 
-The original EPUB should remain unchanged. Extracted covers, cached metadata and reading state should be stored separately.
+Cache clearing must preserve the book, cover, metadata, progress and private highlights. Confirmed removal cancels pending writes and deletes only the selected book's original, metadata and backups, cover, native position and derivatives. Check cleanup after restart and reimport.
 
-Metadata corrections by the user should not modify the EPUB itself.
+### 7. Switch My Books and retire Readium
 
-## **4. Book identity — independent of storage format**
+Exercise the native route through `onOpenEpub` with the fixtures below before making it the default. Replace the shelf coordinate workaround with a typed local key and keep local rows out of Nostr synchronization, signing, ratings, reviews, tracking, broadcast and download actions. Surface unsupported books without invoking a second reader or deleting the import.
 
-This is arguably the most important architectural addition.
+Port useful cases from `EpubReaderContentsTest` and `EpubReaderTypographyTest`. Once supported books pass the native checks, remove `EpubReaderActivity`, its manifest entry, obsolete `ui/epub` navigation and controls, and `readium-shared`, `readium-streamer` and `readium-navigator` from `app/build.gradle.kts`. Drop `fragment-ktx` only if unused. Remove the prototype locator storage code. Repeat acceptance on the Readium-free build and update the implementation record, architecture and Unreleased entries.
 
-Currently, a Nostr-native book can be identified by its publication event address. An imported EPUB has no such address, and it should not need one.
+## Acceptance checklist
 
-I would distinguish three levels of identity.
+Fixture coverage is in source. The [owner runs builds, tests and device verification](../DEVELOPMENT.md#build-and-test-ownership).
 
-| Level   | Identifies                     | Example                 |
-| ------- | ------------------------------ | ----------------------- |
-| Work    | The abstract literary work     | Pride and Prejudice     |
-| Edition | A particular published edition | ISBN, Gutenberg edition |
-| File    | The exact imported artifact    | SHA-256 of EPUB bytes   |
+- [ ] **Reading parity** — Compare paired AsciiDoc and EPUB fixtures for prose, dialogue, styled verse, lists, tables, quotations, scene breaks, multilingual text, RTL and emoji. Compare blocks, spans, selectable ranges and caption offsets. Check Paper, Sepia and Night, font, size, spacing, alignment, rotation and large text.
+- [ ] **Navigation** — Exercise EPUB 2 NCX and EPUB 3 nav, absent and partial TOCs, nested divisions, repeated spine paths, multiple anchors per resource, encoded paths, cross-file notes and backlinks. Check jump, forward, backward and resume without duplicated or missing text.
+- [ ] **Offline and privacy** — Import multiple files, deduplicate, open supported books, view illustrations, clear caches and reopen in airplane mode. Also instrument online opens to assert zero automatic publication requests, including DNS, media, CSS, relay and signing work. Confirm external HTTPS links require a tap and approval.
+- [ ] **Untrusted inputs** — Exercise malformed ZIP/XML, duplicates, traversal and encoded escapes, expansion and parse limits, entities, scripts, event handlers, remote resources, malicious images, fixed layout and DRM. Require safe failures or readable fallback, with no external reads or execution.
+- [ ] **Native resume and lifecycle** — Check first open, restart, process death, reflow, interrupted writes, missing or corrupt positions and cache or parser version changes. Confirm that cache clearing preserves originals and progress, and that removing and reimporting a book starts it fresh without affecting other titles.
+- [ ] **Performance** — Test many chapters and one large XHTML resource with images. Observe bounded memory and cache growth, responsive jumps, cancellation and no full-book rendering or repeat package scans.
+- [ ] **Regression and retirement** — Recheck verified Nostr opening, offline snapshots, updates, nested Contents, highlighting, progress, tracking and guarded media. Check the final manifest, source, tests and dependency graph for remaining Readium requirements.
 
-### **External identifiers**
+## Deferred work
 
-NIP-73 already supports ISBN identifiers. Bookshelf can reference an external book directly, without requiring anyone to publish the book to Nostr first.
-
-
-
-```json
-["i", "isbn:9780141439518"]
-["k", "isbn"]
-```
-
-I would implement the following identification hierarchy:
-
-| Identifier              | Use                                         |
-| ----------------------- | ------------------------------------------- |
-| ISBN-13                 | Preferred edition identifier                |
-| Project Gutenberg URL   | Public-domain edition                       |
-| Open Library work URL   | Work-level identification                   |
-| Canonical publisher URL | Edition without ISBN                        |
-| EPUB package identifier | Local identification or supporting evidence |
-| SHA-256                 | Exact-file identification and deduplication |
-
-The EPUB package identifier is not necessarily globally reliable. Nor is the file hash a reliable identifier of a literary work: two EPUBs may contain identical text but differ in compression, stylesheets or metadata.
-
-Books without recognized external identifiers should still be importable and shareable. Bookshelf could use the user's published library card as a Nostr reference in these cases.
-
-I would not introduce automatic fuzzy matching of books at this stage. Allow users to manually associate identifiers if necessary.
-
-## **5. Library cards**
-
-Library cards should become the bridge between locally held publications and the Nostr ecosystem.
-
-A library card represents **a reader's relationship with a book**, not a claim to have published or authored it.
-
-LIBRARY CARD
-
-## **Pride and Prejudice**
-
-Jane Austen
-
-English · EPUB
-
-Currently reading
-
-ISBN 9780141439518
-
-&#x20;12 highlights 1 review Local copy
-
-Illustrative Bookshelf library card.
-
-The card could contain:
-
-- Bibliographic metadata and external identifiers.
-- Optional cover image URL.
-- Reading status: want to read, reading, completed, abandoned.
-- Optional rating and reading dates.
-- References to the reader's review.
-- Optional public acquisition or publisher link.
-
-Reuse the existing Bookshelf library card event format, extending it to accommodate external identifiers instead of requiring a Nostr publication address.
-
-If the current format cannot accommodate that distinction, an addressable reader-owned event would be appropriate. Its `d` tag should identify the reader's library entry, rather than a particular file hash.
-
-**The library card must not contain the EPUB, its extracted chapters or its local filesystem path.**
-
-Publishing the card also must not imply that the book is available for download.
-
-## **6. Reviews**
-
-Reviews should work uniformly across imported and Nostr-native books.
-
-For external publications with ISBNs, NIP-22 already provides a mechanism for discussions scoped to external identifiers.
-
-
-
-An example of a short review:
-
-```json
-{
-  "kind": 1111,
-  "content": "An exceptionally precise study of social conventions and self-deception.",
-  "tags": [
-    ["I", "isbn:9780141439518"],
-    ["K", "isbn"],
-    ["i", "isbn:9780141439518"],
-    ["k", "isbn"],
-    ["t", "book-review"]
-  ]
-}
-```
-
-The `book-review` classification is a proposed Bookshelf convention, not a standardized NIP-22 review field.
-
-For reviews that are longer literary essays, Bookshelf could additionally support publishing kind `30023` long-form articles with the corresponding external identifiers.
-
-That would make these reviews available to Decent Newsroom as ordinary literary content — potentially collected into literary magazines or review publications.
-
-Bookshelf could display reviews from other readers of the same edition without either reader possessing the same physical EPUB file.
-
-## **7. Highlights and annotations**
-
-NIP-84 explicitly accommodates highlights from non-Nostr publications through NIP-73 external identifiers. There is no need to invent a separate highlight kind for EPUBs.
-
-
-
-### **Reader interaction**
-
-CHAPTER XI
-
-**Highlight**
-
-Save privately on the device.
-
-**Annotate**
-
-Attach a personal note to the passage.
-
-**Publish**
-
-Sign and distribute a NIP-84 highlight.
-
-Private highlighting should not require signing a Nostr event. Publishing is a separate, deliberate action.
-
-### **Highlight anchoring**
-
-Page numbers are unsuitable for reflowable EPUBs. Changing font size, margins or screen orientation changes pagination.
-
-Readium provides serializable `Locator` objects that can identify locations within publications and retain surrounding textual context.
-
-
-
-Store the complete locator locally:
-
-```json
-{
-  "href": "Text/chapter11.xhtml",
-  "type": "application/xhtml+xml",
-  "locations": {
-    "progression": 0.42
-  },
-  "text": {
-    "before": "...",
-    "highlight": "I declare after all there is no enjoyment like reading!",
-    "after": "..."
-  }
-}
-```
-
-Where available, retain more precise selectors or DOM ranges from the rendering engine.
-
-When restoring a highlight, use the following order:
-
-1. Exact resource and structural locator.
-2. Quoted text with surrounding context.
-3. Text search within the identified chapter.
-4. Full-publication text search.
-5. Display as an unanchored quotation if no unambiguous match exists.
-
-This provides a foundation for eventually displaying other readers' public highlights inside one's own copy of a book, even when the EPUB files are not identical.
-
-### **Published highlight**
-
-```json
-{
-  "kind": 9802,
-  "content": "I declare after all there is no enjoyment like reading!",
-  "tags": [
-    ["i", "isbn:9780141439518"],
-    ["k", "isbn"],
-    ["title", "Pride and Prejudice"],
-    ["author", "Jane Austen"],
-    ["chapter", "Chapter XI"]
-  ]
-}
-```
-
-The bibliographic and chapter tags are proposed extensions. The highlight itself and its external source reference follow NIP-84.
-
-An optional serialized locator could also be published, but the quotation should remain useful independently of it.
-
-For books without recognized identifiers, use a bibliographic `r` reference and optionally reference the reader's library card.
-
-## **8. Internal Bookshelf architecture**
-
-Rather than implementing EPUB support as an isolated feature, I would introduce a shared publication abstraction.
-
-```kotlin
-interface PublicationSource {
-    val identity: PublicationIdentity
-    val metadata: PublicationMetadata
-    val capabilities: Set<PublicationCapability>
-}
-```
-
-```kotlin
-enum class PublicationCapability {
-    READ,
-    LISTEN,
-    SEARCH,
-    HIGHLIGHT,
-    ANNOTATE
-}
-```
-
-Implementations would include:
-
-| Source                       | Content access        | Presentation                  |
-| ---------------------------- | --------------------- | ----------------------------- |
-| `NostrPublicationSource`     | Nostr events          | Existing reader               |
-| `EpubPublicationSource`      | Local EPUB            | Readium                       |
-| `EncryptedPublicationSource` | Authorized decryption | Existing or compatible reader |
-| `LibrivoxPublicationSource`  | Remote audio          | Audio player                  |
-| `LocalAudiobookSource`       | Imported audio        | Audio player                  |
-
-All these implementations feed into the same library, review, annotation and social systems.
-
-This also prepares Bookshelf for the Libation import and narration features without requiring those features to share a rendering engine.
-
-## **9. Local persistence**
-
-Assuming Room or an equivalent local database, I would introduce or extend the following entities.
-
-| Entity                  | Responsibility                                     |
-| ----------------------- | -------------------------------------------------- |
-| `Publication`           | Common bibliographic metadata                      |
-| `PublicationIdentifier` | ISBN, Nostr address, external identifiers          |
-| `LocalAsset`            | File location, MIME type, checksum, size           |
-| `LibraryEntry`          | Reading status and personal metadata               |
-| `ReadingState`          | Last locator, progress, reader preferences         |
-| `Annotation`            | Highlight, locator, note and color                 |
-| `Review`                | Local review draft                                 |
-| `PublishedEvent`        | Association between local objects and Nostr events |
-
-Keep `LocalAsset` distinct from `Publication`. This allows multiple representations of the same publication to coexist.
-
-Deleting an EPUB should not necessarily delete its library card, reviews or highlights. A user may remove the book from their device but retain their reading history.
-
-Conversely, a user should be able to receive someone else's library card without having access to the actual book.
-
-## **10. Unified user interface**
-
-I would not create a separate EPUB library tab.
-
-# **My library**
-
-All books
-
-ReadingCompletedDownloaded
-
-Persuasion
-
-EPUB
-
-The Time Machine
-
-Nostr
-
-Middlemarch
-
-Audiobook
-
-The Secret Garden
-
-EPUB
-
-The Republic
-
-Nostr
-
-Jane Eyre
-
-EPUB
-
-Conceptual unified library. The source format is secondary metadata rather than a separate collection.
-
-The book detail screen should be shared across all formats:
-
-| Section            | Contents                                           |
-| ------------------ | -------------------------------------------------- |
-| Publication        | Cover, title, author, edition                      |
-| Primary action     | Read, listen, acquire or request access            |
-| Reading activity   | Progress, dates, status                            |
-| Notebook           | Highlights and annotations                         |
-| Community          | Public reviews and highlights                      |
-| Sharing            | Publish or update library card                     |
-| Source information | Local file, Nostr publication or external provider |
-
-The only substantial visual difference should be what happens when the user presses **Read**.
-
-## **11. Privacy, security and copyright**
-
-EPUB files are ZIP archives containing web documents and associated resources. Treat imported files as untrusted content.
-
-The import and rendering infrastructure should enforce:
-
-- Archive size and decompression limits, including protection against ZIP bombs and path traversal.
-- No execution of arbitrary publisher-supplied JavaScript in the MVP.
-- No unrestricted access to Android files, application interfaces or Nostr signing functionality.
-- Remote resources blocked by default to prevent tracking.
-- DRM-protected publications detected and reported when unsupported.
-- Explicit consent before publishing metadata, quotations or cover images.
-
-The last point matters because imported commercial EPUBs may contain copyrighted cover art, illustrations and text. Uploading an extracted cover to a Blossom server, for example, is a separate act of distribution. Local cover rendering requires no such upload.
-
-Neither Decent Newsroom nor a relay should receive the original EPUB as part of this implementation.
-
-## **12. Implementation phases**
-
-### **01**
-
-**EPUB reader foundation**
-
-Readium integration, Android file picker, local assets, metadata, covers, navigation and reading position.
-
-Users can import and read EPUBs entirely offline.
-
-### **02**
-
-**Publication abstraction**
-
-Unify local and Nostr publication models, external identifiers and library persistence.
-
-Imported books become first-class library entries.
-
-### **03**
-
-**Social integration**
-
-Extend library cards, reviews, ISBN-scoped queries and existing signing workflows.
-
-Users can participate socially without publishing the book.
-
-### **04**
-
-**Highlights and notebook**
-
-Text selection, persistent locators, decorations, annotation management and NIP-84 publishing.
-
-Private and public highlights work end to end.
-
-### **05**
-
-**Community interoperability**
-
-Discover other readers' highlights and reviews, match quotations, associate editions manually.
-
-Different copies of a book can participate in a shared literary discussion.
-
-### **MVP scope**
-
-| Feature                               | MVP                 |
-| ------------------------------------- | ------------------- |
-| DRM-free EPUB 2/3 imports             | Yes                 |
-| Reflowable and fixed-layout rendering | Yes                 |
-| Publisher styles and embedded fonts   | Yes                 |
-| Offline reading                       | Yes                 |
-| Unified library                       | Yes                 |
-| Reading position and bookmarks        | Yes                 |
-| Private highlights                    | Yes                 |
-| Nostr library cards                   | Yes                 |
-| Nostr reviews                         | Yes                 |
-| NIP-84 highlights                     | Yes                 |
-| Cross-edition highlight matching      | Later               |
-| Encrypted annotation synchronization  | Later               |
-| EPUB media overlays                   | Later               |
-| EPUB editing or conversion            | No                  |
-| EPUB distribution                     | No                  |
-| PDF and arbitrary document imports    | No                  |
-| Commercial DRM integration            | Later, if warranted |
-
-## **13. Testing requirements**
-
-I would build a small EPUB regression corpus covering:
-
-- Conventional novels.
-- Poetry with deliberate line breaks and indentation.
-- Illustrated children's books.
-- Fixed-layout publications.
-- Footnotes and internal hyperlinks.
-- Tables, SVG and mathematical content.
-- Embedded fonts and elaborate typography.
-- Right-to-left and multilingual publications.
-- Malformed archives and unsupported DRM.
-
-Particularly important is verifying that highlights survive changes in font size, reading mode, application restarts and screen orientation.
-
-Readium's format support is a strong starting point, but it does not guarantee perfect rendering of every EPUB. Scripted content, advanced typography and unusual fixed-layout publications need individual testing.
-
-## **14. Implications for the wider ecosystem**
-
-This changes what Bookshelf is, in a useful way.
-
-| Component       | Responsibility                                                  |
-| --------------- | --------------------------------------------------------------- |
-| Bookshelf       | Reading, listening, personal libraries and literary interaction |
-| Decent Newsroom | Publication, distribution, literary reviews and editorial tools |
-| Cordn           | Reader communities and private literary discussion              |
-| Nostr           | Identity, discovery, social activity and interoperability       |
-| EPUB            | Portable, independently distributed book format                 |
-
-It also means that Bookshelf no longer depends on having a sufficiently large catalogue of Nostr-native books to be useful. Anyone with an existing EPUB collection can adopt it immediately, and their literary activity can gradually populate the Nostr ecosystem without duplicating copyrighted publications.
-
-The same applies to locally imported audiobooks.
-
-**Bookshelf would become a general-purpose book reader with a decentralized literary social layer, rather than merely a reader for decentralized publications.**
-
-### **Outstanding implementation decisions**
-
-I have not inspected the current Bookshelf codebase or its existing library card event schema, so the proposed interfaces and database entities are architectural rather than drop-in code. I would verify those before introducing any new event kinds.
-
-My deliberate defaults are local-first storage, publisher-first rendering, manual edition association, explicit public sharing and no commercial DRM support in the initial release. None of the core functionality requires a new Decent Newsroom API or additional server infrastructure.
+Keep external edition identifiers distinct from exact-file hashes. Library cards, reviews and public highlights need a separate identity and explicit sharing decision. The earlier proposal's ISBN, NIP-73, NIP-22 and NIP-84 examples remain available in this file's history at `84d7e0e`. Cross-edition matching, notebooks, narration, publication-wide search, media overlays and encrypted sources are outside the first EPUB release. No separate EPUB implementations of these features are planned.

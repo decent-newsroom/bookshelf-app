@@ -17,6 +17,7 @@ enum class CacheSelection(val label: String) {
     Recommendations("Book recommendations"),
     OfflineBooks("Offline reading"),
     Audiobooks("Audiobook downloads"),
+    Epub("EPUB formatting"),
 }
 
 data class SettingsUiState(
@@ -31,6 +32,7 @@ data class SettingsUiState(
     val pendingHighlightCount: Int = 0,
     val pendingHighlightDetails: List<String> = emptyList(),
     val pendingReviewCount: Int = 0,
+    val epubCacheBytes: Long = 0,
     val chapterCacheStats: ChapterHtmlCacheStats = ChapterHtmlCacheStats(),
     val recommendationCacheStats: BookRecommendationCacheStats = BookRecommendationCacheStats(),
     val ratingCacheStats: BookRatingCacheStats = BookRatingCacheStats(),

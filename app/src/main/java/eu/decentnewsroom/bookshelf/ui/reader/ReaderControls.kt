@@ -27,11 +27,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import eu.decentnewsroom.bookshelf.data.reader.ReaderFont
 import eu.decentnewsroom.bookshelf.data.reader.ParagraphAlignment
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPreferences
 import eu.decentnewsroom.bookshelf.data.reader.ReaderTheme
 import eu.decentnewsroom.bookshelf.domain.BookChapter
-import eu.decentnewsroom.bookshelf.domain.PublicationOutlineNode
 import eu.decentnewsroom.bookshelf.ui.BookshelfTab
 import eu.decentnewsroom.bookshelf.ui.books.BookCover
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
@@ -46,14 +46,14 @@ import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 internal fun ReaderControlsMenu(
     isSaved: Boolean,
     bookTitle: String,
-    colors: ReaderColors, onBack: () -> Unit, onToggleSaved: () -> Unit, onBookActions: () -> Unit,
+    colors: ReaderColors, onBack: () -> Unit, onToggleSaved: (() -> Unit)?, onBookActions: (() -> Unit)?,
     onShowContents: () -> Unit, onShowSettings: () -> Unit, onShowHighlights: () -> Unit,
     progressControls: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth().padding(12.dp).verticalScroll(rememberScrollState())) {
         ReaderControlCards(bookTitle, colors, onBack, onBookActions, onShowContents, onShowSettings, onShowHighlights, progressControls) {
-            ReaderSaveAction(isSaved, onToggleSaved)
+            onToggleSaved?.let { ReaderSaveAction(isSaved, it) }
         }
     }
 }
@@ -63,7 +63,7 @@ private fun ReaderControlCards(
     bookTitle: String,
     colors: ReaderColors,
     onBack: () -> Unit,
-    onBookActions: () -> Unit,
+    onBookActions: (() -> Unit)?,
     onShowContents: () -> Unit,
     onShowSettings: () -> Unit,
     onShowHighlights: () -> Unit,
@@ -103,7 +103,7 @@ internal fun ReaderMenuCard(
 internal fun ReaderNavigationCard(
     colors: ReaderColors,
     onBack: () -> Unit,
-    onBookActions: () -> Unit,
+    onBookActions: (() -> Unit)?,
     settingsAction: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     saveAction: @Composable () -> Unit,
@@ -126,8 +126,10 @@ internal fun ReaderNavigationCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.weight(1f, fill = false)) { saveAction() }
-                    FilledTonalIconButton(onClick = onBookActions, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Book actions")
+                    if (onBookActions != null) {
+                        FilledTonalIconButton(onClick = onBookActions, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Book actions")
+                        }
                     }
                 }
             }
@@ -264,13 +266,26 @@ internal fun ReaderHeader(
 }
 
 @Composable
-internal fun ReaderSettingsSheet(preferences: ReaderPreferences, onFontSizeChanged: (Float) -> Unit, onLineHeightChanged: (Float) -> Unit, onThemeChanged: (ReaderTheme) -> Unit, onParagraphAlignmentChanged: (ParagraphAlignment) -> Unit, onDismiss: () -> Unit) {
+internal fun ReaderSettingsSheet(preferences: ReaderPreferences, onFontSizeChanged: (Float) -> Unit, onLineHeightChanged: (Float) -> Unit, onThemeChanged: (ReaderTheme) -> Unit, onParagraphAlignmentChanged: (ParagraphAlignment) -> Unit, onDismiss: () -> Unit, onFontChanged: ((ReaderFont) -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Reader", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             BackCloseButton(onClick = onDismiss, close = true)
         }
         ReaderSettingsControls(preferences, onFontSizeChanged, onLineHeightChanged, onThemeChanged, onParagraphAlignmentChanged)
+        if (onFontChanged != null) {
+            Text("Font", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReaderFont.entries.forEach { font ->
+                    val label = when (font) {
+                        ReaderFont.System -> "System"
+                        ReaderFont.Serif -> "Serif"
+                        ReaderFont.SansSerif -> "Sans serif"
+                    }
+                    FilterChip(preferences.fontFamily == font, { onFontChanged(font) }, label = { Text(label) }, colors = readerSettingChipColors())
+                }
+            }
+        }
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -318,8 +333,9 @@ internal fun ReaderContentsSheet(chapters: List<BookChapter>, currentChapterInde
 /** Collapsible preorder list; indentation is bounded, but accessibility retains the true level. */
 @Composable
 internal fun ReaderOutlineContentsSheet(
-    entries: List<PublicationOutlineNode>, activeKeys: Set<String>, expandedKeys: Set<String>, structureKnown: Boolean,
-    colors: ReaderColors, onDismiss: () -> Unit, onToggleDivision: (String) -> Unit, onEntrySelected: (String) -> Unit,
+    entries: List<ReaderOutlineEntry>, activeKeys: Set<String>, expandedKeys: Set<String>, structureKnown: Boolean,
+    colors: ReaderColors, onDismiss: () -> Unit, onToggleDivision: (String) -> Unit,
+    sectionCount: Int = entries.count { !it.isDivision }, localGroupsOnly: Boolean = false, onEntrySelected: (String) -> Unit,
 ) {
     val visibleEntries = visibleReaderContents(entries, expandedKeys)
     val parents = entries.mapNotNullTo(mutableSetOf()) { it.parentKey }
@@ -328,21 +344,25 @@ internal fun ReaderOutlineContentsSheet(
             Text("Contents", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             BackCloseButton(onClick = onDismiss, close = true)
         }
-        Text(if (structureKnown) "${entries.count { !it.isDivision }} sections" else "Complete section count unavailable", color = colors.muted)
+        Text(if (structureKnown) "$sectionCount sections" else "Complete section count unavailable", color = colors.muted)
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
             items(visibleEntries, key = { it.occurrenceKey }) { entry ->
                 val selected = entry.occurrenceKey in activeKeys
                 Row(Modifier.fillMaxWidth().padding(start = (entry.depth.coerceIn(0, 5) * 14).dp)
                     .clip(RoundedCornerShape(8.dp)).background(if (selected) colors.track else Color.Transparent),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).clickable { onEntrySelected(entry.occurrenceKey) }
+                    Column(Modifier.weight(1f).clickable {
+                        if (entry.isDivision && entry.chapterIndex == null && entry.occurrenceKey in parents && localGroupsOnly) {
+                            onToggleDivision(entry.occurrenceKey)
+                        } else onEntrySelected(entry.occurrenceKey)
+                    }
                         .semantics { contentDescription = "${if (entry.isDivision) "Division" else "Section"}, level ${entry.depth + 1}, ${entry.title}" }
                         .padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(entry.title, style = if (entry.isDivision) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                             color = if (selected) colors.accent else colors.text, fontWeight = if (entry.isDivision) FontWeight.Bold else FontWeight.Medium)
                         entry.diagnostic?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.muted) }
                     }
-                    if (entry.isDivision && entry.occurrenceKey in parents) {
+                    if (entry.occurrenceKey in parents) {
                         val expanded = entry.occurrenceKey in expandedKeys
                         TextButton(onClick = { onToggleDivision(entry.occurrenceKey) },
                             modifier = Modifier.semantics { contentDescription = "${if (expanded) "Collapse" else "Expand"} ${entry.title}" }) {
@@ -356,7 +376,7 @@ internal fun ReaderOutlineContentsSheet(
 }
 
 @Composable
-internal fun ReaderDivision(entry: PublicationOutlineNode, preferences: ReaderPreferences, colors: ReaderColors) {
+internal fun ReaderDivision(entry: ReaderOutlineEntry, preferences: ReaderPreferences, colors: ReaderColors) {
     val scale = when (entry.depth) { 0 -> 1.65f; 1 -> 1.45f; else -> 1.25f }
     Column(Modifier.fillMaxWidth().padding(vertical = 36.dp).semantics { heading() },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(24.dp)) {

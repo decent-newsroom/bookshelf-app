@@ -13,7 +13,7 @@ Bookshelf is a native Kotlin/Jetpack Compose Android app. `AppGraph` owns proces
 | `data/mercury` | REST access, publication mapping, chapter-source settings/retrieval |
 | `data/rendering` | AsciiDoc rendering and HTML cache |
 | `data/bookshelf` | Device-local saved books and kind-30045 directory rules |
-| `data/epub` | Device-local EPUB import, validation, metadata and original files |
+| `data/epub` | Device-local EPUB import, package indexing, document normalization, local assets, derivatives and private reading state |
 | `data/reader` | Reader preferences and device-local resume/presentation |
 | `data/audiobook` | Download catalog, audio cache, and audiobook network policy |
 | `playback` | Android media session, audiobook queue, and device-local listening bookmarks |
@@ -24,17 +24,19 @@ Bookshelf is a native Kotlin/Jetpack Compose Android app. `AppGraph` owns proces
 
 Shared controls and contextual tooltips live in `ui/components` and `ui/onboarding`. Settings and tutorials have dedicated UI packages.
 
-## Local EPUB imports
+## Local EPUB imports and reading
 
-My Books can import multiple EPUB files through the Android document picker without an account. `EpubRepository` copies each original into `filesDir/bookshelf/epubs`, identifies exact duplicate files by SHA-256, validates bounded archive contents and stores metadata and a local cover separately. Imports reject unsafe archive paths, excessive expansion and unsupported encryption. EPUB cards follow saved Nostr books in the default bookshelf order and show an EPUB label. Removing one deletes its local file and metadata after confirmation. No EPUB content or local path is published to Nostr.
+My Books imports multiple documents through the Android picker without an account. `EpubRepository` copies and hashes each original, deduplicates exact files, validates the ZIP and package, and stores metadata and an optional cover. My Books projects typed local hashes and Nostr coordinates into the same shelf while routing actions by source. Reopening derives the package index from the private original without picker access.
 
-Opening an EPUB card launches Readium's EPUB navigator on the app-private file. The reader initializes the app graph when recreated and applies the saved theme to the controls and Readium page colors. Reflowable books use the saved reader font size and line height at open. Readium requires disabling publisher styles for custom line spacing. Fixed-layout books keep their original typography. Readium locators persist locally. Removing the EPUB also clears its saved position.
+The package index retains ordered OPF spine occurrences, even when they refer to the same resource. Contents prefers EPUB 3 navigation, EPUB 2 NCX and then legacy HTML. Bounded samples and numbered sections fill coverage gaps. The Contents hierarchy carries optional occurrence and fragment targets independently of the reading stream.
 
-The EPUB controls overlay the navigator so hiding and showing them leaves pagination unchanged. Both bars start visible and toggle together on unhandled page taps from Readium. The Contents sheet handles its own dismissal.
+The EPUB route uses the shared Compose reader surface, display settings, Contents, selection controls and chapter block renderer. A cancellable document source loads the requested or visible occurrence and up to two adjacent occurrences. Jsoup normalization strips active content and resolves bounded semantic CSS, archive-local links and typed raster images. EPUB images use a local decoder with byte and pixel limits. Explicit external HTTPS taps use the reader link policy and host confirmation. Fixed layout, unsupported required content and DRM report recoverable errors. Nostr uses its existing verified event loading, AsciiDoc conversion, legacy display projection, snapshots and relay flows.
 
-The reader builds the Contents sheet off the UI thread after attaching the navigator. It prefers Readium's outline, then tries bounded local EPUB navigation documents and finally derives labels from headings, document titles or section numbers. Only local reading-order targets are selectable. Nested groups and in-document anchors are retained. The outline is rebuilt on open without modifying imports or saved locators. See [ADR 0100](decisions/0100-epub-contents-recovery.md).
+A laid-out EPUB block anchors resume to an occurrence, UTF-16 offset, context and a layout-specific scroll hint. Changes of normalization or layout revalidate the anchor before reusing pixels. Auxiliary notes use return locations and do not update linear reading progress. Verified end requires available content for every linear occurrence and a laid-out endpoint in the final occurrence. Position writes are coalesced and flushed on reader disposal or lifecycle stop. Each import generation invalidates pending writes on removal. Nostr private highlights can omit signed evidence, which is required before requesting a publication signature.
 
-Publisher-script controls are deferred, and remote-resource blocking is not yet enforced. An EPUB may therefore execute scripts or request remote resources. Readium integration requires owner build and device verification. Annotations, external identity and social features remain planned. See [ADR 0098](decisions/0098-local-epub-import.md) and [ADR 0099](decisions/0099-local-epub-reader.md).
+EPUB position and highlight files are independent of derivative caches, Nostr stores, cloud backup and device transfer. Settings lists EPUB formatting separately. Confirmed removal deletes only that import and its associated metadata, cover, native state and derivatives. See [ADR 0098](decisions/0098-local-epub-import.md), [ADR 0101](decisions/0101-native-epub-reader.md) and the [implementation record](plans/epub-local-publications.md).
+
+## App navigation
 
 The app shell and reader menu share four icon destinations with accessible names: Home, My Books, Audiobooks, and Settings. System Back from a player or loading screen opened from Audiobooks returns to that tab. Back from top-level destinations, search, and other reader openings returns to Home. Returning Home clears transient navigation and cancels book opening; request guards prevent dismissed work from reopening a reader. The app shell retains Home's list position across reader visits.
 
@@ -171,13 +173,13 @@ Verified account `ugc/read` events obtained during personal-label refresh are du
 
 ## Rendering and Cache Invariants
 
-Chapter content is AsciiDoc. Despite its name, `AsciidoctorChapterRenderer` uses Android-compatible `asciidoc-kmp`, producing CSS-free body HTML without JRuby/AsciidoctorJ. The reader prefers `renderedHtml` and falls back to raw `content`. Sources above 2 MiB or fragments above 4 MiB are not cached/exposed as rendered HTML. Writes are atomic/serialized and pruned by access to 64 MiB / 1,000 entries.
+Nostr text chapters contain AsciiDoc. For newly prepared text, `ReaderContentCoordinator.prepareForDisplay` calls `ChapterHtmlCache.renderBook`. Despite its name, `AsciidoctorChapterRenderer` uses Android-compatible `asciidoc-kmp`, producing CSS-free body HTML without JRuby/AsciidoctorJ. The reader prefers `renderedHtml` and falls back to raw `content`. Sources above 2 MiB or fragments above 4 MiB are not cached/exposed as rendered HTML. Writes are atomic/serialized and pruned by access to 64 MiB / 1,000 entries.
 
 The reader places native audio controls at rendered AsciiDoc audio blocks and keeps text highlights anchored to the chapter. Embedded clips stream on demand through the guarded public HTTPS audio transport. The reader owns one foreground player, pauses it when the app stops, and releases it on reader exit. See [ADR 0074](decisions/0074-inline-chapter-audio.md).
 
 The reader renders AsciiDoc image blocks as figures with selectable captions below them and renders inline image macros within their text lines. Chapter images load through a dedicated Coil loader that shares the public HTTPS network checks used for audio. Cached chapter HTML can supply images and captions. See [ADR 0075](decisions/0075-chapter-images-and-captions.md).
 
-The reader parses structural blocks locally with Jsoup and converts formatted text within them to Compose `AnnotatedString`. Native blocks preserve quote attribution, verse and verbatim whitespace, scene breaks, table headers and spans, admonition labels, and code callout numbers. Nested media uses the chapter's existing controls. The renderer normalizes source forms where `asciidoc-kmp` loses block structure. A versioned HTML cache key allows those fragments to regenerate from saved AsciiDoc on offline opens. See [ADR 0076](decisions/0076-structured-chapter-blocks.md).
+Parsing currently runs inside `HtmlChapterContent` in Compose. `parseChapterContent` uses Jsoup for selected structural markup. Ordinary fragments and surrounding text pass through `parseChapterMedia` and a Compose `AnnotatedString.fromHtml` callback. Native blocks preserve quote attribution, verse and verbatim whitespace, scene breaks, table headers and spans, admonition labels, and code callout numbers. Nested media uses the chapter's existing controls. The renderer normalizes source forms where `asciidoc-kmp` loses block structure. A versioned HTML cache key allows those fragments to regenerate from saved AsciiDoc on offline opens. See [ADR 0076](decisions/0076-structured-chapter-blocks.md).
 
 The renderer removes leaked attribute-unset entries from parsed prose and keeps examples in verbatim blocks. Saved chapter fragments can regenerate locally from their source. See [ADR 0077](decisions/0077-hide-attribute-unset-entries.md).
 
@@ -244,6 +246,9 @@ Contextual tips use stable app-private `OnboardingTipStore` flags initialized sy
 | Store / location | Role |
 | --- | --- |
 | `filesDir/bookshelf/local-v1.json` | Durable saved membership, tags, summaries |
+| `filesDir/bookshelf/epubs/<sha256>.epub`, `.json` and optional `.cover` | Original local import, metadata and cover, independent of cache clearing |
+| `filesDir/bookshelf/epubs/<sha256>.position.json` and `.highlights.json` | Atomic device-local reader state. Cache clearing preserves it. |
+| `cacheDir/epub/` | Versioned, regenerable EPUB formatting. A 64 MiB disk cache evicts least recently used derivatives. |
 | `filesDir/bookshelf/personal-labels-v1.json` | Durable guest/account personal label assignments |
 | `filesDir/bookshelf/label-outbox-v1.json` | Durable signed personal-label events, deletion requests, and delivery state |
 | `bookshelf_my_books_options` | Device-wide My Books search, sort, filter, and grouping preferences |

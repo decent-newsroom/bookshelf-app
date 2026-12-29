@@ -1,5 +1,8 @@
 package eu.decentnewsroom.bookshelf
 
+import eu.decentnewsroom.bookshelf.data.epub.EpubDerivativeCache
+import eu.decentnewsroom.bookshelf.data.epub.EpubReadingStore
+import eu.decentnewsroom.bookshelf.data.epub.EpubRepository
 import eu.decentnewsroom.bookshelf.data.audiobook.AudiobookDownloads
 import eu.decentnewsroom.bookshelf.playback.AudiobookPlayback
 
@@ -95,6 +98,12 @@ object AppGraph {
     private var relayAuthenticatorStore: ExternalSignerNostrRelayAuthenticator? = null
     private var relaySyncStore: BookshelfRelaySync? = null
     private var nostrProfileRepositoryStore: NostrProfileRepository? = null
+    private lateinit var localEpubCache: EpubDerivativeCache
+    internal val epubCache get() = localEpubCache
+    private lateinit var localEpubRepository: EpubRepository
+    internal val epubRepository get() = localEpubRepository
+    private lateinit var localEpubReadingStore: EpubReadingStore
+    internal val epubReadingStore get() = localEpubReadingStore
     private var chapterHtmlCacheStore: ChapterHtmlCache? = null
     private var chapterImageLoaderStore: ImageLoader? = null
     private var offlineBookCacheStore: OfflineBookCache? = null
@@ -297,6 +306,11 @@ object AppGraph {
                 checkNotNull(bookRatingCacheStore),
                 isInternetAvailable = { checkNotNull(connectivityStore).isOnline },
             )
+        }
+        if (!::localEpubRepository.isInitialized) {
+            localEpubRepository = EpubRepository(appContext)
+            localEpubCache = EpubDerivativeCache(appContext.cacheDir)
+            localEpubReadingStore = EpubReadingStore(localEpubRepository)
         }
         if (chapterHtmlCacheStore == null) {
             chapterHtmlCacheStore = ChapterHtmlCache(appContext)

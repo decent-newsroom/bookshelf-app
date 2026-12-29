@@ -1,35 +1,34 @@
-package eu.decentnewsroom.bookshelf.ui.reader
+package eu.decentnewsroom.bookshelf.data.rendering
 
-import androidx.compose.ui.text.AnnotatedString
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.TextNode
 import org.jsoup.parser.Parser
 import java.util.UUID
 
-internal fun parseChapterContent(
+internal fun parseLegacyChapterContent(
     html: String,
-    annotate: (String) -> AnnotatedString,
+    annotations: LegacyChapterAnnotations,
 ): List<ReaderChapterPart> {
-    if (!StructuralHtml.containsMatchIn(html)) return parseChapterMedia(html, annotate)
+    if (!StructuralHtml.containsMatchIn(html)) return parseLegacyChapterMedia(html, annotations)
     val document = Jsoup.parse(html, "", Parser.htmlParser().setTrackPosition(true))
     document.outputSettings().prettyPrint(false)
     val body = document.body()
-    return ChapterBlockParser(html, annotate).read(0, html.length, body.children())
+    return LegacyChapterBlockParser(html, annotations).read(0, html.length, body.children())
 }
 
 private val StructuralHtml = Regex("""<(?:blockquote|pre|hr|table)\b|\b(?:quoteblock|admonitionblock|callout-list|colist)\b""", RegexOption.IGNORE_CASE)
 
-private class ChapterBlockParser(
+private class LegacyChapterBlockParser(
     private val source: String,
-    private val annotate: (String) -> AnnotatedString,
+    private val annotations: LegacyChapterAnnotations,
 ) {
     private data class LocatedBlock(val start: Int, val end: Int, val part: ReaderChapterPart)
 
     fun read(start: Int, end: Int, elements: Iterable<Element>): List<ReaderChapterPart> {
         val blocks = buildList { collect(elements, start, end, this) }.sortedBy(LocatedBlock::start)
         if (blocks.isEmpty() || blocks.zipWithNext().any { (first, next) -> first.end > next.start }) {
-            return parseChapterMedia(source.substring(start, end), annotate)
+            return parseLegacyChapterMedia(source.substring(start, end), annotations)
         }
 
         // Keep the surrounding HTML intact so inline links and formatting still reach Compose.
@@ -43,7 +42,7 @@ private class ChapterBlockParser(
             }
             append(source, position, end)
         }
-        val converted = parseChapterMedia(tagged, annotate)
+        val converted = parseLegacyChapterMedia(tagged, annotations)
         val parts = mutableListOf<ReaderChapterPart>()
         var index = 0
         converted.forEach { part ->
@@ -52,16 +51,16 @@ private class ChapterBlockParser(
                 return@forEach
             }
             var position = 0
-            var boundary = part.text.indexOf(marker)
+            var boundary = part.anchorText.indexOf(marker)
             while (boundary >= 0 && index < blocks.size) {
-                parts.add(part.copy(text = part.text.subSequence(position, boundary)))
+                parts.add(part.slice(position, boundary))
                 parts.add(blocks[index++].part)
                 position = boundary + marker.length
-                boundary = part.text.indexOf(marker, position)
+                boundary = part.anchorText.indexOf(marker, position)
             }
-            parts.add(part.copy(text = part.text.subSequence(position, part.text.length)))
+            parts.add(part.slice(position, part.anchorText.length))
         }
-        return if (index == blocks.size) parts else parseChapterMedia(source.substring(start, end), annotate)
+        return if (index == blocks.size) parts else parseLegacyChapterMedia(source.substring(start, end), annotations)
     }
 
     private fun collect(elements: Iterable<Element>, start: Int, end: Int, blocks: MutableList<LocatedBlock>) {
@@ -83,7 +82,7 @@ private class ChapterBlockParser(
         element.normalName() == "hr" -> ReaderChapterPart.Divider
         element.normalName() == "pre" -> {
             val verse = element.hasClass("verseblock") || element.parents().any { it.hasClass("verseblock") }
-            val text = if (verse && element.childrenSize() > 0) readStyledVerse(element) else AnnotatedString(element.wholeText())
+            val text = if (verse && element.childrenSize() > 0) readStyledVerse(element) else annotations.plain(element.wholeText())
             ReaderChapterPart.Verbatim(text, verse)
         }
         element.hasClass("quoteblock") ||
@@ -112,15 +111,15 @@ private class ChapterBlockParser(
         return if (start in 0..end && end <= source.length) {
             read(start, end, element.children())
         } else {
-            parseChapterMedia(element.html(), annotate)
+            parseLegacyChapterMedia(element.html(), annotations)
         }
     }
 
-    private fun readStyledVerse(element: Element): AnnotatedString {
+    private fun readStyledVerse(element: Element): ReaderChapterText {
         val original = element.wholeText()
         val used = original.filter { it in PrivateUseCharacters }.toSet()
         val marks = PrivateUseCharacters.asSequence().filterNot(used::contains).take(VerseWhitespace.length).toList()
-        if (marks.size != VerseWhitespace.length) return AnnotatedString(original)
+        if (marks.size != VerseWhitespace.length) return annotations.plain(original)
 
         // Encode whitespace one character at a time so Compose can preserve the original annotation offsets.
         val encoded = element.clone()
@@ -133,19 +132,14 @@ private class ChapterBlockParser(
                 }
             })
         }
-        val styled = annotate(encoded.html())
+        val styled = annotations.html(encoded.html())
         val decoded = buildString {
             styled.text.forEach { character ->
                 val slot = marks.indexOf(character)
                 append(if (slot < 0) character else VerseWhitespace[slot])
             }
         }
-        val annotations = mutableListOf<AnnotatedString.Range<AnnotatedString.Annotation>>()
-        styled.mapAnnotations { annotation ->
-            annotations.add(AnnotatedString.Range(annotation.item, annotation.start, annotation.end, annotation.tag))
-            annotation
-        }
-        return AnnotatedString(decoded, annotations)
+        return styled.replaceText(decoded)
     }
 
     private fun readCallouts(element: Element): ReaderChapterPart? {

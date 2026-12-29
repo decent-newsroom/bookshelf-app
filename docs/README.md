@@ -30,7 +30,7 @@ These records summarize implemented slices; they do not establish that builds or
 | [Tutorial component illustrations](plans/tutorial-component-illustrations.md) | Implemented for all 22 steps; owner build/device verification pending |
 | [Native book narration](plans/native-book-narration.md) | Proposed feature; implementation and device validation pending |
 | [Narration foundation, Phase 1](plans/native-book-narration-phase-1.md) | Detailed proposed implementation plan; owner verification pending |
-| [Local EPUB publications](plans/epub-local-publications.md) | Local import and Readium reader integration implemented; isolation and social features remain incomplete; owner verification pending |
+| [Local EPUB publications and native reader](plans/epub-local-publications.md) | Native EPUB route implemented under [ADR 0101](decisions/0101-native-epub-reader.md). Owner build and device verification pending |
 | [Libation audiobook library](plans/libation-audiobook-library.md) | Proposed private audiobook import and library integration |
 
 ## References and historical evidence

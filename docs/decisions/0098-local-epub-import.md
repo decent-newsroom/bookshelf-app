@@ -1,6 +1,6 @@
 # ADR 0098: Local EPUB import foundation
 
-Status: Accepted; extended by [ADR 0099](0099-local-epub-reader.md); owner build and device verification pending.
+Accepted. [ADR 0101](0101-native-epub-reader.md) retains this import foundation. Owner build and device verification are pending.
 
 ## Decision
 
@@ -10,4 +10,4 @@ The import does not publish the file, extracted content, cover or local path. Lo
 
 ## Scope and consequences
 
-This import is a foundation, not the full [EPUB plan](../plans/epub-local-publications.md). ADR 0099 adds a Readium reader and local position; isolation, external publication identities, library cards, reviews, highlights and annotations remain incomplete. Imported metadata is limited to the fields currently extracted; no matching between different editions or files is attempted.
+The [implementation record](../plans/epub-local-publications.md) tracks native reading under [ADR 0101](0101-native-epub-reader.md). Imported metadata is limited to the fields currently extracted. Matching editions and publishing library cards, reviews or highlights remain separate decisions.

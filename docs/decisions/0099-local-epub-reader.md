@@ -1,6 +1,6 @@
 # ADR 0099: Readium EPUB reader
 
-Status: Accepted; owner build and device verification pending. Extends [ADR 0098](0098-local-epub-import.md).
+**Superseded by [ADR 0101](0101-native-epub-reader.md).** This historical decision describes the unreleased prototype. The [import foundation](0098-local-epub-import.md) remains in force. Owner verification is pending.
 
 ## Decision
 

@@ -1,5 +1,6 @@
 package eu.decentnewsroom.bookshelf.ui.reader
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -20,26 +22,55 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.fromHtml
+import androidx.compose.ui.text.intl.Locale
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import eu.decentnewsroom.bookshelf.data.highlights.ReaderHighlight
 import eu.decentnewsroom.bookshelf.data.reader.ParagraphAlignment
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPreferences
+import eu.decentnewsroom.bookshelf.data.rendering.ChapterBlockKind
+import eu.decentnewsroom.bookshelf.data.rendering.ChapterImageSource
+import eu.decentnewsroom.bookshelf.data.rendering.ChapterTextAlignment
+import eu.decentnewsroom.bookshelf.data.rendering.ChapterTextDirection
+import eu.decentnewsroom.bookshelf.data.rendering.LegacyChapterAnnotations
+import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterBlock
+import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterDocument
+import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterPart
+import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterText
+import eu.decentnewsroom.bookshelf.data.rendering.ReaderInlineStyle
+import eu.decentnewsroom.bookshelf.data.rendering.ReaderStyledText
+import eu.decentnewsroom.bookshelf.data.rendering.parseLegacyChapterContent
+import eu.decentnewsroom.bookshelf.data.rendering.parseLegacyChapterMedia
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.ui.HighlightableChapterText
+import eu.decentnewsroom.bookshelf.ui.SelectableReaderText
 import eu.decentnewsroom.bookshelf.ui.rememberChapterHighlightRanges
 import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
+import kotlin.math.roundToInt
 
 @Composable
 internal fun ChapterSection(
@@ -103,39 +134,93 @@ private fun HtmlChapterContent(
     audioPlayback: ReaderAudioPlayback,
 ) {
     val latestLinkClick = rememberUpdatedState(onLinkClick)
-    val annotate: (String) -> AnnotatedString = remember(colors.accent) {
-        { fragment ->
+    val annotations = remember(colors.accent) {
+        ComposeChapterAnnotations { fragment ->
             AnnotatedString.fromHtml(
                 htmlString = fragment.withReaderParagraphSpacing(),
                 linkStyles = TextLinkStyles(style = SpanStyle(color = colors.accent, textDecoration = TextDecoration.Underline)),
                 linkInteractionListener = { link ->
-                    val url = (link as? androidx.compose.ui.text.LinkAnnotation.Url)?.url
+                    val url = (link as? LinkAnnotation.Url)?.url
                     if (url != null) latestLinkClick.value(url)
                 },
             )
         }
     }
-    val content = remember(html, annotate) { parseChapterContent(html, annotate) }
+    val content = remember(html, annotations) { parseLegacyChapterContent(html, annotations) }
     val displayedText = remember(content) { content.joinToString("") { it.anchorText } }
-    val legacyText: (() -> String)? = remember(content, html, annotate) {
+    val legacyText: (() -> String)? = remember(content, html, annotations) {
         if (content.any { it is ReaderChapterPart.Block || it is ReaderChapterPart.Verbatim || it is ReaderChapterPart.Table }) {
-            { parseChapterMedia(html, annotate).joinToString("") { it.anchorText } }
+            { parseLegacyChapterMedia(html, annotations).joinToString("") { it.anchorText } }
         } else {
             null
         }
     }
     val ranges = rememberChapterHighlightRanges(chapter, highlights, displayedText, legacyText)
-    ChapterPartRenderer(chapter, displayedText, ranges, highlights, audioPlayback, onSaveHighlight)
+    ChapterPartRenderer(
+        ranges = ranges,
+        onLinkClick = onLinkClick,
+        onSaveSelection = { first, end -> onSaveHighlight(chapter, displayedText, first, end) },
+        audio = { source, path ->
+            InlineChapterAudio(ReaderAudioId(chapter.occurrenceKey, path, source), audioPlayback, colors)
+        },
+    )
         .Parts(content, 0, "", preferences, colors)
 }
 
+@Composable
+internal fun ReaderDocumentBlock(
+    document: ReaderChapterDocument,
+    block: ReaderChapterBlock,
+    preferences: ReaderPreferences,
+    colors: ReaderColors,
+    onLinkClick: (String) -> Unit,
+    loadLocalImage: suspend (ChapterImageSource.Local) -> Bitmap?,
+    onSaveSelection: ((String, Int, Int) -> Unit)? = null,
+    highlightRanges: List<IntRange> = emptyList(),
+    onTextLayout: ((Int, TextLayoutResult, Int) -> Unit)? = null,
+) {
+    val latestLinkClick = rememberUpdatedState(onLinkClick)
+    val linkClick = remember { { target: String -> latestLinkClick.value(target) } }
+    val save: ((Int, Int) -> Unit)? = onSaveSelection?.let { callback ->
+        { start, end -> callback(document.displayedText, start, end) }
+    }
+    val placement = remember(block.key) { ReaderBlockPlacement() }
+    Box(Modifier.onPlaced { placement.coordinates = it }) {
+        ChapterPartRenderer(
+            ranges = highlightRanges,
+            onLinkClick = linkClick,
+            loadLocalImage = loadLocalImage,
+            onSaveSelection = save,
+            onTextLayout = onTextLayout,
+            placement = placement,
+        ).Parts(listOf(block.part), block.start, block.key, preferences, colors)
+    }
+}
+
+private class ReaderBlockPlacement(var coordinates: LayoutCoordinates? = null)
+
+private class ReaderTextPlacement(
+    var coordinates: LayoutCoordinates? = null,
+    var layout: TextLayoutResult? = null,
+) {
+    fun report(origin: LayoutCoordinates?, offset: Int, onLayout: ((Int, TextLayoutResult, Int) -> Unit)?) {
+        val parent = origin ?: return
+        val child = coordinates ?: return
+        val result = layout ?: return
+        if (!parent.isAttached || !child.isAttached) return
+        val top = parent.localPositionOf(child, Offset.Zero).y
+        if (top.isFinite()) onLayout?.invoke(offset, result, top.roundToInt())
+    }
+}
+
 private class ChapterPartRenderer(
-    private val chapter: BookChapter,
-    private val displayedText: String,
     private val ranges: List<IntRange>,
-    private val highlights: List<ReaderHighlight>,
-    private val audioPlayback: ReaderAudioPlayback,
-    private val onSaveHighlight: (BookChapter, String, Int, Int) -> Unit,
+    private val onLinkClick: (String) -> Unit,
+    private val onSaveSelection: ((Int, Int) -> Unit)?,
+    private val loadLocalImage: (suspend (ChapterImageSource.Local) -> Bitmap?)? = null,
+    private val onTextLayout: ((Int, TextLayoutResult, Int) -> Unit)? = null,
+    private val placement: ReaderBlockPlacement? = null,
+    private val audio: (@Composable (String, String) -> Unit)? = null,
 ) {
     @Composable
     fun Parts(
@@ -147,7 +232,7 @@ private class ChapterPartRenderer(
         trimTrailingWhitespace: Boolean = false,
     ) {
         val lastVisiblePart = if (trimTrailingWhitespace) {
-            parts.indexOfLast { it !is ReaderChapterPart.Text || it.text.isNotBlank() }
+            parts.indexOfLast { it !is ReaderChapterPart.Text || it.anchorText.isNotBlank() }
         } else -1
         var start = offset
         parts.forEachIndexed { index, part ->
@@ -157,24 +242,20 @@ private class ChapterPartRenderer(
                     // Keep the original text length for chapter-wide highlight offsets.
                     val visible = if (index == lastVisiblePart) remember(part) {
                         val end = part.text.text.indexOfLast { !it.isWhitespace() } + 1
-                        part.copy(text = part.text.subSequence(0, end))
+                        part.slice(0, end).copy(syntheticBreak = false)
                     } else part
-                    ChapterTextPart(
-                        chapter, visible, displayedText, start, ranges, highlights, preferences, colors, onSaveHighlight,
-                    )
+                    TextPart(visible, start, preferences, colors)
                 }
                 is ReaderChapterPart.Figure -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ChapterFigureImage(part.image, colors)
+                    ChapterFigureImage(part.image, colors, loadLocalImage)
                     part.caption?.let { caption ->
-                        ChapterTextPart(
-                            chapter, ReaderChapterPart.Text(caption), displayedText, start + part.captionStart,
-                            ranges, highlights, preferences, colors.copy(text = colors.muted), onSaveHighlight,
+                        TextPart(
+                            ReaderChapterPart.Text(caption, part.captionImages), start + part.captionStart,
+                            preferences, colors.copy(text = colors.muted),
                         )
                     }
                 }
-                is ReaderChapterPart.Audio -> InlineChapterAudio(
-                    ReaderAudioId(chapter.occurrenceKey, partPath, part.source), audioPlayback, colors,
-                )
+                is ReaderChapterPart.Audio -> audio?.invoke(part.source, partPath)
                 is ReaderChapterPart.Block -> Block(part, start, partPath, preferences, colors)
                 is ReaderChapterPart.Verbatim -> Verbatim(part, start, preferences, colors)
                 is ReaderChapterPart.Table -> Table(part, start, partPath, preferences, colors)
@@ -197,7 +278,10 @@ private class ChapterPartRenderer(
                 }.padding(start = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Parts(part.parts, offset, path, preferences, colors, trimTrailingWhitespace = true)
+                Parts(
+                    part.parts, offset, path, preferences, colors,
+                    trimTrailingWhitespace = part.parts.any { it is ReaderChapterPart.Text && it.text is ComposeChapterText },
+                )
             }
             ChapterBlockKind.Attribution -> Column(Modifier.padding(start = 8.dp)) {
                 Parts(part.parts, offset, path, preferences, colors.copy(text = colors.muted))
@@ -220,25 +304,29 @@ private class ChapterPartRenderer(
             ChapterBlockKind.CalloutList -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Parts(part.parts, offset, path, preferences, colors)
             }
+            ChapterBlockKind.ListItem -> Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                part.label?.let { Text(it, color = colors.text, style = readerTextStyle(preferences)) }
+                Column(Modifier.weight(1f)) {
+                    Parts(part.parts, offset + part.projectedPrefix.length, path, preferences, colors)
+                }
+            }
         }
     }
 
     @Composable
     private fun Verbatim(part: ReaderChapterPart.Verbatim, offset: Int, preferences: ReaderPreferences, colors: ReaderColors) {
-        val text = remember(part) {
-            if (part.isVerse) part.text else buildAnnotatedString {
-                append(part.text)
-                addStyle(SpanStyle(fontFamily = FontFamily.Monospace), 0, length)
-            }
-        }
         val background = if (part.isVerse) Color.Transparent else colors.accent.copy(alpha = 0.08f)
         Column(
             Modifier.fillMaxWidth().background(background, RoundedCornerShape(8.dp))
                 .horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
-            ChapterTextPart(
-                chapter, ReaderChapterPart.Text(text), displayedText, offset, ranges, highlights,
-                preferences.copy(paragraphAlignment = ParagraphAlignment.Left), colors, onSaveHighlight,
+            TextPart(
+                ReaderChapterPart.Text(part.text, part.inlineImages, direction = part.direction), offset,
+                preferences.copy(paragraphAlignment = ParagraphAlignment.Left), colors,
+                monospace = !part.isVerse,
             )
         }
     }
@@ -252,46 +340,161 @@ private class ChapterPartRenderer(
         val tablePreferences = preferences.copy(paragraphAlignment = ParagraphAlignment.Left)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Parts(part.caption, offset, "$path/caption", tablePreferences, colors.copy(text = colors.muted))
-            ChapterTableLayout(part.rows, colors) { index, cell ->
-                Parts(cell.parts, offset + cellOffsets[index], "$path/$index", tablePreferences, colors)
+            if (part.sequential) {
+                part.rows.flatten().forEachIndexed { index, cell ->
+                    Parts(cell.parts, offset + cellOffsets[index], "$path/$index", tablePreferences, colors)
+                }
+            } else {
+                ChapterTableLayout(part.rows, colors) { index, cell ->
+                    Parts(cell.parts, offset + cellOffsets[index], "$path/$index", tablePreferences, colors)
+                }
             }
+        }
+    }
+
+    @Composable
+    private fun TextPart(
+        part: ReaderChapterPart.Text,
+        offset: Int,
+        preferences: ReaderPreferences,
+        colors: ReaderColors,
+        monospace: Boolean = false,
+    ) {
+        val visible = remember(part) {
+            if (part.syntheticBreak) part.slice(0, part.anchorText.length - 1) else part
+        }
+        val text = remember(visible, colors.accent, onLinkClick, monospace) {
+            visible.toAnnotatedString(colors.accent, onLinkClick, monospace)
+        }
+        if (text.isEmpty() || (visible.text is ComposeChapterText && text.isBlank())) return
+        val localRanges = remember(ranges, offset, text.length) {
+            ranges.mapNotNull { range ->
+                val start = maxOf(range.first, offset)
+                val end = minOf(range.last + 1, offset + text.length)
+                if (start < end) (start - offset) until (end - offset) else null
+            }
+        }
+        val inlineContent = remember(visible.inlineImages, colors.muted, loadLocalImage) {
+            visible.inlineImages.map { (offset, image) ->
+                inlineImageId(offset) to chapterInlineImage(image, colors.muted, loadLocalImage)
+            }.toMap()
+        }
+        val direction = when (visible.direction) {
+            ChapterTextDirection.LeftToRight -> TextDirection.Ltr
+            ChapterTextDirection.RightToLeft -> TextDirection.Rtl
+            ChapterTextDirection.Auto -> TextDirection.Content
+            null -> TextDirection.Unspecified
+        }
+        val preferredAlignment = when {
+            preferences.paragraphAlignment == ParagraphAlignment.Justified -> TextAlign.Justify
+            visible.alignment == ChapterTextAlignment.Center -> TextAlign.Center
+            visible.alignment == ChapterTextAlignment.Right -> TextAlign.Right
+            visible.alignment == ChapterTextAlignment.Left -> TextAlign.Left
+            visible.alignment == ChapterTextAlignment.Start -> TextAlign.Start
+            visible.alignment == ChapterTextAlignment.End -> TextAlign.End
+            visible.alignment == ChapterTextAlignment.Justify -> TextAlign.Justify
+            visible.direction == ChapterTextDirection.RightToLeft -> TextAlign.Start
+            else -> TextAlign.Unspecified
+        }
+        val level = visible.headingLevel
+        val style = TextStyle(textAlign = preferredAlignment, textDirection = direction).let { base ->
+            if (level == null) base else base.copy(
+                fontSize = (preferences.fontSizeSp * if (level == 1) 1.4f else 1.2f).sp,
+                lineHeight = (preferences.fontSizeSp * preferences.lineHeightMultiplier * 1.2f).sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        val textPlacement = if (onTextLayout == null) null else remember(offset) { ReaderTextPlacement() }
+        val modifier = Modifier
+            .then(if (level == null) Modifier else Modifier.semantics { heading() })
+            .then(if (textPlacement == null) Modifier else Modifier.onPlaced {
+                textPlacement.coordinates = it
+                textPlacement.report(placement?.coordinates, offset, onTextLayout)
+            })
+        Box(modifier) {
+            SelectableReaderText(
+                text, localRanges, preferences, colors, inlineContent, style,
+                onTextLayout = textPlacement?.let { textPosition ->
+                    { result ->
+                        textPosition.layout = result
+                        textPosition.report(placement?.coordinates, offset, onTextLayout)
+                    }
+                },
+                onSaveSelection = onSaveSelection?.let { callback ->
+                    { start, end -> callback(offset + start, offset + end) }
+                },
+            )
         }
     }
 }
 
-@Composable
-private fun ChapterTextPart(
-    chapter: BookChapter,
-    part: ReaderChapterPart.Text,
-    displayedText: String,
-    offset: Int,
-    ranges: List<IntRange>,
-    highlights: List<ReaderHighlight>,
-    preferences: ReaderPreferences,
-    colors: ReaderColors,
-    onSaveHighlight: (BookChapter, String, Int, Int) -> Unit,
-) {
-    val text = part.text
-    if (text.isBlank()) return
-    val localRanges = remember(ranges, offset, text.length) {
-        ranges.mapNotNull { range ->
-            val start = maxOf(range.first, offset)
-            val end = minOf(range.last + 1, offset + text.length)
-            if (start < end) (start - offset) until (end - offset) else null
+private data class ComposeChapterText(val annotated: AnnotatedString) : ReaderChapterText {
+    override val text get() = annotated.text
+    override fun slice(start: Int, end: Int) = ComposeChapterText(annotated.subSequence(start, end))
+
+    override fun replaceText(replacement: String): ComposeChapterText {
+        val annotations = mutableListOf<AnnotatedString.Range<AnnotatedString.Annotation>>()
+        annotated.mapAnnotations { annotation ->
+            annotations.add(AnnotatedString.Range(annotation.item, annotation.start, annotation.end, annotation.tag))
+            annotation
+        }
+        return ComposeChapterText(AnnotatedString(replacement, annotations))
+    }
+}
+
+private class ComposeChapterAnnotations(
+    private val annotate: (String) -> AnnotatedString,
+) : LegacyChapterAnnotations {
+    override fun html(fragment: String) = ComposeChapterText(annotate(fragment))
+    override fun plain(text: String) = ComposeChapterText(AnnotatedString(text))
+    override fun join(parts: List<ReaderChapterText>) = ComposeChapterText(buildAnnotatedString {
+        parts.forEach { append((it as ComposeChapterText).annotated) }
+    })
+}
+
+private fun ReaderChapterPart.Text.toAnnotatedString(
+    accent: Color,
+    onLinkClick: (String) -> Unit,
+    monospace: Boolean,
+): AnnotatedString = buildAnnotatedString {
+    val content = text
+    val styled = content as? ReaderStyledText
+    val annotated = (content as? ComposeChapterText)?.annotated ?: AnnotatedString(content.text)
+    var first = 0
+    inlineImages.keys.sorted().forEach { offset ->
+        append(annotated.subSequence(first, offset))
+        appendInlineContent(inlineImageId(offset), "\uFFFC")
+        first = offset + 1
+    }
+    append(annotated.subSequence(first, annotated.length))
+    if (monospace) addStyle(SpanStyle(fontFamily = FontFamily.Monospace), 0, length)
+    styled?.spans?.forEach { (start, end, style) ->
+        if (style is ReaderInlineStyle.Link) {
+            val link = LinkAnnotation.Clickable(
+                tag = style.target,
+                styles = TextLinkStyles(style = SpanStyle(color = accent, textDecoration = TextDecoration.Underline)),
+                linkInteractionListener = { onLinkClick(style.target) },
+            )
+            addLink(link, start, end)
+        } else {
+            addStyle(style.composeStyle(), start, end)
         }
     }
-    val inlineContent = remember(part.inlineImages, colors.muted) {
-        part.inlineImages.mapValues { (_, image) -> chapterInlineImage(image, colors.muted) }
-    }
-    HighlightableChapterText(
-        chapter, text, highlights, preferences, colors,
-        onSaveHighlight = { bookChapter, _, first, end ->
-            onSaveHighlight(bookChapter, displayedText, offset + first, offset + end)
-        },
-        highlightRanges = localRanges,
-        inlineContent = inlineContent,
-    )
 }
+
+private fun ReaderInlineStyle.composeStyle(): SpanStyle = when (this) {
+    ReaderInlineStyle.Bold -> SpanStyle(fontWeight = FontWeight.Bold)
+    ReaderInlineStyle.Italic -> SpanStyle(fontStyle = FontStyle.Italic)
+    ReaderInlineStyle.Underline -> SpanStyle(textDecoration = TextDecoration.Underline)
+    ReaderInlineStyle.Strike -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+    ReaderInlineStyle.Super -> SpanStyle(baselineShift = BaselineShift.Superscript)
+    ReaderInlineStyle.Sub -> SpanStyle(baselineShift = BaselineShift.Subscript)
+    ReaderInlineStyle.Code -> SpanStyle(fontFamily = FontFamily.Monospace)
+    is ReaderInlineStyle.Language -> SpanStyle(localeList = LocaleList(Locale(tag)))
+    is ReaderInlineStyle.Link -> SpanStyle()
+}
+
+private fun inlineImageId(offset: Int) = "chapter-image-$offset"
 
 internal fun String.withReaderParagraphSpacing(): String =
     replace(ParagraphClosingTagRegex) { match -> "${match.value}<br>" }

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import eu.decentnewsroom.bookshelf.AppGraph
 import eu.decentnewsroom.bookshelf.AppGraph.reviewOutbox
+import eu.decentnewsroom.bookshelf.data.rendering.isReaderTextBoundary
 import eu.decentnewsroom.bookshelf.data.audiobook.AudiobookDownloads
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightAnchors
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightEventDraft
@@ -1729,13 +1730,15 @@ class BookshelfViewModel(
         if (book.chapters.none { it.reference.coordinate == chapter.reference.coordinate && it.id == chapter.id }) return
         viewModelScope.launch {
             try {
-                require(start >= 0 && end <= text.length && end > start) { "Select text within this chapter." }
+                require(end > start && text.isReaderTextBoundary(start) && text.isReaderTextBoundary(end)) { "Select text within this chapter." }
                 val quote = text.substring(start, end)
                 require(quote.isNotBlank() && quote.length <= 16_384) { "Select a passage of up to 16,384 characters." }
-                val chapterEvent = requireNotNull(chapter.sourceEvent) { "The original signed chapter is unavailable." }
-                NostrEventVerifier.requireVerified(chapterEvent)
+                val chapterEvent = chapter.sourceEvent?.takeIf { event ->
+                    runCatching { NostrEventVerifier.requireVerified(event) }.isSuccess
+                }
                 val existing = highlightStore.all().firstOrNull {
-                    it.bookCoordinate == book.summary.coordinate && it.chapterEvent.id == chapterEvent.id &&
+                    it.bookCoordinate == book.summary.coordinate && it.chapterCoordinate == chapter.reference.coordinate &&
+                        it.chapterEvent?.id == chapterEvent?.id &&
                         it.startOffset == start && it.endOffset == end && it.quote == quote
                 }
                 if (existing == null) {
@@ -1766,7 +1769,7 @@ class BookshelfViewModel(
     }
 
     fun showHighlightComposer(highlight: ReaderHighlight) {
-        if (_uiState.value.pendingHighlightSignRequest != null) return
+        if (_uiState.value.pendingHighlightSignRequest != null || highlight.chapterEvent == null) return
         _uiState.update { it.copy(highlightComposer = HighlightComposerState(
             highlight = highlight, comment = highlight.comment, requiresSignIn = it.signerSession == null,
         )) }
@@ -1831,7 +1834,7 @@ class BookshelfViewModel(
                 val draft = HighlightEventFactory.create(
                     pubkey = session.pubkey,
                     bookCoordinate = stored.bookCoordinate,
-                    chapter = stored.chapterEvent,
+                    chapter = requireNotNull(stored.chapterEvent) { "The original signed chapter is unavailable." },
                     quote = stored.quote,
                     context = stored.context.takeIf { it.toByteArray(Charsets.UTF_8).size <= NostrEventVerifier.MAX_TAG_ELEMENT_LENGTH },
                     comment = composer.comment,
@@ -1865,7 +1868,8 @@ class BookshelfViewModel(
                 val stored = highlightStore.all().firstOrNull { it.id == request.highlightId }
                     ?: error("This highlight is no longer available.")
                 require(_uiState.value.signerSession == request.session) { "Account changed. Try publishing again." }
-                highlightOutbox.enqueue(event, stored.chapterEvent, stored.id)
+                val chapter = requireNotNull(stored.chapterEvent) { "The original signed chapter is unavailable." }
+                highlightOutbox.enqueue(event, chapter, stored.id)
                 // The outbox is authoritative if marking the private record fails or the process exits.
                 refreshHighlights()
                 _uiState.update { it.copy(highlightComposer = null, syncMessage = "Highlight queued for publishing.") }

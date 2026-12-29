@@ -236,7 +236,7 @@ private fun SettingsIndex(state: SettingsUiState, account: AccountSettingsState,
     item { IndexRow(Icons.Outlined.Search, "Discovery Sources", "${state.chapterSources.size} chapter relays") { navigate(SettingsSection.Sources) } }
     item { IndexRow(Icons.Outlined.Router, "Nostr Relays", "${AppGraph.defaultRelays.size} defaults · ${if (state.localRelayUrl == null) 0 else 1} local") { navigate(SettingsSection.Relays) } }
     item {
-        val cachedBytes = state.chapterCacheStats.sizeBytes + state.ratingCacheStats.sizeBytes +
+        val cachedBytes = state.epubCacheBytes + state.chapterCacheStats.sizeBytes + state.ratingCacheStats.sizeBytes +
             state.offlineBookCacheStats.sizeBytes + state.recommendationCacheStats.sizeBytes + state.audiobookDownloadStats.sizeBytes
         IndexRow(Icons.Outlined.Storage, "Storage & Offline", "${cachedBytes.formatBytes()} cached") { navigate(SettingsSection.Storage) }
     }
@@ -623,6 +623,7 @@ private fun CacheClearActions(state: SettingsUiState, actions: SettingsActions) 
             val bit = 1 shl cache.ordinal
             val checked = selectedMask and bit != 0
             val stats = when (cache) {
+                CacheSelection.Epub -> state.epubCacheBytes.formatBytes()
                 CacheSelection.Chapters -> "${state.chapterCacheStats.entryCount} files · ${state.chapterCacheStats.sizeBytes.formatBytes()}"
                 CacheSelection.Ratings -> "${state.ratingCacheStats.entryCount} events · ${state.ratingCacheStats.sizeBytes.formatBytes()}"
                 CacheSelection.Recommendations -> "${state.recommendationCacheStats.entryCount} lists · ${state.recommendationCacheStats.sizeBytes.formatBytes()}"

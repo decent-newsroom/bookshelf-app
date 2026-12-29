@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import eu.decentnewsroom.bookshelf.data.rendering.ChapterTableCell
 import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 
 private data class TablePlacement(

@@ -1,6 +1,6 @@
 # ADR 0100: EPUB contents recovery
 
-Accepted. Extends [ADR 0099](0099-local-epub-reader.md). Owner build and device verification are pending.
+**Partly superseded by [ADR 0101](0101-native-epub-reader.md).** Retain bounded archive recovery, nested groups and distinct fragments. The native plan replaces [Readium](0099-local-epub-reader.md) as the source of reading order, preferred contents, navigation lifecycle and locator-based section selection. The decision below records the prototype. Owner verification of the native reader is pending.
 
 ## Context
 

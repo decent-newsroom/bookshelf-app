@@ -59,7 +59,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import eu.decentnewsroom.bookshelf.data.epub.EpubBook
 import eu.decentnewsroom.bookshelf.data.epub.EpubRepository
-import eu.decentnewsroom.bookshelf.ui.epub.EpubReaderActivity
+import eu.decentnewsroom.bookshelf.data.reader.ReaderPublicationId
+import eu.decentnewsroom.bookshelf.data.epub.EpubReadingStore
+import eu.decentnewsroom.bookshelf.ui.books.LocalEpubBookCard
 import eu.decentnewsroom.bookshelf.data.reader.BookReadingPresentation
 import eu.decentnewsroom.bookshelf.AppGraph
 import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
@@ -113,20 +115,67 @@ internal fun projectMyBooks(
     contentMatches: Set<String> = emptySet(),
     audiobookOpenedAt: Map<String, Long> = emptyMap(),
 ): List<BookSummary> {
+    return projectShelf(
+        books.map { book ->
+            ShelfRow.Saved(
+                book,
+                labelsByBook[book.coordinate].orEmpty(),
+                presentations[book.coordinate]?.percentage?.toFloat(),
+                presentations[book.coordinate]?.isComplete == true,
+                (if (book.isAudiobook) audiobookOpenedAt[book.coordinate] else progress[book.coordinate]?.updatedAtMillis)?.takeIf { it > 0 },
+            )
+        },
+        options,
+        contentMatches,
+    ).map { (it as ShelfRow.Saved).book }
+}
+
+internal sealed interface ShelfRow {
+    val id: ReaderPublicationId
+    val title: String
+    val authors: List<String>
+    val labels: Set<String>
+    val percentage: Float?
+    val complete: Boolean
+    val openedAt: Long?
+
+    data class Saved(
+        val book: BookSummary,
+        override val labels: Set<String>,
+        override val percentage: Float?,
+        override val complete: Boolean,
+        override val openedAt: Long?,
+    ) : ShelfRow {
+        override val id = ReaderPublicationId.Nostr(book.coordinate)
+        override val title get() = book.title
+        override val authors get() = book.authors
+    }
+
+    data class Local(val book: EpubBook, override val percentage: Float? = null, override val openedAt: Long? = null) : ShelfRow {
+        override val id = ReaderPublicationId.LocalEpub(book.id)
+        override val title get() = book.title
+        override val authors get() = listOf(book.author)
+        override val labels get() = emptySet<String>()
+        override val complete get() = percentage == 100f
+    }
+}
+
+internal fun projectShelf(rows: List<ShelfRow>, options: LibraryOptions, contentMatches: Set<String> = emptySet()): List<ShelfRow> {
     val query = options.query.trim()
-    val filtered = books.filter { book ->
-        (query.isEmpty() || book.title.contains(query, true) || book.authors.any { it.contains(query, true) } || book.coordinate in contentMatches) &&
-            (options.authors.isEmpty() || book.authors.any { it in options.authors }) &&
-            (options.labels.isEmpty() || labelsByBook[book.coordinate].orEmpty().any { it in options.labels }) &&
-            (!options.hideRead || presentations[book.coordinate]?.isComplete != true)
+    val filtered = rows.filter { row ->
+        (query.isEmpty() || row.title.contains(query, true) || row.authors.any { it.contains(query, true) } ||
+            (row is ShelfRow.Saved && row.book.coordinate in contentMatches)) &&
+            (options.authors.isEmpty() || row.authors.any { it in options.authors }) &&
+            (options.labels.isEmpty() || row.labels.any { it in options.labels }) &&
+            (!options.hideRead || !row.complete)
     }
     if (options.sort == LibrarySort.INDEX) return if (options.descending) filtered.reversed() else filtered
-    fun key(book: BookSummary): Comparable<*>? = when (options.sort) {
+    fun key(row: ShelfRow): Comparable<*>? = when (options.sort) {
         LibrarySort.INDEX -> null
-        LibrarySort.TITLE -> book.title.lowercase()
-        LibrarySort.AUTHOR -> book.authors.firstOrNull()?.takeIf { it.isNotBlank() }?.lowercase()
-        LibrarySort.PROGRESS -> presentations[book.coordinate]?.percentage
-        LibrarySort.OPENED -> (if (book.isAudiobook) audiobookOpenedAt[book.coordinate] else progress[book.coordinate]?.updatedAtMillis)?.takeIf { it > 0 }
+        LibrarySort.TITLE -> row.title.lowercase()
+        LibrarySort.AUTHOR -> row.authors.firstOrNull()?.takeIf { it.isNotBlank() }?.lowercase()
+        LibrarySort.PROGRESS -> row.percentage
+        LibrarySort.OPENED -> row.openedAt
     }
     return filtered.sortedWith { a, b ->
         val first = key(a)
@@ -141,22 +190,18 @@ internal fun projectMyBooks(
                 if (options.descending) -value else value
             }
         }
-        if (order != 0) order else compareValuesBy(a, b, { it.title.lowercase() }, { it.coordinate })
+        if (order != 0) order else compareValuesBy(a, b, { it.title.lowercase() }, {
+            when (val id = it.id) {
+                is ReaderPublicationId.Nostr -> id.coordinate
+                is ReaderPublicationId.LocalEpub -> id.sha256
+            }
+        })
     }
 }
 
-/** Local EPUBs follow saved publications in the default bookshelf order. */
-internal fun mergeEpubBooks(books: List<BookSummary>, epubs: List<EpubBook>): List<BookSummary> =
-    books + epubs.map { epub ->
-        BookSummary(id = epub.id, coordinate = "local-epub:${epub.id}", pubkey = "", identifier = epub.id,
-            title = epub.title, summary = null, authors = listOf(epub.author), coverImageUrl = null,
-            sourceUrl = null, language = null, releaseDate = null, version = null, type = "EPUB",
-            topics = emptyList(), relay = null, createdAt = 0, chapterCount = 0, chapterRefs = emptyList())
-    }
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun MyBooksScreen(
+internal fun MyBooksScreen(
     books: List<BookSummary>, savedCoordinates: Set<String>, onOpen: (BookSummary) -> Unit,
     error: String?, onLongPress: (BookSummary) -> Unit, onRemove: (BookSummary) -> Unit,
     presentations: Map<String, BookReadingPresentation> = emptyMap(),
@@ -165,40 +210,66 @@ fun MyBooksScreen(
     labelsByBook: Map<String, Set<String>> = emptyMap(),
     onEditLabels: (BookSummary) -> Unit = {},
     onSyncLabels: (() -> Unit)? = null,
-    onOpenEpub: ((EpubBook) -> Unit)? = null,
+    epubRepository: EpubRepository,
+    epubReadingStore: EpubReadingStore,
+    onOpenEpub: (ReaderPublicationId.LocalEpub) -> Unit,
 ) {
     val context = LocalContext.current
-    val epubRepository = remember(context) { EpubRepository(context.applicationContext) }
-    var epubBooks by remember(epubRepository) { mutableStateOf(epubRepository.books()) }
+    var epubRows by remember(epubRepository) { mutableStateOf(emptyList<ShelfRow.Local>()) }
     var epubError by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    suspend fun refreshEpubs() {
+        epubRows = epubRepository.books().map { book ->
+            val position = epubReadingStore.position(book.id)
+            ShelfRow.Local(book, position?.fraction?.times(100f), position?.updatedAtMillis)
+        }
+    }
+    LaunchedEffect(epubRepository) { refreshEpubs() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) scope.launch {
             importing = true
             epubError = null
-            var failures = 0
-            for (uri in uris) {
-                try { epubRepository.importEpub(uri) } catch (e: CancellationException) { throw e } catch (e: Exception) { failures++ }
+            try {
+                val failures = mutableListOf<String>()
+                uris.forEachIndexed { index, uri ->
+                    try {
+                        epubRepository.importEpub(uri)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        failures += "EPUB ${index + 1}  -  ${failure.message ?: "Could not import this file."}"
+                    }
+                }
+                refreshEpubs()
+                epubError = failures.joinToString("\n").takeIf { it.isNotBlank() }
+            } finally {
+                importing = false
             }
-            epubBooks = epubRepository.books()
-            if (failures > 0) epubError = "Could not import $failures EPUB file(s)."
-            importing = false
         }
     }
-    val epubByCoordinate = remember(epubBooks) { epubBooks.associateBy { "local-epub:${it.id}" } }
-    val allBooks = remember(books, epubBooks) { mergeEpubBooks(books, epubBooks) }
+    val allBooks = remember(books, epubRows, labelsByBook, presentations, readingProgress, audiobookOpenedAt) {
+        books.map { book ->
+            ShelfRow.Saved(
+                book,
+                labelsByBook[book.coordinate].orEmpty(),
+                presentations[book.coordinate]?.percentage?.toFloat(),
+                presentations[book.coordinate]?.isComplete == true,
+                (if (book.isAudiobook) audiobookOpenedAt[book.coordinate] else readingProgress[book.coordinate]?.updatedAtMillis)?.takeIf { it > 0 },
+            )
+        } + epubRows
+    }
     val store = remember(context) { LibraryOptionsStore(context.applicationContext) }
     var options by remember(store) { mutableStateOf(store.read()) }
     var showMenu by rememberSaveable { mutableStateOf(false) }
     var showActions by remember { mutableStateOf(false) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showAuthors by rememberSaveable { mutableStateOf(false) }
-    var pendingRemoval by remember { mutableStateOf<BookSummary?>(null) }
+    var pendingRemoval by remember { mutableStateOf<ShelfRow?>(null) }
     var contentMatches by remember { mutableStateOf(emptySet<String>()) }
     var searchingContents by remember { mutableStateOf(false) }
     fun update(value: LibraryOptions) { options = value; store.write(value) }
-    LaunchedEffect(options.query, allBooks) {
+    LaunchedEffect(options.query, books) {
         contentMatches = emptySet()
         searchingContents = options.query.isNotBlank()
         if (searchingContents) {
@@ -207,13 +278,13 @@ fun MyBooksScreen(
             searchingContents = false
         }
     }
-    val visible = remember(allBooks, options, labelsByBook, presentations, readingProgress, contentMatches, audiobookOpenedAt) {
-        projectMyBooks(allBooks, options, labelsByBook, presentations, readingProgress, contentMatches, audiobookOpenedAt)
+    val visible = remember(allBooks, options, contentMatches) {
+        projectShelf(allBooks, options, contentMatches)
     }
     val groups = if (options.groupLabels) {
-        val names = visible.flatMap { labelsByBook[it.coordinate].orEmpty() }.distinct().sortedBy { it.lowercase() }
-        names.map { name -> name to visible.filter { name in labelsByBook[it.coordinate].orEmpty() } } +
-            listOf("Unlabeled" to visible.filter { labelsByBook[it.coordinate].isNullOrEmpty() }).filter { it.second.isNotEmpty() }
+        val names = visible.flatMap { it.labels }.distinct().sortedBy { it.lowercase() }
+        names.map { name -> name to visible.filter { name in it.labels } } +
+            listOf("Unlabeled" to visible.filter { it.labels.isEmpty() }).filter { it.second.isNotEmpty() }
     } else listOf("" to visible)
 
     Box(Modifier.fillMaxSize()) {
@@ -236,18 +307,24 @@ fun MyBooksScreen(
                 if (options.groupLabels && groupBooks.isNotEmpty()) item(key = "group:$index:$name") {
                     Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
-                items(groupBooks, key = { "saved:$index:${it.coordinate}" }) { book ->
-                    val epub = epubByCoordinate[book.coordinate]
-                    val labels = labelsByBook[book.coordinate].orEmpty().sortedBy { it.lowercase() }
-                    SwipeToRemove(label = "Remove ${book.title} from My Books", onRemove = { pendingRemoval = book }, swipeThresholdFraction = 0.75f) {
-                        BookCard(book, epub != null || savedCoordinates.contains(book.coordinate), { if (epub != null) { if (onOpenEpub != null) onOpenEpub(epub) else context.startActivity(EpubReaderActivity.intent(context, epub.id)) } else onOpen(book) }, { if (epub == null) onLongPress(book) }, statusLabel = if (epub != null) "Local copy" else null, localCoverPath = epub?.coverPath, footer = {
-                            if (labels.isNotEmpty()) FlowRow(
-                                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                labels.forEach { label -> AssistChip(onClick = { onEditLabels(book) }, label = { Text(label) }, modifier = Modifier.semantics { contentDescription = "$label, edit labels for ${book.title}" }) }
+                items(groupBooks, key = { "saved:$index:${it.id}" }) { row ->
+                    SwipeToRemove(label = "Remove ${row.title} from My Books", onRemove = { pendingRemoval = row }, swipeThresholdFraction = 0.75f) {
+                        when (row) {
+                            is ShelfRow.Local -> LocalEpubBookCard(row.title, row.book.author, row.book.coverPath, row.percentage?.div(100f)) { onOpenEpub(row.id) }
+                            is ShelfRow.Saved -> {
+                                val book = row.book
+                                BookCard(book, book.coordinate in savedCoordinates, { onOpen(book) }, { onLongPress(book) }, footer = {
+                                    if (row.labels.isNotEmpty()) FlowRow(
+                                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        row.labels.sortedBy { it.lowercase() }.forEach { label ->
+                                            AssistChip(onClick = { onEditLabels(book) }, label = { Text(label) }, modifier = Modifier.semantics { contentDescription = "$label, edit labels for ${book.title}" })
+                                        }
+                                    }
+                                })
                             }
-                        })
+                        }
                     }
                 }
             }
@@ -294,8 +371,25 @@ fun MyBooksScreen(
         AlertDialog(
             onDismissRequest = { pendingRemoval = null },
             title = { Text("Remove from My Books?") },
-            text = { Text(if (book.coordinate in epubByCoordinate) "Remove ${book.title} and delete its local EPUB file?" else "Remove ${book.title} from My Books?") },
-            confirmButton = { TextButton(onClick = { pendingRemoval = null; val epub = epubByCoordinate[book.coordinate]; if (epub != null) { epubRepository.remove(epub.id); epubBooks = epubRepository.books() } else onRemove(book) }) { Text("Remove") } },
+            text = { Text(if (book is ShelfRow.Local) "Remove ${book.title} and delete its local EPUB file?" else "Remove ${book.title} from My Books?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingRemoval = null
+                    when (book) {
+                        is ShelfRow.Saved -> onRemove(book.book)
+                        is ShelfRow.Local -> scope.launch {
+                            try {
+                                epubRepository.remove(book.book.id)
+                                refreshEpubs()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                epubError = failure.message ?: "Could not remove this EPUB."
+                            }
+                        }
+                    }
+                }) { Text("Remove") }
+            },
             dismissButton = { TextButton(onClick = { pendingRemoval = null }) { Text("Cancel") } },
         )
     }

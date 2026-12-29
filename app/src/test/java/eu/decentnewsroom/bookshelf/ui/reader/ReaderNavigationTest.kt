@@ -74,16 +74,18 @@ class ReaderNavigationTest {
     }
 
     @Test fun contentsExpandsRepeatedDivisionOccurrencesIndependentlyAndKeepsFlatEntriesVisible() {
-        val original = detail().outline
+        val book = detail()
+        val original = book.outline
         val firstDivision = original[0]
         val secondDivision = firstDivision.copy(occurrenceKey = "part-again")
-        val entries = listOf(
+        val outline = listOf(
             firstDivision,
             original[1],
             secondDivision,
             original[3].copy(parentKey = "part-again", depth = 1),
             original[1].copy(occurrenceKey = "flat", parentKey = null, depth = 0),
         )
+        val entries = ReaderNavigation(book.copy(outline = outline)).entries
         assertEquals(firstDivision.reference.coordinate, secondDivision.reference.coordinate)
         assertEquals(listOf("part", "first", "part-again", "flat"),
             visibleReaderContents(entries, setOf("part")).map { it.occurrenceKey })

@@ -7,15 +7,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-- Use the saved reader font size and line height in reflowable EPUBs.
-- Give EPUB pages the same top and bottom spacing as the regular reader.
+- Import reflowable EPUB 2 and 3 files from My Books and read them offline in the native Compose reader with shared appearance settings, nested Contents, illustrations, and footnote navigation.
+- Save EPUB reading positions and private highlights on this device. Settings can clear EPUB formatting files without removing imports or reading history.
+- Reject unsupported fixed-layout and encrypted EPUBs, and require confirmation before opening an external link.
+- Report excessively nested EPUB metadata as exceeding the XML limit.
+- Use the native reader’s block rules when rendering EPUB text, including verse.
 - Group My Books filter, search and EPUB import actions in an expandable menu, and place Clear filters at the top of the filter sheet.
 - Mark a book as read from its book menu.
-- Tap an EPUB page to hide or show both reader controls without changing the page layout.
-- Match EPUB pages and controls to Paper, Sepia and Night, show the current section and book progress, and browse nested sections in a collapsible Contents sheet.
-- Recover missing EPUB contents from navigation files, chapter headings and document titles, including for previously imported books.
 - Show the book title above Contents and Highlights in the reader controls.
-- Import EPUB files into My Books with local metadata, covers and duplicate detection, and open them with Readium, contents navigation and a saved position.
 - Combine duplicate missing-section notices in the reader.
 
 ## [v0.2.9]

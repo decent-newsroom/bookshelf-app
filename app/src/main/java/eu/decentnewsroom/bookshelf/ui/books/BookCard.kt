@@ -137,6 +137,56 @@ fun BookCover(
     badgeCheckColor: Color = MaterialTheme.colorScheme.onPrimary,
     localCoverPath: String? = null,
 ) {
+    BookCoverContent(
+        title = book.title,
+        image = localCoverPath?.let(::File) ?: TrustedCoverImagePolicy.sanitize(book.coverImageUrl),
+        modifier = modifier,
+        containerColor = containerColor,
+        monogramColor = monogramColor,
+        readingPresentation = readingPresentation.takeUnless { book.isAudiobook },
+        badgeBackgroundColor = badgeBackgroundColor,
+        badgeProgressColor = badgeProgressColor,
+        badgeCheckColor = badgeCheckColor,
+    )
+}
+
+@Composable
+internal fun LocalEpubBookCard(title: String, author: String, coverPath: String?, fraction: Float?, onOpen: () -> Unit) {
+    Card(
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            BookCoverContent(
+                title, coverPath?.let(::File), Modifier.size(width = 56.dp, height = 76.dp),
+                MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.primary,
+                readingPresentation = fraction?.let { BookReadingPresentation(true, it, it == 1f) },
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("EPUB", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                Text("by ${author.ifBlank { "Unknown author" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text("Local copy", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BookCoverContent(
+    title: String,
+    image: Any?,
+    modifier: Modifier,
+    containerColor: Color,
+    monogramColor: Color,
+    readingPresentation: BookReadingPresentation? = null,
+    badgeBackgroundColor: Color = MaterialTheme.colorScheme.surface,
+    badgeProgressColor: Color = MaterialTheme.colorScheme.primary,
+    badgeCheckColor: Color = MaterialTheme.colorScheme.onPrimary,
+) {
     androidx.compose.foundation.layout.Box(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
@@ -144,21 +194,21 @@ fun BookCover(
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = book.title.trim().firstOrNull()?.uppercase() ?: "B",
+            text = title.trim().firstOrNull()?.uppercase() ?: "B",
             style = MaterialTheme.typography.headlineSmall,
             color = monogramColor,
             fontWeight = FontWeight.Bold,
         )
-        (localCoverPath?.let(::File) ?: TrustedCoverImagePolicy.sanitize(book.coverImageUrl))?.let { coverUrl ->
+        image?.let { coverUrl ->
             AsyncImage(
                 model = coverUrl,
-                contentDescription = "Cover art for ${book.title}",
+                contentDescription = "Cover art for ${title}",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
         }
         BookProgressOverlay(
-            presentation = readingPresentation.takeUnless { book.isAudiobook },
+            presentation = readingPresentation,
             modifier = Modifier.align(Alignment.BottomEnd),
             backgroundColor = badgeBackgroundColor,
             progressColor = badgeProgressColor,

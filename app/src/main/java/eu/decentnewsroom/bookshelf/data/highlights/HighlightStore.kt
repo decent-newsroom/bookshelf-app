@@ -19,7 +19,7 @@ data class ReaderHighlight(
     val bookCoordinate: String,
     val chapterCoordinate: String,
     val chapterTitle: String,
-    val chapterEvent: NostrEvent,
+    val chapterEvent: NostrEvent? = null,
     val quote: String,
     val context: String,
     val startOffset: Int,

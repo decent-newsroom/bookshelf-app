@@ -115,6 +115,11 @@ Update supersession links when revising a decision. Proposed/deferred slices are
 
 | [ADR 0097: Temporary reader snapshots](0097-temporary-reader-snapshots.md) | Accepted; owner verification pending; extends 0094 and 0095 |
 
-| [ADR 0098: Local EPUB import foundation](0098-local-epub-import.md) | Accepted; extended by 0099; owner verification pending |
-| [ADR 0099: Readium EPUB reader](0099-local-epub-reader.md) | Accepted; owner verification pending; extends 0098, extended by 0100 |
-| [ADR 0100: EPUB contents recovery](0100-epub-contents-recovery.md) | Accepted; owner verification pending; extends 0099 |
+## Local EPUB publications
+
+| Record | Status / later changes |
+| --- | --- |
+| [ADR 0098: Local EPUB import foundation](0098-local-epub-import.md) | Accepted and retained by 0101 |
+| [ADR 0099: Readium EPUB reader](0099-local-epub-reader.md) | Superseded by 0101. Unreleased prototype |
+| [ADR 0100: EPUB contents recovery](0100-epub-contents-recovery.md) | Partly superseded by 0101. Bounded local recovery retained |
+| [ADR 0101: Read local EPUBs in the native Compose reader](0101-native-epub-reader.md) | Accepted and implemented in source. Extends 0076 and 0098. Owner verification pending |
