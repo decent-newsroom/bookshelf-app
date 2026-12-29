@@ -7,6 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Import EPUBs from public HTTPS Blossom links into My Books for offline reading, verifying the blob hash.
+- Show cover art and publication metadata at the top of the EPUB reader, and render image-only covers that wrap local raster images in SVG.
 - Clarify that removing an EPUB deletes its Bookshelf copy and associated data while keeping the imported source file.
 - Import reflowable EPUB 2 and 3 files from My Books and read them offline in the native Compose reader with shared appearance settings, nested Contents, illustrations, and footnote navigation.
 - Save EPUB reading positions and private highlights on this device. Settings can clear EPUB formatting files without removing imports or reading history.

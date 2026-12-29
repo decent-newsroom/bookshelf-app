@@ -123,3 +123,5 @@ Update supersession links when revising a decision. Proposed/deferred slices are
 | [ADR 0099: Readium EPUB reader](0099-local-epub-reader.md) | Superseded by 0101. Unreleased prototype |
 | [ADR 0100: EPUB contents recovery](0100-epub-contents-recovery.md) | Partly superseded by 0101. Bounded local recovery retained |
 | [ADR 0101: Read local EPUBs in the native Compose reader](0101-native-epub-reader.md) | Accepted and implemented in source. Extends 0076 and 0098. Owner verification pending |
+
+| [ADR 0102: Import EPUBs from Blossom links](0102-blossom-epub-import.md) | Accepted; owner verification pending; extends 0098 and 0101 |

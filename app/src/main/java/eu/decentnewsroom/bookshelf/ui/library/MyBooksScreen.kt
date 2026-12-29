@@ -218,6 +218,8 @@ internal fun MyBooksScreen(
     var epubRows by remember(epubRepository) { mutableStateOf(emptyList<ShelfRow.Local>()) }
     var epubError by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
+    var showBlossomImport by rememberSaveable { mutableStateOf(false) }
+    var blossomLink by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     suspend fun refreshEpubs() {
         epubRows = epubRepository.books().map { book ->
@@ -364,9 +366,48 @@ internal fun MyBooksScreen(
                     enabled = !importing,
                     onClick = { showActions = false; picker.launch(arrayOf("application/epub+zip")) },
                 )
+                DropdownMenuItem(
+                    text = { Text("Import EPUB from Blossom link") },
+                    leadingIcon = { Icon(Icons.Outlined.FileUpload, contentDescription = null) },
+                    colors = actionColors,
+                    enabled = !importing,
+                    onClick = { showActions = false; showBlossomImport = true },
+                )
             }
         }
     }
+    if (showBlossomImport) AlertDialog(
+        onDismissRequest = { showBlossomImport = false },
+        title = { Text("Import from Blossom") },
+        text = {
+            Column {
+                Text("Paste a public HTTPS Blossom blob link. The EPUB will be saved on this device for offline reading.")
+                OutlinedTextField(value = blossomLink, onValueChange = { blossomLink = it }, label = { Text("Blossom link") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = blossomLink.isNotBlank(), onClick = {
+                val link = blossomLink
+                showBlossomImport = false
+                scope.launch {
+                    importing = true
+                    epubError = null
+                    try {
+                        epubRepository.importBlossomLink(link)
+                        refreshEpubs()
+                        blossomLink = ""
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        epubError = failure.message ?: "Could not import this EPUB from Blossom."
+                    } finally {
+                        importing = false
+                    }
+                }
+            }) { Text("Import") }
+        },
+        dismissButton = { TextButton(onClick = { showBlossomImport = false }) { Text("Cancel") } },
+    )
     pendingRemoval?.let { book ->
         AlertDialog(
             onDismissRequest = { pendingRemoval = null },

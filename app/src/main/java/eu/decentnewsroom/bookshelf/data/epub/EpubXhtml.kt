@@ -142,8 +142,9 @@ private class Normalizer(
 
     fun read(element: Element, key: String, inheritedHidden: Boolean = false, inVerse: Boolean = false) {
         checkActive()
-        val tag = element.normalName()
-        if (tag.substringAfterLast(':') in DISCARDED_ELEMENTS) {
+        val sourceTag = element.normalName()
+        val svgWrapper = sourceTag.substringAfterLast(':') == "svg"
+        if (!svgWrapper && sourceTag.substringAfterLast(':') in DISCARDED_ELEMENTS) {
             element.remove()
             return
         }
@@ -151,10 +152,15 @@ private class Normalizer(
         val hidden = (inheritedHidden || element.hasAttr("hidden") ||
             element.attr("aria-hidden") == "true" || hints["display"] == "none" ||
             hints["visibility"] in setOf("hidden", "collapse")) && element !in notes
-        if (tag != "body" && hidden && element !in retainedAncestors) {
+        if (sourceTag != "body" && hidden && element !in retainedAncestors) {
             element.remove()
             return
         }
+        if (svgWrapper && !unwrapRasterImage(element)) {
+            element.remove()
+            return
+        }
+        val tag = element.normalName()
         val classes = element.attr("class").takeIf { it.length <= MAX_ATTRIBUTE_CHARS }
             ?.lowercase()?.split(HTML_WHITESPACE).orEmpty()
         val types = element.epubTypes()
@@ -241,6 +247,21 @@ private class Normalizer(
                 element.unwrap()
             }
         }
+    }
+
+    /** EPUB cover pages often use an SVG viewport around a single manifest raster image. */
+    private fun unwrapRasterImage(svg: Element): Boolean {
+        val children = svg.children()
+        val raster = children.singleOrNull { it.normalName().substringAfterLast(':') in setOf("image", "img") }
+            ?: return false
+        if (children.any { it !== raster && it.normalName().substringAfterLast(':') !in setOf("title", "desc") }) return false
+        val href = raster.attr("href").ifBlank { raster.attr("xlink:href") }.ifBlank { raster.attr("src") }
+        if (!safeAttribute(href) || !imageAllowed(href)) return false
+        val alt = svg.attr("aria-label").ifBlank { raster.attr("aria-label") }.ifBlank {
+            children.firstOrNull { it.normalName().substringAfterLast(':') == "title" }?.text().orEmpty()
+        }.ifBlank { raster.attr("alt") }
+        svg.empty().tagName("img").attr("src", href).attr("alt", alt.take(MAX_ALT_CHARS))
+        return true
     }
 
     private fun tableTooLarge(table: Element): Boolean {

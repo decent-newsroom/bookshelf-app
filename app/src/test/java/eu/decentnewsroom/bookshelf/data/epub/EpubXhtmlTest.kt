@@ -17,6 +17,50 @@ import org.junit.Test
 
 class EpubXhtmlTest {
     @Test
+    fun rendersImageOnlyCoverPagesIncludingSvgRasterWrappers() = runBlocking {
+        val path = "Text/cover.xhtml"
+        val href = "../Images/cover.jpg"
+        val cover = ChapterImageSource.Local("a".repeat(64), path, "Images/cover.jpg")
+        val pages = listOf(
+            """<img id="cover" src="$href" alt="Book cover" />""",
+            """<svg id="cover" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+                <title>Book cover</title><image xlink:href="$href" width="600" height="900"/>
+            </svg>""",
+        )
+        for (page in pages) {
+            val clean = normalizeEpubXhtml("<body>$page</body>".toByteArray(), path, { null }, { it == href })
+            val imageSource: (String) -> ChapterImageSource = { source ->
+                if (source == href) cover else ChapterImageSource.Unavailable
+            }
+            val document = parseNormalizedChapter(clean, imageSource = imageSource)
+            val figure = document.blocks.single().part as ReaderChapterPart.Figure
+            assertEquals(cover, figure.image.reference)
+            assertEquals("Book cover", figure.image.altText)
+            assertEquals("\uFFFC", document.displayedText.trim())
+            assertEquals(0, document.anchors.getValue("cover").textOffset)
+            assertTrue(clean.select("svg, image, [xlink:href]").isEmpty())
+
+            val reopened = parseEpubDerivative(clean.outerHtml().toByteArray()) {}
+            val ready = parseNormalizedChapter(reopened, imageSource = imageSource)
+            assertEquals(cover, (ready.blocks.single().part as ReaderChapterPart.Figure).image.reference)
+        }
+    }
+
+    @Test
+    fun svgWrappersCannotUseUnapprovedImagesOrCarryActiveContent() = runBlocking {
+        val clean = normalizeEpubXhtml(
+            """<body>
+                <svg><image href="https://invalid.example/cover.jpg"/></svg>
+                <svg><image href="cover.jpg"/><script>active content</script></svg>
+                <p>Chapter text</p>
+            </body>""".toByteArray(),
+            "cover.xhtml", { null }, { it == "cover.jpg" },
+        )
+        assertTrue(clean.select("svg, img, image, script").isEmpty())
+        assertEquals("Chapter text", clean.text())
+    }
+
+    @Test
     fun keepsSemanticContentAndDropsPublisherResourceLoaders() = runBlocking {
         val requests = mutableListOf<String>()
         val clean = normalizeEpubXhtml(

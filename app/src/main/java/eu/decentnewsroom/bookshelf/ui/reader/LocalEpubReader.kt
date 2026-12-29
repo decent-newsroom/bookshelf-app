@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -28,9 +29,12 @@ import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterBlock
 import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterDocument
 import eu.decentnewsroom.bookshelf.ui.BookshelfTab
 import eu.decentnewsroom.bookshelf.ui.ChapterLinkPolicy
+import eu.decentnewsroom.bookshelf.ui.books.BookCoverContent
 import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
+import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 import eu.decentnewsroom.bookshelf.ui.theme.readerColors
+import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
@@ -58,6 +62,31 @@ private data class EpubRow(val occurrence: EpubSpineOccurrence, val block: Reade
 }
 
 private data class EpubVisiblePosition(val row: EpubRow, val offsetPx: Int, val atEnd: Boolean)
+
+private const val EPUB_HEADER_KEY = "epub-reader-header"
+
+@Composable
+private fun EpubMetadataCard(book: EpubBook, colors: ReaderColors) {
+    ReaderMenuCard(colors) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            BookCoverContent(
+                title = book.title,
+                image = book.coverPath?.let(::File),
+                modifier = Modifier.size(width = 88.dp, height = 124.dp),
+                containerColor = colors.track,
+                monogramColor = colors.accent,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(book.title, style = MaterialTheme.typography.headlineSmall, color = colors.text)
+                Text(book.author.ifBlank { "Unknown author" }, style = MaterialTheme.typography.bodyLarge, color = colors.muted)
+                if (book.publisher.isNotBlank()) {
+                    Text(book.publisher, style = MaterialTheme.typography.bodySmall, color = colors.muted,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
 
 private data class EpubTextLayout(val offset: Int, val result: TextLayoutResult, val topPx: Int) {
     val end get() = offset + result.layoutInput.text.length
@@ -279,12 +308,16 @@ private fun EpubReaderContent(
         val rowIndex = rows.indexOfFirst { it.occurrence.key == occurrence.key && it.block?.key == targetBlock?.key }
         if (rowIndex >= 0) {
             val row = rows[rowIndex]
+            val listIndex = rowIndex + if (auxiliary == null) 1 else 0
+            val showHeader = retry == 0 && opened.initialTarget == null && jump.position == null && occurrence == spine.first()
             val width = snapshotFlow { listState.layoutInfo.viewportSize.width }.first { it > 0 }
             val signature = "$width:$latestTypography"
             val sameLayout = jump.position?.layout == signature && targetBlock?.key == jump.anchor?.blockKey &&
                 jump.position?.normalizationVersion == EPUB_NORMALIZATION_VERSION && offset == jump.anchor?.textOffset
-            listState.scrollToItem(rowIndex, if (sameLayout) jump.position?.scrollOffsetPx?.coerceAtLeast(0) ?: 0 else 0)
-            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == row.key } }.first { it }
+            val scrollOffset = if (sameLayout) jump.position?.scrollOffsetPx?.coerceAtLeast(0) ?: 0 else 0
+            listState.scrollToItem(if (showHeader) 0 else listIndex, scrollOffset)
+            val targetKey = if (showHeader) EPUB_HEADER_KEY else row.key
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == targetKey } }.first { it }
             laidOutSignature = signature
             if (!sameLayout && targetBlock != null && offset > targetBlock.start) {
                 val textLayout = withTimeoutOrNull(300) {
@@ -297,7 +330,7 @@ private fun EpubReaderContent(
                 textLayout?.let { text ->
                     val line = text.result.getLineForOffset((offset - text.offset).coerceIn(0, text.end - text.offset))
                     val top = text.topPx + text.result.getLineTop(line).toInt()
-                    listState.scrollToItem(rowIndex, top.coerceAtLeast(0))
+                    listState.scrollToItem(listIndex, top.coerceAtLeast(0))
                 }
             }
         }
@@ -534,6 +567,9 @@ private fun EpubReaderContent(
                     progressControls, modifier)
             },
         ) {
+            if (auxiliary == null) item(key = EPUB_HEADER_KEY) {
+                EpubMetadataCard(opened.book, colors)
+            }
             items(rows, key = { it.key }, contentType = { it.block?.part?.javaClass }) { row ->
                 val occurrence = row.occurrence
                 when (val state = sections[occurrence.key]) {

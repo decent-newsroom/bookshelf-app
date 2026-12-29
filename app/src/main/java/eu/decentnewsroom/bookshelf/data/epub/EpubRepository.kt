@@ -10,6 +10,12 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import eu.decentnewsroom.bookshelf.data.connectivity.isPublicMediaUrl
+import eu.decentnewsroom.bookshelf.data.connectivity.publicMediaClientBuilder
+import okhttp3.Request
+import java.io.InputStream
+import java.util.concurrent.TimeUnit
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -32,13 +38,31 @@ class EpubRepository(context: Context) {
     private val resolver = context.contentResolver
 
     /** Copies and validates before making an import visible; identical files are deduplicated. */
-    suspend fun importEpub(uri: Uri): EpubBook = withContext(Dispatchers.IO) {
+    suspend fun importEpub(uri: Uri): EpubBook = importStream(null) {
+        resolver.openInputStream(uri) ?: throw IOException("Cannot open the selected EPUB")
+    }
+
+    suspend fun importBlossomLink(link: String): EpubBook = withContext(Dispatchers.IO) {
+        val url = link.trim().toHttpUrlOrNull()
+            ?: throw IOException("Enter a valid HTTPS Blossom blob link")
+        val expected = blossomHash(link)
+            ?: throw IOException("Enter an HTTPS Blossom link containing a SHA-256 blob hash")
+        val request = Request.Builder().url(url).get().build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Blossom server returned HTTP ${response.code}")
+            val body = response.body
+            if (body.contentLength() > EPUB_ARCHIVE_BYTES) epubLimit("EPUB exceeds the 256 MiB import limit")
+            importStream(expected) { body.byteStream() }
+        }
+    }
+
+    private suspend fun importStream(expectedHash: String?, open: () -> InputStream): EpubBook = withContext(Dispatchers.IO) {
         val coroutine = currentCoroutineContext()
         if (!directory.mkdirs() && !directory.isDirectory) throw IOException("Could not create EPUB storage")
         val temporary = File.createTempFile("import-", ".tmp", directory)
         try {
             val digest = MessageDigest.getInstance("SHA-256")
-            val input = resolver.openInputStream(uri) ?: throw IOException("Cannot open the selected EPUB")
+            val input = open()
             input.use { source ->
                 temporary.outputStream().use { output ->
                     val buffer = ByteArray(32 * 1024)
@@ -55,6 +79,7 @@ class EpubRepository(context: Context) {
                 }
             }
             val id = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            if (expectedHash != null && id != expectedHash) throw IOException("Downloaded file does not match the Blossom link hash")
             val existing = synchronized(LOCK) { readInstalledBook(id) }
             if (existing != null) return@withContext existing
 
@@ -210,10 +235,20 @@ class EpubRepository(context: Context) {
     }
 
     companion object {
+        private val client = publicMediaClientBuilder { true }.callTimeout(5, TimeUnit.MINUTES).build()
         private val LOCK = Any()
         private val importGenerations = mutableMapOf<File, Long>()
         private var nextImportGeneration = 0L
         private val HASH = Regex("[0-9a-f]{64}")
         private val METADATA_NAME = Regex("[0-9a-f]{64}\\.json(?:\\.bak)?")
     }
+}
+
+/** Extract the content address from a public Blossom blob URL. */
+internal fun blossomHash(link: String): String? {
+    val url = link.trim().toHttpUrlOrNull() ?: return null
+    if (!url.isPublicMediaUrl()) return null
+    val name = url.pathSegments.lastOrNull() ?: return null
+    return Regex("(?i)^([0-9a-f]{64})(?:\\.[a-z0-9]+)?$").matchEntire(name)
+        ?.groupValues?.get(1)?.lowercase()
 }

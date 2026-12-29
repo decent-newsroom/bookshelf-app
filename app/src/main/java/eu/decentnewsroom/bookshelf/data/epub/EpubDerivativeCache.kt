@@ -9,7 +9,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
-internal const val EPUB_NORMALIZATION_VERSION = 1
+internal const val EPUB_NORMALIZATION_VERSION = 2
 internal const val MAX_EPUB_NORMALIZED_BYTES = 12 * 1024 * 1024
 
 /** Rebuildable normalized markup. No publication state is stored in this directory. */

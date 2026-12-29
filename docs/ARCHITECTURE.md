@@ -26,7 +26,7 @@ Shared controls and contextual tooltips live in `ui/components` and `ui/onboardi
 
 ## Local EPUB imports and reading
 
-My Books imports multiple documents through the Android picker without an account. `EpubRepository` copies and hashes each original, deduplicates exact files, validates the ZIP and package, and stores metadata and an optional cover. My Books projects typed local hashes and Nostr coordinates into the same shelf while routing actions by source. Reopening derives the package index from the private original without picker access.
+My Books imports multiple documents through the Android picker or a public HTTPS Blossom blob link without an account. Blossom downloads are limited to 256 MiB and checked against the SHA-256 in the link before the shared EPUB validation and installation path; redirects cannot downgrade HTTPS. The link is not retained and the installed copy is available offline. `EpubRepository` copies and hashes each original, deduplicates exact files, validates the ZIP and package, and stores metadata and an optional cover. My Books projects typed local hashes and Nostr coordinates into the same shelf while routing actions by source. Reopening derives the package index from the private original without picker access.
 
 The package index retains ordered OPF spine occurrences, even when they refer to the same resource. Contents prefers EPUB 3 navigation, EPUB 2 NCX and then legacy HTML. Bounded samples and numbered sections fill coverage gaps. The Contents hierarchy carries optional occurrence and fragment targets independently of the reading stream.
 
