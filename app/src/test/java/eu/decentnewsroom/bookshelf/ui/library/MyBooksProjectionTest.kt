@@ -81,4 +81,18 @@ class MyBooksProjectionTest {
         val result = LibraryOptions(query = "a", sort = LibrarySort.OPENED, descending = true, authors = setOf("A"), labels = setOf("L"), hideRead = true, groupLabels = true).clearFilters()
         assertEquals(LibraryOptions(sort = LibrarySort.OPENED, descending = true, groupLabels = true), result)
     }
+
+    @Test fun `grouped shelves use current labels and leave local EPUBs unlabelled`() {
+        val saved = listOf(book("a", "One", "Alice"))
+        val local = ShelfRow.Local(EpubBook("b", "Two", "Bob"))
+        val state = MyBooksUiState(LibraryOptions(groupLabels = true), epubs = listOf(local))
+        val active = state.project(saved, mapOf("a" to setOf("Z", "A")), emptyMap(), emptyMap(), emptyMap())
+        assertEquals(2, active.size)
+        assertEquals(listOf("A", "Z", "Unlabeled"), active.groups.map { it.first })
+        assertEquals(listOf(local), active.groups.last().second)
+        val signedOut = state.project(saved, emptyMap(), emptyMap(), emptyMap(), emptyMap())
+        assertEquals(listOf("Unlabeled"), signedOut.groups.map { it.first })
+        assertEquals(2, signedOut.groups.single().second.size)
+        assertEquals(emptyList<String>(), signedOut.labels)
+    }
 }

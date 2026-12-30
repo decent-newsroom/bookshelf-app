@@ -148,6 +148,26 @@ class MercuryBookRepositorySearchTest {
     }
 
     @Test
+    fun catalogAndExactLinkLookupShareOneCacheWithoutRequestingChapters() = runBlocking {
+        val key = testPubkey(1)
+        val index = publicationEvent(key, "volume", "Volume", "Writer", listOf("30041:$key:chapter"))
+        var online = true
+        RecordingHttpServer { eventListJson(index) }.use { server ->
+            val repository = MercuryBookRepository(
+                MercuryApiClient(OkHttpClient(), server.baseUrl),
+                isInternetAvailable = { online },
+            )
+            val search: PublicationSearch = repository
+            val query = BookSearchQuery(coordinate = "30040:$key:volume", scope = SearchScope.METADATA)
+            val book = repository.search(query).single().book
+            online = false
+            assertEquals(book, search.cachedSearchOutcome(query)?.results?.single()?.book)
+            assertEquals(book, search.searchOutcome(query).results.single().book)
+            assertEquals("/api/events/filter", server.requests.single().path)
+        }
+    }
+
+    @Test
     fun offlineSearchUsesOnlyExplicitFreshCacheAccessor() = runBlocking {
         var online = true
         var now = 0L

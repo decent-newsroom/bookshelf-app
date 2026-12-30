@@ -123,4 +123,46 @@ internal class ReaderResumePositionTracker(
 
     fun positionOnExit(listItemIndex: Int, scrollOffsetPx: Int): Pair<Int, Int>? =
         observe(listItemIndex, scrollOffsetPx) ?: lastChapterPosition
+
+    /**
+     * Continuous observations and the final flush use the same chapter/heading projection.
+     * A detached layout can no longer tell us whether the reader reached the end.
+     */
+    fun observation(
+        layout: ReaderLayoutSnapshot,
+        previous: ReaderObservation?,
+        initial: ReaderObservation,
+        completeContent: Boolean,
+        streamKnown: Boolean,
+        explicitNavigation: Boolean,
+    ): ReaderObservation? {
+        if (!layout.hasVisibleItems || layout.viewportSizePx <= 0) {
+            if (previous == null) return null
+            if ((!completeContent && previous.reachedEnd) || (!streamKnown && previous.trackingChapterIndex != null)) {
+                return previous.copy(reachedEnd = false, trackingChapterIndex = null, readingActivity = false)
+            }
+            return previous
+        }
+        val prior = previous ?: initial
+        val (chapter, offset) = positionOnExit(layout.listItemIndex, layout.scrollOffsetPx)
+            ?: (prior.chapterIndex to prior.scrollOffsetPx)
+        val entry = navigation?.entryAt(layout.listItemIndex)
+        val entryKey = entry?.occurrenceKey ?: prior.readerEntryKey
+        val entryOffset = if (entry == null) prior.readerEntryScrollOffsetPx else layout.scrollOffsetPx.coerceAtLeast(0)
+        val entryMoved = prior.readerEntryKey != entryKey || prior.readerEntryScrollOffsetPx != entryOffset
+        val reachedEnd = readerIsAtVerifiedEnd(
+            completeContent, layout.canScrollForward, layout.hasVisibleItems, layout.viewportSizePx,
+        )
+        return ReaderObservation(
+            chapterIndex = chapter,
+            scrollOffsetPx = offset,
+            reachedEnd = reachedEnd,
+            readingActivity = readerObservationHasActivity(
+                prior, chapter, offset, reachedEnd, layout.isScrollInProgress, explicitNavigation,
+            ) || (entryMoved && (explicitNavigation || layout.isScrollInProgress)),
+            trackingChapterIndex = navigation?.trackingChapterAt(layout.listItemIndex, reachedEnd).takeIf { streamKnown },
+            readerEntryKey = entryKey,
+            readerEntryScrollOffsetPx = entryOffset,
+        )
+    }
 }

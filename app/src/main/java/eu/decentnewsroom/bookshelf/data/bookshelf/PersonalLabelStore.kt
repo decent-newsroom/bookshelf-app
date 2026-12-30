@@ -194,4 +194,10 @@ data class PersonalLabelState(
     val revision: Long = 0,
     val importPending: Boolean = false,
     val removedRemoteIds: Set<String> = emptySet(),
-)
+) {
+    /** Use the same ownership and recovery gate before preparing, prompting and delivering. */
+    internal fun allowsPublication(signerPubkey: String?, readingOwner: String?, enabled: Boolean): Boolean =
+        enabled && owner != "guest" && !signerPubkey.isNullOrBlank() &&
+            owner.equals(signerPubkey, ignoreCase = true) && owner.equals(readingOwner, ignoreCase = true) &&
+            error == null && !importPending
+}

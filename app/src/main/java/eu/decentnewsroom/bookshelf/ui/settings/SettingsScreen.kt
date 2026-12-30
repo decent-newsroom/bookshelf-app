@@ -65,7 +65,6 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import eu.decentnewsroom.bookshelf.AppGraph
 import eu.decentnewsroom.bookshelf.BuildConfig
 import eu.decentnewsroom.bookshelf.R
 import eu.decentnewsroom.bookshelf.data.mercury.ChapterRelayUrls
@@ -234,7 +233,7 @@ private fun SettingsIndex(state: SettingsUiState, account: AccountSettingsState,
     item { IndexRow(Icons.Outlined.Book, "Reading progress & privacy", "Track progress · Reading lists · Sharing") { navigate(SettingsSection.ReadingProgress) } }
     item { IndexRow(Icons.Outlined.AccountCircle, "Account & Sync", account.profileName ?: if (account.pubkey == null) "Not connected" else account.pubkey.take(12) + "…") { navigate(SettingsSection.Account) } }
     item { IndexRow(Icons.Outlined.Search, "Discovery Sources", "${state.chapterSources.size} chapter relays") { navigate(SettingsSection.Sources) } }
-    item { IndexRow(Icons.Outlined.Router, "Nostr Relays", "${AppGraph.defaultRelays.size} defaults · ${if (state.localRelayUrl == null) 0 else 1} local") { navigate(SettingsSection.Relays) } }
+    item { IndexRow(Icons.Outlined.Router, "Nostr Relays", "${state.defaultRelays.size} defaults · ${if (state.localRelayUrl == null) 0 else 1} local") { navigate(SettingsSection.Relays) } }
     item {
         val cachedBytes = state.epubCacheBytes + state.chapterCacheStats.sizeBytes + state.ratingCacheStats.sizeBytes +
             state.offlineBookCacheStats.sizeBytes + state.recommendationCacheStats.sizeBytes + state.audiobookDownloadStats.sizeBytes
@@ -541,7 +540,7 @@ private fun RelaySettings(state: SettingsUiState, account: AccountSettingsState,
     sectionTitle("Relay hints")
     item { DiscoveryToggle("Follow relay hints", "Allow book references and chapters to use suggested secure relays outside your configured sources. Changes apply to new requests.", state.discoverySettings.followRelayHints, actions.setFollowRelayHints) }
     sectionTitle("Default relays")
-    AppGraph.defaultRelays.forEach { relay -> detail("Relay", relay) }
+    state.defaultRelays.forEach { relay -> detail("Relay", relay) }
     sectionTitle("Local relay")
     item {
         var draft by remember(state.localRelayUrl) { mutableStateOf(state.localRelayUrl.orEmpty()) }

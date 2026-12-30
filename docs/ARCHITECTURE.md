@@ -4,7 +4,7 @@ This guide describes implemented behavior. The [decision index](decisions/README
 
 ## Application Shape
 
-Bookshelf is a native Kotlin/Jetpack Compose Android app. `AppGraph` owns process-wide dependencies; `BookshelfViewModel` coordinates UI state and use cases.
+Bookshelf is a single-module Kotlin and Jetpack Compose Android app. `AppGraph` creates shared dependencies once per process. `MainActivity` uses [BookshelfFactory](../app/src/main/java/eu/decentnewsroom/bookshelf/BookshelfFactory.kt) to obtain the retained ViewModels. The playback and download services can initialize the graph without an activity. See [ADR 0110](decisions/0110-feature-state-and-lifetimes.md).
 
 | Source boundary | Responsibility |
 | --- | --- |
@@ -20,9 +20,26 @@ Bookshelf is a native Kotlin/Jetpack Compose Android app. `AppGraph` owns proces
 | `data/reading` | Guest/account tracking, finished history, privacy, reading-event delivery |
 | `data/ratings` | Rating normalization, aggregates/cache, review delivery |
 | `data/nostr` | External signer, verified relay transport, directory/profile synchronization |
-| `ui` | Compose shell and bounded feature screens; `ui/shell` owns Android signer/share/clipboard effects |
+| `ui` | Lifecycle-aware routes, feature ViewModels, screen state and callbacks |
+| `ui/shell` | Destinations, cross-feature actions, incoming links, signer, share and clipboard effects |
 
 Shared controls and contextual tooltips live in `ui/components` and `ui/onboarding`. Settings and tutorials have dedicated UI packages.
+
+### Feature lifetimes
+
+`BookshelfHost` connects actions such as opening a chapter match, saving an imported Nostr edition and returning to a shelf. `BookshelfApp` hosts theme, navigation, permissions, the signer and snackbars. `BrowseRoute`, `ReaderRoute`, `SettingsRoute` and `BookSheets` collect the state used by their screens. Shared cover badges are derived from device progress, account-matched history and known summaries.
+
+| Owner | Lifetime and cancellation |
+| --- | --- |
+| `ShellViewModel` | Retains the destination and current link resolution. Navigation cancels pending lookups. |
+| `HomeViewModel`, `SearchViewModel` | Home keeps independent catalog and community jobs. Search keeps its draft and results but cancels active submissions on exit. |
+| `MyBooksViewModel` | Holds view options, content matches and import state. Confirmed imports and removals survive rotation. The route owns the Android picker and the lifetime of an edition chooser. |
+| `BookDetailsViewModel` | Keys display requests by edition and shares the review editor with the reader. Review delivery runs independently of display jobs. |
+| `ReaderViewModel`, `ReadingProgressCoordinator` | Own Nostr content and position observations for a single opening ID. `EpubReaderSession` owns local document navigation. Layout, scrolling and selection stay in Compose. |
+| `AccountViewModel`, `ReadingActionsViewModel`, `LabelViewModel`, `HighlightViewModel` | Manage directory, explicit reading actions, label recovery and highlight publication separately. Foreground changes originate in the activity. |
+| `SettingsViewModel` | Created on first visit. Uses injected stores and the existing retry dispatchers. |
+
+The process session observer switches the reading repository and personal label store before exposing their owner. Rendering filters account data against that owner and the active signer. Only the account feature applies local relay changes. A typed request key identifies each foreground signing operation. Drafts remain with their producer. A late result must match both the active request and its signer session.
 
 ## Local EPUB imports and reading
 
@@ -38,7 +55,7 @@ EPUB position and highlight files are independent of derivative caches, Nostr st
 
 ## App navigation
 
-The app shell and reader menu share four icon destinations with accessible names: Home, My Books, Audiobooks, and Settings. System Back from a player or loading screen opened from Audiobooks returns to that tab. Back from top-level destinations, search, and other reader openings returns to Home. Returning Home clears transient navigation and cancels book opening; request guards prevent dismissed work from reopening a reader. The app shell retains Home's list position across reader visits.
+The shell and reader menu share Home, My Books, Audiobooks and Settings. `Destination` distinguishes browsing, link resolution and a reader with an explicit origin. Back from a Nostr reader restores its community shelf or Audiobooks when applicable. Other Nostr readers return Home. An unsuccessful open restores the origin, including Search. A local EPUB closes to its underlying tab. The shell saves only the EPUB hash for route restoration. My Books saves the draft import link separately. Changing tabs cancels an outstanding open and leaves service playback running. Home's list position survives reader visits.
 
 ## Nostr Event Trust Boundary
 
@@ -49,6 +66,8 @@ Mercury, relay, profile-cache, and signer-returned events cross `NostrEventVerif
 The shared kind-30040 mapper groups nonblank NIP-32 labels by namespace and keeps distinct values in publisher order. When the index has `L` tags, each label must match a declared namespace. Book details show `ISO-639-1` labels as languages, `license` labels as licenses, and a row for each other namespace. Cached summaries can retain the legacy single language until their metadata is refreshed. See [ADR 0070](decisions/0070-publication-labels-in-book-details.md).
 
 ## Mercury Search
+
+`MercuryBookRepository` keeps the public repository API and implements `PublicationSearch`. `MercurySearch` shares query planning, ranking and the exact search cache across consumers. `PublicationMapper`, `PublicationReferenceResolver`, `PublicationLoader` and `SignedPublicationSource` separate verified metadata, reference lookup, content loading and explicit broadcast. Profiles, ratings and community shelves use narrow read interfaces on the existing relay client.
 
 `BookSearchQuery` produces transient `BookSearchResult` values and complete, partial, or unavailable `BookSearchOutcome`s. Search has one field and two session-only toggles, **Search book contents** and **Prefer audiobooks**, both off by default. Changes apply on the next explicit Search/IME submission.
 
@@ -77,7 +96,7 @@ Validated connectivity gates HTTP and exact-reference relay discovery. Offline s
 
 `CuratedShelfCatalog` stores stable shelf IDs, titles, and ordered kind-30040 `naddr` coordinates. Displayed metadata comes from verified indexes resolved through batched author/`#d` HTTP filters. Shelves never request chapter bodies or chapter WebSockets.
 
-`ShelfMetadataCache` displays cached summaries immediately, refreshes stale/missing coordinates, writes atomically, and retains stale data after failures. Its 24-hour cache contains no chapter bodies/HTML. See [ADR 0002](decisions/0002-cached-curated-discovery-shelves.md).
+`ShelfMetadataCache` displays cached summaries immediately, refreshes stale/missing coordinates, writes atomically, and retains stale data after failures. Its 24-hour cache contains no chapter bodies/HTML. While offline, Home reads the cache and waits for validated internet before refreshing stale summaries. See [ADR 0002](decisions/0002-cached-curated-discovery-shelves.md).
 
 ## Book Recommendations
 
@@ -223,11 +242,11 @@ Shared actions locally create stable `nostr:naddr` kind-30040 author/`d` links w
 
 `MainActivity` registers exported `ACTION_VIEW` with `DEFAULT`/`BROWSABLE` for `nostr:`; Android owns chooser/default-app behavior. Strict parsing accepts opaque `nostr:naddr` kind-30040 coordinates within 4,096 characters, preserving exact `d` whitespace. Verified exact relay/HTTP resolution enters ordinary open/render/cache/resume; library cards open details. Invalid/not-found/unavailable outcomes have feedback.
 
-The activity uses `singleTop` and an activity-scoped ViewModel. Initial intent is consumed once across rotation; every warm intent, including repeats, is new. Process recreation resolves the current intent afresh. New links, normal opens, navigation, and connectivity loss cancel/invalidate resolution. Offline resolution uses held/saved/curated/reading metadata or fresh exact-search cache, without remote discovery. Link handling does not auto-save, track, sign, or publish. HTTPS App Links, incoming `ACTION_SEND`, and NIP-89 announcements are not implemented. See [ADR 0054](decisions/0054-incoming-nostr-book-links.md).
+The activity uses `singleTop` and an activity-scoped `ShellViewModel`. Initial intent is consumed once across rotation; every warm intent, including repeats, is new. Process recreation resolves the current intent afresh. New links, normal opens, navigation, and connectivity loss cancel/invalidate resolution. Offline resolution uses held/saved/curated/reading metadata or fresh exact-search cache, without remote discovery. Link handling does not auto-save, track, sign, or publish. HTTPS App Links, incoming `ACTION_SEND`, and NIP-89 announcements are not implemented. See [ADR 0054](decisions/0054-incoming-nostr-book-links.md).
 
 ## Settings, Appearance, and Help
 
-Settings adapts specialized stores without owning canonical settings/queues; signer/directory coordination stays in `BookshelfViewModel`. Screens cover Reading & Display, Playback, Reading progress & privacy, Account & Sync, Discovery Sources, Nostr Relays, Storage & Offline, Tutorials, and About. Sources separate fixed HTTP APIs, ordered chapter relays, bootstrap/NIP-65 routes, and optional local relay.
+Settings adapts the existing stores and delivery queues. `AccountViewModel` handles directory sync and the shell owns the Android signer launcher. Screens cover Reading & Display, Playback, Reading progress & privacy, Account & Sync, Discovery Sources, Nostr Relays, Storage & Offline, Tutorials, and About. Sources separate fixed HTTP APIs, ordered chapter relays, bootstrap/NIP-65 routes, and optional local relay.
 
 Paper/Sepia/Night apply app-wide, including Material colors and edge-to-edge system-bar contrast before the first frame/after changes. Reader and preview share font/paragraph mapping; existing preferences default to Serif/Left.
 

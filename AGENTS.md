@@ -4,7 +4,7 @@
 - Update `CHANGELOG.md` for every implemented feature or fix. Add entries to the `Unreleased` section and move them into a dated release section when the version is released.
 - This is a native Android Mercury/Nostr bookshelf app. Follow the existing Kotlin/Compose structure and keep Android changes scoped.
 - Chapter event contents are expected to be AsciiDoc. Rendering is handled by `AsciidoctorChapterRenderer`, and rendered chapter HTML is cached through `ChapterHtmlCache` under `context.cacheDir/chapter-html`.
-- `BookshelfViewModel.openBook` renders/caches the loaded `BookDetail` before exposing it to the reader. `BookChapter.renderedHtml` is the UI-preferred content; raw `content` remains the fallback.
+- `ReaderViewModel.openBook` uses `ReaderContentCoordinator` to render and cache the loaded text `BookDetail` before exposing it to the reader. `BookChapter.renderedHtml` is the UI-preferred content; raw `content` remains the fallback.
 - Settings exposes chapter cache stats and `clearChapterHtmlCache()`. Keep cache-clearing user-visible and safe.
 - `ValidatedInternetConnectivity` is the app-wide source for validated internet status. When it is offline, rating reads and suggestions must use `BookRatingCache` only; do not start remote rating relay work.
 - Signed reviews are persisted to `filesDir/bookshelf/review-outbox-v1.json` before delivery and merged into the independent rating cache. `ReviewOutboxDispatcher` may publish to configured local Citrine without internet, but remote review routes are attempted only when validated connectivity is available. Preserve the original signed event ID for every retry and keep the outbox independent from cache-clearing actions.

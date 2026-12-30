@@ -135,3 +135,4 @@ Update supersession links when revising a decision. Proposed/deferred slices are
 | [ADR 0107: Cache public community shelf previews](0107-community-shelf-cache.md) | Accepted, owner verification pending |
 | [ADR 0108: Revalidate opened community shelves](0108-community-shelf-detail.md) | Accepted, owner verification pending |
 | [ADR 0109: EPUB import tutorial](0109-epub-tutorial.md) | Accepted, copy and device review pending |
+| [ADR 0110 — Feature state and operation lifetimes](0110-feature-state-and-lifetimes.md) | Accepted, owner verification pending |

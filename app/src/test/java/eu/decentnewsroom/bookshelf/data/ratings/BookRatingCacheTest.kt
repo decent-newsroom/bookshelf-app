@@ -2,7 +2,9 @@ package eu.decentnewsroom.bookshelf.data.ratings
 
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.utils.Secp256k1InstanceKotlin
+import eu.decentnewsroom.bookshelf.data.nostr.RatingRelaySource
 import eu.decentnewsroom.bookshelf.domain.BookKinds
+import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.domain.NostrEvent
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -17,6 +19,44 @@ class BookRatingCacheTest {
     private val privateKey = ByteArray(32) { 7 }
     private val reviewer = Secp256k1InstanceKotlin.compressedPubKeyFor(privateKey).copyOfRange(1, 33).toHex()
     private val coordinate = "30040:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:book"
+
+    @Test
+    fun offlineReadsAndSuggestionsNeverContactTheRelayAfterAnOnlineRead() = runBlocking {
+        val root = Files.createTempDirectory("rating-repository-test").toFile()
+        try {
+            val book = BookSummary(
+                id = "b".repeat(64), coordinate = coordinate, pubkey = "a".repeat(64),
+                identifier = "book", title = "Book", summary = null, authors = emptyList(),
+                coverImageUrl = null, sourceUrl = null, language = null, releaseDate = null,
+                version = null, type = "book", topics = emptyList(), relay = null, createdAt = 1L,
+                chapterCount = 0, chapterRefs = emptyList(),
+            )
+            val rating = signed(createdAt = 1_700_000_000L, dTag = "books:$coordinate", rating = "0.9")
+            val calls = mutableListOf<String>()
+            val relay = object : RatingRelaySource {
+                override suspend fun fetchRatings(publicationCoordinates: List<String>): List<NostrEvent> {
+                    calls += publicationCoordinates
+                    return listOf(rating)
+                }
+
+                override suspend fun fetchRecentRatings(limit: Int): List<NostrEvent> {
+                    calls += "recent:$limit"
+                    return listOf(rating)
+                }
+            }
+            var online = true
+            val repository = BookRatingsRepository(relay, BookRatingCache(cacheRoot = root)) { online }
+
+            assertEquals(rating.id, repository.ratingsFor(book).single().eventId)
+            repository.recentlyHighlyRated(rating.createdAt)
+            online = false
+            assertEquals(rating.id, repository.ratingsFor(book).single().eventId)
+            repository.recentlyHighlyRated(rating.createdAt)
+            assertEquals(listOf(coordinate, "recent:1000"), calls)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 
     @Test
     fun olderRevisionCannotReplaceCachedNewerRevision() = runBlocking {

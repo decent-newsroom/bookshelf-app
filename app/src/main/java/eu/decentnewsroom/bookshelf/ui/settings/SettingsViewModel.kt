@@ -2,7 +2,7 @@ package eu.decentnewsroom.bookshelf.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import eu.decentnewsroom.bookshelf.AppGraph
+import eu.decentnewsroom.bookshelf.data.epub.EpubDerivativeCache
 import eu.decentnewsroom.bookshelf.data.audiobook.AudiobookDownloads
 import eu.decentnewsroom.bookshelf.data.bookshelf.LocalBookshelfStore
 import eu.decentnewsroom.bookshelf.data.connectivity.ValidatedInternetConnectivity
@@ -34,29 +34,32 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-class SettingsViewModel(
-    private val readerSettings: ReaderSettingsStore = AppGraph.readerSettings,
-    private val discoverySettings: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettingsStore = AppGraph.discoverySettings,
-    private val chapterSources: ChapterSourceSettingsStore = AppGraph.chapterSourceSettings,
-    private val localRelay: LocalRelaySettingsStore = AppGraph.localRelaySettings,
-    private val relaySync: BookshelfRelaySync = AppGraph.relaySync,
-    private val connectivity: ValidatedInternetConnectivity = AppGraph.connectivity,
-    private val bookshelf: LocalBookshelfStore = AppGraph.localBookshelf,
-    private val chapterCache: ChapterHtmlCache = AppGraph.chapterHtmlCache,
-    private val offlineBookCache: OfflineBookCache = AppGraph.offlineBookCache,
-    private val recommendations: BookRecommendationRepository = AppGraph.bookRecommendations,
-    private val ratings: BookRatingsRepository = AppGraph.bookRatings,
-    private val highlights: HighlightOutbox = AppGraph.highlightOutbox,
-    private val highlightDispatcher: HighlightOutboxDispatcher = AppGraph.highlightDispatcher,
-    private val reviews: ReviewOutbox = AppGraph.reviewOutbox,
-    private val reviewDispatcher: ReviewOutboxDispatcher = AppGraph.reviewOutboxDispatcher,
-    private val reading: ReadingStateRepository = AppGraph.readingState,
-    private val audiobooks: AudiobookDownloads = AppGraph.audiobookDownloads,
+internal class SettingsViewModel(
+    private val epubCache: EpubDerivativeCache,
+    defaultRelays: List<String>,
+    private val readerSettings: ReaderSettingsStore,
+    private val discoverySettings: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettingsStore,
+    private val chapterSources: ChapterSourceSettingsStore,
+    private val localRelay: LocalRelaySettingsStore,
+    private val relaySync: BookshelfRelaySync,
+    private val connectivity: ValidatedInternetConnectivity,
+    private val bookshelf: LocalBookshelfStore,
+    private val chapterCache: ChapterHtmlCache,
+    private val offlineBookCache: OfflineBookCache,
+    private val recommendations: BookRecommendationRepository,
+    private val ratings: BookRatingsRepository,
+    private val highlights: HighlightOutbox,
+    private val highlightDispatcher: HighlightOutboxDispatcher,
+    private val reviews: ReviewOutbox,
+    private val reviewDispatcher: ReviewOutboxDispatcher,
+    private val reading: ReadingStateRepository,
+    private val audiobooks: AudiobookDownloads,
 ) : ViewModel() {
     private var statsJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         SettingsUiState(
+            defaultRelays = defaultRelays,
             readerPreferences = readerSettings.readerPreferences.value,
             discoverySettings = discoverySettings.settings.value,
             chapterSources = chapterSources.relayUrls.value,
@@ -66,8 +69,6 @@ class SettingsViewModel(
             offlineBookAllowanceBytes = offlineBookCache.storageAllowanceBytes,
             relayConfiguration = relaySync.relayConfiguration,
             syncState = relaySync.state.value,
-            signerSession = relaySync.activeSession.value,
-            readingState = reading.state.value,
         ),
     )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -76,12 +77,10 @@ class SettingsViewModel(
         viewModelScope.launch { discoverySettings.settings.collect { value -> _uiState.update { it.copy(discoverySettings = value) } } }
         viewModelScope.launch { readerSettings.readerPreferences.collect { value -> _uiState.update { it.copy(readerPreferences = value) } } }
         viewModelScope.launch { chapterSources.relayUrls.collect { value -> _uiState.update { it.copy(chapterSources = value, chapterSourcesError = null) } } }
-        viewModelScope.launch { localRelay.relayUrl.collect { value -> relaySync.setLocalRelayUrl(value); _uiState.update { it.copy(localRelayUrl = value, relayConfiguration = relaySync.relayConfiguration, localRelayError = null) } } }
+        viewModelScope.launch { localRelay.relayUrl.collect { value -> _uiState.update { it.copy(localRelayUrl = value, relayConfiguration = relaySync.relayConfiguration, localRelayError = null) } } }
         viewModelScope.launch { connectivity.online.collect { value -> _uiState.update { it.copy(isOnline = value) }; refreshStats() } }
         viewModelScope.launch { bookshelf.savedBooks.collect { value -> _uiState.update { it.copy(savedBookCount = value.size) } } }
         viewModelScope.launch { relaySync.state.collect { value -> _uiState.update { it.copy(syncState = value, relayConfiguration = relaySync.relayConfiguration) } } }
-        viewModelScope.launch { relaySync.activeSession.collect { value -> _uiState.update { it.copy(signerSession = value) } } }
-        viewModelScope.launch { reading.state.collect { value -> _uiState.update { it.copy(readingState = value) } } }
         viewModelScope.launch { highlights.changes.collect { refreshHighlightDelivery() } }
         viewModelScope.launch {
             reviews.changes.collect {
@@ -237,7 +236,7 @@ class SettingsViewModel(
         _uiState.update { it.copy(isRefreshingStats = true, message = null) }
         try {
             coroutineScope {
-                val epub = async { AppGraph.epubCache.sizeBytes() }
+                val epub = async { epubCache.sizeBytes() }
                 val chapter = async { chapterCache.stats() }
                 val recommendation = async { recommendations.cacheStats() }
                 val rating = async { ratings.cacheStats() }
@@ -291,7 +290,7 @@ class SettingsViewModel(
                 targets.forEach { cache ->
                     try {
                         when (cache) {
-                            CacheSelection.Epub -> AppGraph.epubCache.clear()
+                            CacheSelection.Epub -> epubCache.clear()
                             CacheSelection.Chapters -> chapterCache.clear()
                             CacheSelection.Ratings -> ratings.clearCache()
                             CacheSelection.Recommendations -> recommendations.clearCache()

@@ -55,6 +55,44 @@ class ReaderNavigationTest {
         assertTrue(readerShouldPublishPosition(previous, previous.copy(readerEntryKey = "act"), false))
     }
 
+    @Test fun detachedLayoutFlushesTheLastPositionWithoutInventingAnEndpoint() {
+        val tracker = ReaderResumePositionTracker(2, 0 to 0, ReaderNavigation(detail()))
+        val initial = ReaderObservation(0, 0, false, false)
+        val detached = ReaderLayoutSnapshot(0, 0, false, false, 0)
+        assertNull(tracker.observation(detached, null, initial, true, true, false))
+        val chapter = tracker.observation(
+            ReaderLayoutSnapshot(4, 97, true, true, 600), null, initial, true, true, true,
+        )!!
+        assertEquals(1, chapter.chapterIndex)
+        assertEquals(97, chapter.scrollOffsetPx)
+        val heading = tracker.observation(
+            ReaderLayoutSnapshot(3, 10, true, true, 600), chapter, initial, true, true, true,
+        )!!
+        assertEquals("act", heading.readerEntryKey)
+        assertEquals(10, heading.readerEntryScrollOffsetPx)
+        assertEquals(97, heading.scrollOffsetPx)
+        assertNull(heading.trackingChapterIndex)
+        assertFalse(heading.reachedEnd)
+        assertSame(heading, tracker.observation(detached, heading, initial, true, true, false))
+    }
+
+    @Test fun terminalCardsRequireCompleteContentAndRetainTheLastChapterOffset() {
+        val tracker = ReaderResumePositionTracker(2, 1 to 47, ReaderNavigation(detail()))
+        val initial = ReaderObservation(1, 47, false, false)
+        val terminal = ReaderLayoutSnapshot(5, 720, false, true, 600)
+        val partial = tracker.observation(terminal, null, initial, false, true, false)!!
+        assertFalse(partial.reachedEnd)
+        assertNull(partial.trackingChapterIndex)
+        val loaded = tracker.observation(terminal, partial, initial, true, true, false)!!
+        assertTrue(loaded.reachedEnd)
+        assertEquals(1, loaded.trackingChapterIndex)
+        assertEquals(47, loaded.scrollOffsetPx)
+        assertSame(loaded, tracker.observation(terminal.copy(viewportSizePx = 0), loaded, initial, true, true, false))
+        val incomplete = tracker.observation(terminal.copy(viewportSizePx = 0), loaded, initial, false, false, false)!!
+        assertFalse(incomplete.reachedEnd)
+        assertNull(incomplete.trackingChapterIndex)
+    }
+
     @Test fun contentsCollapsesNestedDivisionsWithoutChangingOccurrenceTargets() {
         val navigation = ReaderNavigation(detail())
         fun visible(expanded: Set<String>) = visibleReaderContents(navigation.entries, expanded).map { it.occurrenceKey }

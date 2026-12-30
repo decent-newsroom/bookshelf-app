@@ -36,6 +36,29 @@ class NostrProfileTest {
     }
 
     @Test
+    fun profileRefreshKeepsTheLastVerifiedEventWhenTheRelayHasNoResult() = runBlocking {
+        val root = Files.createTempDirectory("nostr-profile-repository").toFile()
+        try {
+            val event = profileEvent("""{"name":"alice"}""")
+            var available = true
+            val relay = ProfileRelaySource { requested ->
+                assertEquals(pubkey, requested)
+                event.takeIf { available }
+            }
+            val repository = NostrProfileRepository(relay, NostrProfileCache(cacheRoot = root))
+
+            assertNull(repository.cachedProfile(pubkey))
+            val profile = repository.refreshProfile(pubkey)
+            assertEquals("alice", profile?.preferredName)
+            available = false
+            assertNull(repository.refreshProfile(pubkey))
+            assertEquals(profile, repository.cachedProfile(pubkey))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun cacheRoundTripsTheCompleteKindZeroEventByPubkey() = runBlocking {
         val root = Files.createTempDirectory("nostr-profile-cache").toFile()
         try {

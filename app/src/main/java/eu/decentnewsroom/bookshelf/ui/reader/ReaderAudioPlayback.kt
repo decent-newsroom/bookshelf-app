@@ -33,7 +33,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import eu.decentnewsroom.bookshelf.AppGraph
+import coil3.ImageLoader
 import eu.decentnewsroom.bookshelf.data.audiobook.audiobookNetwork
 import eu.decentnewsroom.bookshelf.data.connectivity.isPublicMediaUrl
 import eu.decentnewsroom.bookshelf.ui.audiobook.audioTime
@@ -42,6 +42,13 @@ import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 import kotlinx.coroutines.delay
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+/** Only the Nostr text reader may load remote images and inline audio. */
+internal class ReaderMedia(
+    val imageLoader: ImageLoader,
+    val isOnline: () -> Boolean,
+    val pauseAudiobook: () -> Unit,
+)
 
 internal data class ReaderAudioId(val chapterOccurrence: String, val blockPath: String, val source: String)
 
@@ -56,14 +63,15 @@ internal data class ReaderAudioState(
 )
 
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
-internal class ReaderAudioPlayback(private val context: Context) {
+internal class ReaderAudioPlayback(private val context: Context, private val media: ReaderMedia) {
+    val isOnline get() = media.isOnline()
     private var player: ExoPlayer? = null
     private var clip: ReaderAudioId? = null
     var state by mutableStateOf<ReaderAudioState?>(null)
         private set
 
     fun play(requested: ReaderAudioId, url: HttpUrl) {
-        AppGraph.audiobookPlayback.pause()
+        media.pauseAudiobook()
         val exo = player ?: createPlayer().also { player = it }
         if (clip != requested) {
             clip = requested
@@ -94,7 +102,7 @@ internal class ReaderAudioPlayback(private val context: Context) {
     }
 
     private fun createPlayer(): ExoPlayer = ExoPlayer.Builder(context)
-        .setMediaSourceFactory(ProgressiveMediaSource.Factory(audiobookNetwork { AppGraph.connectivity.isOnline }))
+        .setMediaSourceFactory(ProgressiveMediaSource.Factory(audiobookNetwork(media.isOnline)))
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).build(), true)
         .setHandleAudioBecomingNoisy(true)
         .build().apply {
@@ -119,9 +127,9 @@ internal class ReaderAudioPlayback(private val context: Context) {
 }
 
 @Composable
-internal fun rememberReaderAudioPlayback(bookCoordinate: String): ReaderAudioPlayback {
+internal fun rememberReaderAudioPlayback(bookCoordinate: String, media: ReaderMedia): ReaderAudioPlayback {
     val context = LocalContext.current.applicationContext
-    val playback = remember(context, bookCoordinate) { ReaderAudioPlayback(context) }
+    val playback = remember(context, bookCoordinate, media) { ReaderAudioPlayback(context, media) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { playback.pause() }
     DisposableEffect(playback) { onDispose(playback::release) }
     return playback
@@ -140,7 +148,7 @@ internal fun InlineChapterAudio(id: ReaderAudioId, playback: ReaderAudioPlayback
                     if (active?.wantsPlayback == true) {
                         playback.pause()
                     } else if (url != null) {
-                        offline = !AppGraph.connectivity.isOnline
+                        offline = !playback.isOnline
                         if (!offline) playback.play(id, url)
                     }
                 },

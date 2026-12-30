@@ -32,7 +32,7 @@ interface NostrProfileSource {
 }
 
 class NostrProfileRepository(
-    private val relayClient: NostrRelayClient,
+    private val relayClient: ProfileRelaySource,
     private val cache: NostrProfileCache,
 ) : NostrProfileSource {
     override suspend fun cachedProfile(pubkey: String): NostrProfile? =

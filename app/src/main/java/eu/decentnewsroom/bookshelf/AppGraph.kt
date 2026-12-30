@@ -48,6 +48,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -80,7 +82,10 @@ object AppGraph {
             .pingInterval(30, TimeUnit.SECONDS)
             .build()
 
-    private val ratingCacheMaintenanceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Null represents the guest. Keep account overlays hidden while both stores change owners.
+    private val readyOwner = MutableStateFlow<String?>("")
+    internal val readingOwner = readyOwner.asStateFlow()
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var discoverySettingsStore: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettingsStore? = null
     private var readerSettingsStore: ReaderSettingsStore? = null
@@ -222,7 +227,7 @@ object AppGraph {
             audiobookDownloadsStore = AudiobookDownloads(appContext) { connectivity.isOnline }
         }
         if (audiobookPlaybackStore == null) {
-            audiobookPlaybackStore = AudiobookPlayback(appContext)
+            audiobookPlaybackStore = AudiobookPlayback(appContext, connectivity, audiobookDownloads)
         }
         if (readerSettingsStore == null) {
             readerSettingsStore = ReaderSettingsStore(appContext)
@@ -291,7 +296,7 @@ object AppGraph {
             val cache = BookRatingCache(appContext)
             bookRatingCacheStore = cache
             // Reading once compacts legacy revisions even if the user never opens ratings.
-            ratingCacheMaintenanceScope.launch {
+            applicationScope.launch {
                 try {
                     cache.stats()
                 } catch (error: Exception) {
@@ -391,10 +396,15 @@ object AppGraph {
                 initialSession = relaySync.activeSession.value,
             )
             readingStateStore = readingRepository
-            ratingCacheMaintenanceScope.launch {
-                relaySync.activeSession.collect { readingRepository.setSession(it) }
+            applicationScope.launch {
+                relaySync.activeSession.collect { session ->
+                    readyOwner.value = ""
+                    readingRepository.setSession(session)
+                    personalLabels.setOwner(session?.pubkey)
+                    readyOwner.value = session?.pubkey
+                }
             }
-            ratingCacheMaintenanceScope.launch {
+            applicationScope.launch {
                 connectivity.online.collect { readingRepository.connectivityChanged() }
             }
         }
@@ -404,10 +414,13 @@ object AppGraph {
                 outbox = checkNotNull(labelOutboxStore), relaySync = relaySync,
                 localRelayUrl = { localRelaySettings.relayUrl.value }, isOnline = { connectivity.isOnline },
                 canPublish = { owner ->
-                    relaySync.activeSession.value?.pubkey?.equals(owner, ignoreCase = true) == true &&
-                        readingState.activeAccountPubkey?.equals(owner, ignoreCase = true) == true &&
-                        readingState.state.value.preferences.publishLabels &&
-                        personalLabels.state.value.owner == owner.lowercase() && personalLabels.state.value.error == null && !personalLabels.state.value.importPending
+                    val labels = personalLabels.state.value
+                    readingOwner.value?.equals(owner, ignoreCase = true) == true &&
+                        labels.owner.equals(owner, ignoreCase = true) && labels.allowsPublication(
+                            relaySync.activeSession.value?.pubkey,
+                            readingState.activeAccountPubkey,
+                            readingState.state.value.preferences.publishLabels,
+                        )
                 },
                 canDeliverEvent = { event ->
                     if (event.kind != 1985) true else {

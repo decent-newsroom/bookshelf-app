@@ -31,6 +31,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -52,12 +54,14 @@ class NostrRelayClient(
     private val timeoutMillis: Long = FETCH_IDLE_TIMEOUT_MILLIS,
     authenticator: NostrRelayAuthenticator? = null,
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
-) : AutoCloseable {
+) : AutoCloseable, ProfileRelaySource, RatingRelaySource, CommunityShelfRelaySource {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var baseRelays = relayUrls.mapNotNull(RelayUrlNormalizer::normalizeOrNull).toCollection(LinkedHashSet())
     private val profileLookupRelay = requireNotNull(RelayUrlNormalizer.normalizeOrNull(PROFILE_LOOKUP_RELAY_URL))
     private val relayListLock = Any()
+    // Clearing an account also invalidates requests still in flight for its relay list.
+    private var relaySessionGeneration = 0L
     private var relayListOwner: String? = null
     private var discoveredRelays = UserRelayList()
     private var readingRoutesVerifiedOwner: String? = null
@@ -75,7 +79,7 @@ class NostrRelayClient(
     val readRelayUrls: List<String>
         get() = relaysFor(RelayAccess.READ).map(NormalizedRelayUrl::url)
 
-    val configuredRelayUrls: List<String>
+    override val configuredRelayUrls: List<String>
         get() = synchronized(relayListLock) { baseRelays.map(NormalizedRelayUrl::url) }
 
     val userReadRelayUrls: List<String>
@@ -91,12 +95,12 @@ class NostrRelayClient(
     }
 
     /** Recent public directories from the configured read routes, verified before use. */
-    suspend fun fetchCommunityDirectories(since: Long? = null): List<NostrEvent> = fetchAll(
+    override suspend fun fetchCommunityDirectories(since: Long?): List<NostrEvent> = fetchAll(
         filter = communityDirectoryFilter(since),
         relaySet = readRelays(),
     ) { event -> NostrEventVerifier.verify(event, context = NostrEventContext(expectedKind = BookKinds.DIRECTORY))?.event }
 
-    suspend fun fetchCommunityShelf(pubkey: String, identifier: String): List<NostrEvent> {
+    override suspend fun fetchCommunityShelf(pubkey: String, identifier: String): List<NostrEvent> {
         require(identifier != BookshelfDirectoryRules.IDENTIFIER)
         return fetchAll(communityShelfFilter(pubkey, identifier), readRelays()) { event ->
             NostrEventVerifier.verify(event, context = NostrEventContext(
@@ -298,19 +302,23 @@ class NostrRelayClient(
     /** Reading events use configured routes and the active author's NIP-65 write routes only. */
     suspend fun readingRelayUrls(pubkey: String, excludedRelayUrl: String? = null): List<String> {
         val normalizedPubkey = pubkey.lowercase()
-        val owner = synchronized(relayListLock) { readingRoutesVerifiedOwner }
+        val (owner, generation) = synchronized(relayListLock) { readingRoutesVerifiedOwner to relaySessionGeneration }
         if (owner != normalizedPubkey) {
             val event = fetchReadingEvents(normalizedPubkey, BookKinds.USER_RELAY_LIST,
                 userRelayListFilter(normalizedPubkey), configuredRelays())
                 .maxWithOrNull(compareBy<NostrEvent> { it.createdAt }.thenByDescending { it.id })
+            currentCoroutineContext().ensureActive()
             synchronized(relayListLock) {
+                if (relaySessionGeneration != generation) return emptyList()
                 discoveredRelays = event?.let(::relayListFromVerifiedEvent) ?: UserRelayList()
                 relayListOwner = normalizedPubkey
                 readingRoutesVerifiedOwner = normalizedPubkey
             }
         }
         val excluded = excludedRelayUrl?.let(RelayUrlNormalizer::normalizeOrNull)?.url
-        return publishRelayUrls.filter { it != excluded }
+        return synchronized(relayListLock) {
+            if (relaySessionGeneration != generation) emptyList() else publishRelayUrls.filter { it != excluded }
+        }
     }
 
     /** Background reading work must never trigger foreground NIP-42 signer requests. */
@@ -319,7 +327,7 @@ class NostrRelayClient(
         return publishEvent(event, targets, allowRelayAuthentication = false)
     }
 
-    suspend fun fetchLatestProfile(pubkey: String): NostrEvent? {
+    override suspend fun fetchLatestProfile(pubkey: String): NostrEvent? {
         // Profiles are public metadata. Looking up a reviewer must not replace the
         // active signer's NIP-65 routing state.
         val profileRelays = readRelays().apply { add(profileLookupRelay) }
@@ -332,10 +340,10 @@ class NostrRelayClient(
     }
 
     /** Resolves exact kind 30040 coordinates from read relays and optional secure NIP-19 hints. */
-    suspend fun fetchPublicationIndexes(
+    override suspend fun fetchPublicationIndexes(
         coordinates: List<String>,
-        relayHints: List<String> = emptyList(),
-        onlyHintedRelays: Boolean = false,
+        relayHints: List<String>,
+        onlyHintedRelays: Boolean,
     ): List<NostrEvent> {
         val relaySet = (if (onlyHintedRelays) linkedSetOf() else readRelays()).apply {
             relayHints.mapNotNull(::normalizeSecureRelayUrl).mapNotNull(RelayUrlNormalizer::normalizeOrNull).forEach(::add)
@@ -363,7 +371,11 @@ class NostrRelayClient(
     }
 
     /** Resolves exact publication event IDs, optionally using secure relay hints. */
-    suspend fun fetchPublicationEventsByIds(ids: List<String>, relayHints: List<String> = emptyList(), onlyHintedRelays: Boolean = false): List<NostrEvent> {
+    override suspend fun fetchPublicationEventsByIds(
+        ids: List<String>,
+        relayHints: List<String>,
+        onlyHintedRelays: Boolean,
+    ): List<NostrEvent> {
         val validIds = ids.filter { it.matches(Regex("^[a-fA-F0-9]{64}$")) }.map { it.lowercase() }.distinct()
         if (validIds.isEmpty()) return emptyList()
         val relays = (if (onlyHintedRelays) linkedSetOf() else readRelays()).apply {
@@ -376,12 +388,12 @@ class NostrRelayClient(
     }
 
     /** Bounded global rating query for discovery; callers apply recency/product policy locally. */
-    suspend fun fetchRecentRatings(limit: Int = 1_000): List<NostrEvent> = fetchAll(
+    override suspend fun fetchRecentRatings(limit: Int): List<NostrEvent> = fetchAll(
         filter = Filter(kinds = listOf(BookKinds.RATING), limit = limit.coerceIn(1, 1_000)),
         relaySet = readRelays(),
     ) { event -> NostrEventVerifier.verify(event, context = NostrEventContext(expectedKind = BookKinds.RATING))?.event }
     /** Fetches verified ratings only through interoperable a/A publication-address references. */
-    suspend fun fetchRatings(publicationCoordinates: List<String>): List<NostrEvent> {
+    override suspend fun fetchRatings(publicationCoordinates: List<String>): List<NostrEvent> {
         val coordinates = publicationCoordinates.map(String::trim).filter(String::isNotBlank).distinct()
         val ratingRelays = readRelays()
         val filters = buildList {
@@ -398,6 +410,7 @@ class NostrRelayClient(
     }
     /** Fetches and applies the active account's verified NIP-65 relay list using bootstrap relays. */
     suspend fun refreshUserRelayList(pubkey: String): UserRelayList? {
+        val generation = synchronized(relayListLock) { relaySessionGeneration }
         val normalizedPubkey = pubkey.lowercase()
         val relayEvent = fetchLatest(
             filter = userRelayListFilter(normalizedPubkey),
@@ -412,7 +425,9 @@ class NostrRelayClient(
             )?.event
         }
         val parsed = relayEvent?.let(::relayListFromVerifiedEvent)
+        currentCoroutineContext().ensureActive()
         synchronized(relayListLock) {
+            if (relaySessionGeneration != generation) return null
             relayListOwner = normalizedPubkey
             discoveredRelays = parsed ?: UserRelayList()
         }
@@ -439,6 +454,7 @@ class NostrRelayClient(
     }
     fun clearUserRelayList() {
         synchronized(relayListLock) {
+            relaySessionGeneration++
             relayListOwner = null
             readingRoutesVerifiedOwner = null
             discoveredRelays = UserRelayList()

@@ -28,14 +28,15 @@ import androidx.compose.ui.unit.dp
 import eu.decentnewsroom.bookshelf.data.mercury.BookSearchResult
 import eu.decentnewsroom.bookshelf.data.mercury.MatchProvenance
 import eu.decentnewsroom.bookshelf.domain.BookSummary
-import eu.decentnewsroom.bookshelf.ui.BookshelfUiState
 import eu.decentnewsroom.bookshelf.ui.components.LoadingInline
 import eu.decentnewsroom.bookshelf.ui.components.Notice
 import eu.decentnewsroom.bookshelf.ui.books.BookCard
 
 @Composable
-fun SearchScreen(
-    state: BookshelfUiState,
+internal fun SearchScreen(
+    state: SearchUiState,
+    savedCoordinates: Set<String>,
+    error: String?,
     onQueryChanged: (String) -> Unit,
     onSearchBookContentsChanged: (Boolean) -> Unit,
     onPreferAudiobooksChanged: (Boolean) -> Unit,
@@ -59,18 +60,18 @@ fun SearchScreen(
         }
         if (state.isSearching) item { LoadingInline("Searching…") }
         state.searchMessage?.let { item { Notice(it) } }
-        state.error?.let { item { Notice(it) } }
+        error?.let { item { Notice(it) } }
         items(state.searchResults, key = { it.book.coordinate }) { result ->
             if (result.provenance.isContentMatch()) {
                 ContentSearchResultCard(
                     result = result,
-                    isSaved = state.savedCoordinates.contains(result.book.coordinate),
+                    isSaved = savedCoordinates.contains(result.book.coordinate),
                     onOpen = { onOpen(result.book) },
                     onOpenMatch = { onOpenMatch(result) },
                     onLongPress = { onLongPress(result.book) },
                 )
             } else {
-                BookCard(result.book, state.savedCoordinates.contains(result.book.coordinate), { onOpen(result.book) }, { onLongPress(result.book) })
+                BookCard(result.book, savedCoordinates.contains(result.book.coordinate), { onOpen(result.book) }, { onLongPress(result.book) })
             }
         }
     }

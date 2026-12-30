@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import coil3.ImageLoader
 import eu.decentnewsroom.bookshelf.data.highlights.ReaderHighlight
 import eu.decentnewsroom.bookshelf.data.reader.ParagraphAlignment
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPreferences
@@ -78,6 +79,7 @@ internal fun ChapterSection(
     highlights: List<ReaderHighlight>,
     onSaveHighlight: (BookChapter, String, Int, Int) -> Unit,
     audioPlayback: ReaderAudioPlayback,
+    remoteImages: ImageLoader,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -104,7 +106,7 @@ internal fun ChapterSection(
         val renderedHtml = chapter.renderedHtml
         if (renderedHtml != null) {
             HtmlChapterContent(
-                chapter, renderedHtml, preferences, colors, highlights, onSaveHighlight, onLinkClick, audioPlayback,
+                chapter, renderedHtml, preferences, colors, highlights, onSaveHighlight, onLinkClick, audioPlayback, remoteImages,
             )
         } else {
             HighlightableChapterText(
@@ -129,6 +131,7 @@ private fun HtmlChapterContent(
     onSaveHighlight: (BookChapter, String, Int, Int) -> Unit,
     onLinkClick: (String) -> Unit,
     audioPlayback: ReaderAudioPlayback,
+    remoteImages: ImageLoader,
 ) {
     val latestLinkClick = rememberUpdatedState(onLinkClick)
     val annotations = remember(colors.accent) {
@@ -155,6 +158,7 @@ private fun HtmlChapterContent(
     val ranges = rememberChapterHighlightRanges(chapter, highlights, displayedText, legacyText)
     ChapterPartRenderer(
         ranges = ranges,
+        remoteImages = remoteImages,
         onLinkClick = onLinkClick,
         onSaveSelection = { first, end -> onSaveHighlight(chapter, displayedText, first, end) },
         audio = { source, path ->
@@ -214,6 +218,7 @@ private class ChapterPartRenderer(
     private val ranges: List<IntRange>,
     private val onLinkClick: (String) -> Unit,
     private val onSaveSelection: ((Int, Int) -> Unit)?,
+    private val remoteImages: ImageLoader? = null,
     private val loadLocalImage: (suspend (ChapterImageSource.Local) -> Bitmap?)? = null,
     private val onTextLayout: ((Int, TextLayoutResult, Int) -> Unit)? = null,
     private val placement: ReaderBlockPlacement? = null,
@@ -244,7 +249,7 @@ private class ChapterPartRenderer(
                     TextPart(visible, start, preferences, colors)
                 }
                 is ReaderChapterPart.Figure -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ChapterFigureImage(part.image, colors, loadLocalImage)
+                    ChapterFigureImage(part.image, colors, loadLocalImage, remoteImages)
                     part.caption?.let { caption ->
                         TextPart(
                             ReaderChapterPart.Text(caption, part.captionImages), start + part.captionStart,
@@ -371,9 +376,9 @@ private class ChapterPartRenderer(
                 if (start < end) (start - offset) until (end - offset) else null
             }
         }
-        val inlineContent = remember(visible.inlineImages, colors.muted, loadLocalImage) {
+        val inlineContent = remember(visible.inlineImages, colors.muted, loadLocalImage, remoteImages) {
             visible.inlineImages.map { (offset, image) ->
-                inlineImageId(offset) to chapterInlineImage(image, colors.muted, loadLocalImage)
+                inlineImageId(offset) to chapterInlineImage(image, colors.muted, loadLocalImage, remoteImages)
             }.toMap()
         }
         val direction = when (visible.direction) {

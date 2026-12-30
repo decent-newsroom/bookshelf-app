@@ -3,6 +3,12 @@ package eu.decentnewsroom.bookshelf.data.mercury
 import eu.decentnewsroom.bookshelf.data.discovery.NaddrPublicationReferenceDecoder
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 
+/** Catalog search and its cache-only path share one set of results per app process. */
+interface PublicationSearch {
+    suspend fun searchOutcome(query: BookSearchQuery): BookSearchOutcome
+    suspend fun cachedSearchOutcome(query: BookSearchQuery): BookSearchOutcome?
+}
+
 object BookSearchLimits {
     const val TEXT = 160
     const val LANGUAGE = 32

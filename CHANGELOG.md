@@ -7,6 +7,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Split navigation, discovery, library, reader and account work into separate feature owners. Canceled book opens and late signer responses are checked against the current request.
+- Keep cached shelves available offline and refresh stale curated shelves when validated internet returns.
+- Keep confirmed EPUB imports and removals running when the activity rotates.
+
 ## [v0.3.0]
 
 - Open the Import EPUBs tutorial from Settings, the EPUB import form or the Gutenberg edition chooser.

@@ -26,8 +26,8 @@ import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import coil3.ImageLoader
 import coil3.compose.AsyncImage
-import eu.decentnewsroom.bookshelf.AppGraph
 import eu.decentnewsroom.bookshelf.data.connectivity.isPublicMediaUrl
 import eu.decentnewsroom.bookshelf.data.rendering.ChapterImage
 import eu.decentnewsroom.bookshelf.data.rendering.ChapterImageSource
@@ -39,9 +39,10 @@ internal fun ChapterFigureImage(
     image: ChapterImage,
     colors: ReaderColors,
     loadLocalImage: (suspend (ChapterImageSource.Local) -> Bitmap?)?,
+    remoteImages: ImageLoader?,
 ) {
     ChapterAssetImage(
-        image, loadLocalImage,
+        image, loadLocalImage, remoteImages,
         modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp, max = 480.dp),
     ) {
         Text(
@@ -56,10 +57,11 @@ internal fun chapterInlineImage(
     image: ChapterImage,
     muted: Color,
     loadLocalImage: (suspend (ChapterImageSource.Local) -> Bitmap?)?,
+    remoteImages: ImageLoader?,
 ): InlineTextContent = InlineTextContent(
     placeholder = Placeholder(1.3.em, 1.3.em, PlaceholderVerticalAlign.TextCenter),
 ) {
-    ChapterAssetImage(image, loadLocalImage, Modifier.fillMaxSize()) {
+    ChapterAssetImage(image, loadLocalImage, remoteImages, Modifier.fillMaxSize()) {
         Icon(
             imageVector = Icons.Outlined.BrokenImage,
             contentDescription = image.altText.ifBlank { "Image unavailable" },
@@ -73,11 +75,15 @@ internal fun chapterInlineImage(
 private fun ChapterAssetImage(
     image: ChapterImage,
     loadLocalImage: (suspend (ChapterImageSource.Local) -> Bitmap?)?,
+    remoteImages: ImageLoader?,
     modifier: Modifier,
     unavailable: @Composable () -> Unit,
 ) {
     when (val reference = image.reference) {
-        is ChapterImageSource.Remote -> ChapterRemoteImage(reference.url, image.altText, modifier, unavailable)
+        is ChapterImageSource.Remote -> {
+            if (remoteImages == null) unavailable()
+            else ChapterRemoteImage(reference.url, image.altText, remoteImages, modifier, unavailable)
+        }
         is ChapterImageSource.Local -> key(reference) {
             val bitmap by produceState<Bitmap?>(null, reference, loadLocalImage) {
                 value = loadLocalImage?.invoke(reference)
@@ -98,6 +104,7 @@ private fun ChapterAssetImage(
 private fun ChapterRemoteImage(
     source: String,
     altText: String,
+    remoteImages: ImageLoader,
     modifier: Modifier,
     unavailable: @Composable () -> Unit,
 ) {
@@ -111,7 +118,7 @@ private fun ChapterRemoteImage(
     } else {
         AsyncImage(
             model = url,
-            imageLoader = AppGraph.chapterImageLoader,
+            imageLoader = remoteImages,
             contentDescription = altText.ifBlank { null },
             modifier = modifier,
             contentScale = ContentScale.Fit,

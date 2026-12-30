@@ -9,6 +9,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import eu.decentnewsroom.bookshelf.data.highlights.ReaderHighlight
 import eu.decentnewsroom.bookshelf.data.onboarding.OnboardingTip
 import eu.decentnewsroom.bookshelf.data.reader.*
@@ -31,6 +34,7 @@ import kotlin.time.Duration.Companion.milliseconds
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
 internal fun ReaderScreen(
+    media: ReaderMedia,
     detail: BookDetail, isSaved: Boolean, preferences: ReaderPreferences, progress: ReadingProgress,
     selectedTab: BookshelfTab, onBack: () -> Unit, onTabSelected: (BookshelfTab) -> Unit,
     onToggleSaved: () -> Unit,
@@ -72,11 +76,12 @@ internal fun ReaderScreen(
     val latestMarkedFinished by rememberUpdatedState(presentation.isMarkedFinished)
     val streamKnown = detail.summary.sectionStreamKnown && detail.summary.chapterCount > 0
     val showFinishCards = readerHasCompleteContent(detail.summary.sectionStreamKnown && detail.summary.chapterRefs.size == detail.summary.chapterCount, detail.summary.chapterCount, detail.chapters.size, detail.chapters.all { it.available }, detail.truncated)
+    val latestDetail by rememberUpdatedState(detail)
     val latestReaderObservation by rememberUpdatedState(onReaderObservation)
     val latestPrepareReview by rememberUpdatedState(onPrepareInlineReview)
     val latestInlineReviewComposer by rememberUpdatedState(inlineReviewComposer)
     val navigation = remember(detail) { ReaderNavigation(detail) }
-    val audioPlayback = rememberReaderAudioPlayback(detail.summary.coordinate)
+    val audioPlayback = rememberReaderAudioPlayback(detail.summary.coordinate, media)
     val startPosition = readerStartPosition(progress, initialChapterIndex)
     val savedEntryIndex = if (initialChapterIndex == null) navigation.listItemForEntry(progress.readerEntryKey) else null
     val initialEntryOffset = if (savedEntryIndex != null) progress.readerEntryScrollOffsetPx.coerceAtLeast(0) else startPosition.scrollOffsetPx
@@ -99,7 +104,17 @@ internal fun ReaderScreen(
     val savedEndpoint = initialChapterIndex == null && progress.reachedEnd && progress.completeContent &&
         progress.fullChapterCount == detail.summary.chapterCount && completeContent &&
         progress.publicationFingerprint == currentPublicationFingerprint
-    var latestObservation by remember(detail.summary.coordinate, currentPublicationFingerprint) { mutableStateOf<ReaderObservation?>(null) }
+    val initialObservation = remember(resumePositionTracker) {
+        ReaderObservation(
+            chapterIndex = startPosition.chapterIndex,
+            scrollOffsetPx = startPosition.scrollOffsetPx,
+            reachedEnd = savedEndpoint,
+            readingActivity = false,
+            readerEntryKey = if (initialChapterIndex == null) progress.readerEntryKey else null,
+            readerEntryScrollOffsetPx = initialEntryOffset,
+        )
+    }
+    var latestObservation by remember(resumePositionTracker) { mutableStateOf<ReaderObservation?>(null) }
     var explicitNavigationGeneration by remember(detail.summary.coordinate) { mutableStateOf(0) }
     var consumedNavigationGeneration by remember(detail.summary.coordinate, currentPublicationFingerprint) { mutableStateOf(0) }
     var initialPositionApplied by rememberSaveable(detail.summary.coordinate, initialChapterIndex) {
@@ -137,91 +152,56 @@ internal fun ReaderScreen(
         }
     }
     val uriHandler = LocalUriHandler.current
-    var lastEntryKey by remember(detail.summary.coordinate, currentPublicationFingerprint) { mutableStateOf(progress.readerEntryKey) }
-    var lastEntryOffset by remember(detail.summary.coordinate, currentPublicationFingerprint) { mutableIntStateOf(progress.readerEntryScrollOffsetPx) }
-    LaunchedEffect(detail.summary.coordinate, currentPublicationFingerprint, detail.chapters.size, listState, initialPositionApplied) {
-        if (initialPositionApplied) {
-            var previous: ReaderObservation? = ReaderObservation(
-                chapterIndex = startPosition.chapterIndex,
-                scrollOffsetPx = startPosition.scrollOffsetPx,
-                reachedEnd = savedEndpoint,
-                readingActivity = false,
-                readerEntryKey = if (initialChapterIndex == null) progress.readerEntryKey else null,
-                readerEntryScrollOffsetPx = initialEntryOffset,
-            )
-            consumedNavigationGeneration = explicitNavigationGeneration
-            var publishedPosition: ReaderObservation? = null
-            snapshotFlow {
-                val layout = listState.layoutInfo
-                ReaderLayoutSnapshot(
-                    listItemIndex = listState.firstVisibleItemIndex,
-                    scrollOffsetPx = listState.firstVisibleItemScrollOffset,
-                    canScrollForward = listState.canScrollForward,
-                    hasVisibleItems = layout.visibleItemsInfo.isNotEmpty(),
-                    viewportSizePx = layout.viewportEndOffset - layout.viewportStartOffset,
-                    isScrollInProgress = listState.isScrollInProgress,
-                    explicitNavigationGeneration = explicitNavigationGeneration,
-                )
-            }.distinctUntilChanged()
-                .onEach { snapshot ->
-                    if (snapshot.hasVisibleItems && snapshot.viewportSizePx > 0) {
-                        val resume = resumePositionTracker.observe(snapshot.listItemIndex, snapshot.scrollOffsetPx)
-                            ?: resumePositionTracker.positionOnExit(snapshot.listItemIndex, snapshot.scrollOffsetPx)
-                            ?: (startPosition.chapterIndex to startPosition.scrollOffsetPx)
-                        val reachedEnd = readerIsAtVerifiedEnd(
-                            completeContent = completeContent,
-                            canScrollForward = snapshot.canScrollForward,
-                            hasVisibleItems = snapshot.hasVisibleItems,
-                            viewportSizePx = snapshot.viewportSizePx,
-                        )
-                        val chapterIndex = resume.first
-                        navigation.entryAt(snapshot.listItemIndex)?.let {
-                            lastEntryKey = it.occurrenceKey
-                            lastEntryOffset = snapshot.scrollOffsetPx.coerceAtLeast(0)
-                        }
-                        val prior = previous
-                        val explicitNavigation = snapshot.explicitNavigationGeneration != consumedNavigationGeneration
-                        val observation = ReaderObservation(
-                            chapterIndex = chapterIndex,
-                            scrollOffsetPx = resume.second,
-                            reachedEnd = reachedEnd,
-                            readingActivity = (prior?.let {
-                                readerObservationHasActivity(
-                                    previous = it,
-                                    chapterIndex = chapterIndex,
-                                    scrollOffsetPx = resume.second,
-                                    reachedEnd = reachedEnd,
-                                    isScrollInProgress = snapshot.isScrollInProgress,
-                                    explicitNavigation = explicitNavigation,
-                                )
-                            } ?: false) || ((prior?.readerEntryKey != lastEntryKey || prior?.readerEntryScrollOffsetPx != lastEntryOffset) && (explicitNavigation || snapshot.isScrollInProgress)),
-                            trackingChapterIndex = navigation.trackingChapterAt(snapshot.listItemIndex, reachedEnd).takeIf { streamKnown },
-                            readerEntryKey = lastEntryKey,
-                            readerEntryScrollOffsetPx = lastEntryOffset,
-                        )
-                        previous = observation
-                        // Keep navigation intent until the positioned location changes;
-                        // snapshotFlow can see the intent before scrollToItem has applied it.
-                        if (!explicitNavigation || prior?.chapterIndex != chapterIndex || prior.scrollOffsetPx != resume.second || prior.readerEntryKey != lastEntryKey) {
-                            consumedNavigationGeneration = snapshot.explicitNavigationGeneration
-                        }
-                        latestObservation = observation
-                        val activityNeedsPublication = observation.readingActivity &&
-                            (latestProgress.readingCycleStartedAtMillis == 0L || latestMarkedFinished)
-                        if (readerShouldPublishPosition(publishedPosition, observation, activityNeedsPublication)) {
-                            publishedPosition = observation
-                            latestReaderObservation(detail, observation, false)
-                        }
-                    }
+    fun currentLayout(): ReaderLayoutSnapshot {
+        val layout = listState.layoutInfo
+        return ReaderLayoutSnapshot(
+            listItemIndex = listState.firstVisibleItemIndex,
+            scrollOffsetPx = listState.firstVisibleItemScrollOffset,
+            canScrollForward = listState.canScrollForward,
+            hasVisibleItems = layout.visibleItemsInfo.isNotEmpty(),
+            viewportSizePx = layout.viewportEndOffset - layout.viewportStartOffset,
+            isScrollInProgress = listState.isScrollInProgress,
+            explicitNavigationGeneration = explicitNavigationGeneration,
+        )
+    }
+    fun observe(snapshot: ReaderLayoutSnapshot) = resumePositionTracker.observation(
+        layout = snapshot,
+        previous = latestObservation,
+        initial = initialObservation,
+        completeContent = completeContent,
+        streamKnown = streamKnown,
+        explicitNavigation = snapshot.explicitNavigationGeneration != consumedNavigationGeneration,
+    )
+
+    // A batch can change completeness without changing the chapter count or edition.
+    LaunchedEffect(resumePositionTracker, listState, initialPositionApplied, completeContent, streamKnown) {
+        if (!initialPositionApplied) return@LaunchedEffect
+        var publishedPosition: ReaderObservation? = null
+        snapshotFlow { currentLayout() }
+            .distinctUntilChanged()
+            .onEach { snapshot ->
+                if (!snapshot.hasVisibleItems || snapshot.viewportSizePx <= 0) return@onEach
+                val prior = latestObservation ?: initialObservation
+                val observation = observe(snapshot) ?: return@onEach
+                // Navigation intent may be visible before scrollToItem changes the layout.
+                if (prior.chapterIndex != observation.chapterIndex || prior.scrollOffsetPx != observation.scrollOffsetPx ||
+                    prior.readerEntryKey != observation.readerEntryKey
+                ) consumedNavigationGeneration = snapshot.explicitNavigationGeneration
+                latestObservation = observation
+                val activityNeedsPublication = observation.readingActivity &&
+                    (latestProgress.readingCycleStartedAtMillis == 0L || latestMarkedFinished)
+                if (readerShouldPublishPosition(publishedPosition, observation, activityNeedsPublication)) {
+                    publishedPosition = observation
+                    latestReaderObservation(latestDetail, observation, false)
                 }
-                .debounce(500.milliseconds)
-                .collect { snapshot ->
-                    if (snapshot.hasVisibleItems && snapshot.viewportSizePx > 0) {
-                        latestObservation?.let { latestReaderObservation(detail, it, true) }
-                        consumedNavigationGeneration = snapshot.explicitNavigationGeneration
-                    }
+            }
+            .debounce(500.milliseconds)
+            .collect { snapshot ->
+                if (snapshot.hasVisibleItems && snapshot.viewportSizePx > 0) {
+                    latestObservation?.let { latestReaderObservation(latestDetail, it, true) }
+                    consumedNavigationGeneration = snapshot.explicitNavigationGeneration
                 }
-        }
+            }
     }
     LaunchedEffect(detail.summary.coordinate, isSignedIn, showFinishCards, listState) {
         if (isSignedIn && showFinishCards && inlineReviewComposer == null) {
@@ -229,41 +209,20 @@ internal fun ReaderScreen(
             if (latestInlineReviewComposer == null) latestPrepareReview()
         }
     }
-    DisposableEffect(detail.summary.coordinate, currentPublicationFingerprint, detail.chapters.size, listState) {
+    val flushPosition by rememberUpdatedState<() -> Unit> {
+        if (initialPositionApplied) {
+            observe(currentLayout())?.let { latestReaderObservation(detail, it, true) }
+        }
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, listState) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) flushPosition()
+        }
+        lifecycle.addObserver(observer)
         onDispose {
-            if (initialPositionApplied && listState.layoutInfo.totalItemsCount > 0) {
-                resumePositionTracker.positionOnExit(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
-                    ?.let { (chapterIndex, offset) ->
-                        val layout = listState.layoutInfo
-                        val reachedEnd = readerIsAtVerifiedEnd(
-                            completeContent = completeContent,
-                            canScrollForward = listState.canScrollForward,
-                            hasVisibleItems = layout.visibleItemsInfo.isNotEmpty(),
-                            viewportSizePx = layout.viewportEndOffset - layout.viewportStartOffset,
-                        )
-                        val prior = latestObservation
-                        latestReaderObservation(
-                            detail,
-                            ReaderObservation(
-                                chapterIndex = chapterIndex,
-                                scrollOffsetPx = offset,
-                                reachedEnd = reachedEnd,
-                                readingActivity = readerObservationHasActivity(
-                                    previous = prior ?: ReaderObservation(startPosition.chapterIndex, startPosition.scrollOffsetPx, savedEndpoint, false),
-                                    chapterIndex = chapterIndex,
-                                    scrollOffsetPx = offset,
-                                    reachedEnd = reachedEnd,
-                                    isScrollInProgress = listState.isScrollInProgress,
-                                    explicitNavigation = explicitNavigationGeneration != consumedNavigationGeneration,
-                                ),
-                                trackingChapterIndex = navigation.trackingChapterAt(listState.firstVisibleItemIndex, reachedEnd).takeIf { streamKnown },
-                                readerEntryKey = navigation.entryAt(listState.firstVisibleItemIndex)?.occurrenceKey ?: lastEntryKey,
-                                readerEntryScrollOffsetPx = if (navigation.entryAt(listState.firstVisibleItemIndex) != null) listState.firstVisibleItemScrollOffset else lastEntryOffset,
-                            ),
-                            true,
-                        )
-                    }
-            }
+            lifecycle.removeObserver(observer)
+            flushPosition()
         }
     }
     // Consume this one-time impression when it is presented, not only after the
@@ -403,7 +362,7 @@ internal fun ReaderScreen(
             else if (chapter.available) ChapterSection(
                 chapter, preferences, colors,
                 { url -> ChapterLinkPolicy.parse(url)?.let { pendingChapterLinkUrl = it.url } },
-                highlights, onSaveHighlight, audioPlayback,
+                highlights, onSaveHighlight, audioPlayback, media.imageLoader,
                 Modifier.padding(top = if (entry.chapterIndex == 0) 0.dp else 24.dp),
             )
             else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

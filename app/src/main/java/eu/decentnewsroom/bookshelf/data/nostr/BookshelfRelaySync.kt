@@ -3,6 +3,9 @@ package eu.decentnewsroom.bookshelf.data.nostr
 import eu.decentnewsroom.bookshelf.data.bookshelf.BookshelfDirectoryRules
 import eu.decentnewsroom.bookshelf.domain.BookKinds
 import eu.decentnewsroom.bookshelf.domain.NostrEvent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -190,13 +193,18 @@ class QuartzBookshelfRelaySync(
     override suspend fun signIn(session: NostrSignerSession) {
         authenticator.updateSession(session)
         sessionStore.save(session)
+        if (!_activeSession.value?.pubkey.equals(session.pubkey, ignoreCase = true)) relayClient.clearUserRelayList()
         _activeSession.value = session
+        _state.value = BookshelfSyncState.Ready(session.pubkey, relayClient.relayUrls.size)
         try {
             relayClient.refreshUserRelayList(session.pubkey)
         } catch (_: NostrRelayException) {
             // Bootstrap relays remain usable when NIP-65 discovery is unavailable.
         }
-        _state.value = BookshelfSyncState.Ready(session.pubkey, relayClient.relayUrls.size)
+        currentCoroutineContext().ensureActive()
+        if (_activeSession.value == session) {
+            _state.value = BookshelfSyncState.Ready(session.pubkey, relayClient.relayUrls.size)
+        }
     }
 
     override suspend fun signOut() {
@@ -215,15 +223,39 @@ class QuartzBookshelfRelaySync(
         authenticator.failPending(requestId, message)
     }
 
-    override suspend fun fetchLatestDirectory(pubkey: String): NostrEvent? {
-        _state.value = BookshelfSyncState.Syncing(pubkey)
-        return runCatching {
-            relayClient.fetchLatestDirectory(pubkey)
-        }.onSuccess {
-            _state.value = BookshelfSyncState.Ready(pubkey, relayClient.relayUrls.size)
-        }.onFailure { failure ->
-            _state.value = BookshelfSyncState.Failed(failure.message ?: "Could not sync directory.")
-        }.getOrThrow()
+    override suspend fun fetchLatestDirectory(pubkey: String): NostrEvent? =
+        syncDirectory(pubkey, "Could not sync directory.") { relayClient.fetchLatestDirectory(pubkey) }
+
+    /** A cancelled directory operation must not report a failure for the next signer. */
+    private suspend fun <T> syncDirectory(
+        pubkey: String,
+        fallback: String,
+        rejection: (T) -> String? = { null },
+        operation: suspend () -> T,
+    ): T {
+        val session = _activeSession.value
+        val syncing = BookshelfSyncState.Syncing(pubkey)
+        if (session?.pubkey.equals(pubkey, ignoreCase = true)) _state.value = syncing
+
+        fun finish(error: String? = null) {
+            if (session == null || _activeSession.value !== session) return
+            val completed = if (error == null) BookshelfSyncState.Ready(session.pubkey, relayClient.relayUrls.size)
+                else BookshelfSyncState.Failed(error)
+            _state.compareAndSet(syncing, completed)
+        }
+
+        try {
+            val result = operation()
+            currentCoroutineContext().ensureActive()
+            finish(rejection(result))
+            return result
+        } catch (cancelled: CancellationException) {
+            finish()
+            throw cancelled
+        } catch (failure: Exception) {
+            finish(failure.message ?: fallback)
+            throw failure
+        }
     }
 
     override fun buildDirectoryDraft(
@@ -271,21 +303,12 @@ class QuartzBookshelfRelaySync(
         return event
     }
 
-    override suspend fun publishDirectory(event: NostrEvent): PublishReport {
-        _state.value = BookshelfSyncState.Syncing(event.pubkey)
-        return runCatching {
-            relayClient.publishDirectory(event)
-        }.onSuccess { report ->
-            _state.value =
-                if (report.acceptedRelays > 0) {
-                    BookshelfSyncState.Ready(event.pubkey, relayClient.relayUrls.size)
-                } else {
-                    BookshelfSyncState.Failed(report.failureMessage())
-                }
-        }.onFailure { failure ->
-            _state.value = BookshelfSyncState.Failed(failure.message ?: "Could not publish directory.")
-        }.getOrThrow()
-    }
+    override suspend fun publishDirectory(event: NostrEvent): PublishReport =
+        syncDirectory(
+            event.pubkey,
+            "Could not publish directory.",
+            rejection = { report -> report.takeIf { it.acceptedRelays == 0 }?.failureMessage() },
+        ) { relayClient.publishDirectory(event) }
 
     override suspend fun publishToRelay(event: NostrEvent, relayUrl: String): PublishReport =
         relayClient.publishToRelay(event, relayUrl)

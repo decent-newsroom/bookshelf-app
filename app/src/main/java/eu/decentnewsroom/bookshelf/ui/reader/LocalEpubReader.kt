@@ -34,7 +34,6 @@ import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
 import eu.decentnewsroom.bookshelf.ui.theme.readerColors
 import java.io.File
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Dispatchers
@@ -45,17 +44,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
-
-private data class EpubJump(
-    val target: EpubTarget,
-    val position: EpubPosition? = null,
-    val anchor: EpubTextAnchor? = position?.anchor,
-)
-
-private sealed interface EpubSection {
-    data class Ready(val document: ReaderChapterDocument) : EpubSection
-    data class Unavailable(val explanation: String) : EpubSection
-}
 
 private data class EpubRow(val occurrence: EpubSpineOccurrence, val block: ReaderChapterBlock?, val first: Boolean) {
     val key = if (first) occurrence.key else "${occurrence.key}:${block?.key}"
@@ -93,25 +81,12 @@ internal fun LocalEpubReader(
     onFont: (ReaderFont) -> Unit,
     initialReference: EpubReference? = null,
 ) {
-    var opened by remember(bookId, initialReference) { mutableStateOf<OpenedEpub?>(null) }
+    var opened by remember(bookId, initialReference) { mutableStateOf<EpubReaderSession?>(null) }
     var failure by remember(bookId) { mutableStateOf<String?>(null) }
     var attempt by remember(bookId) { mutableIntStateOf(0) }
     LaunchedEffect(bookId, initialReference, attempt) {
         try {
-            val book = repository.book(bookId.sha256)
-                ?: error("This EPUB is no longer in My Books.")
-            val generation = withContext(Dispatchers.IO) { repository.importGeneration(book.id) }
-                ?: error("This EPUB is no longer in My Books.")
-            val index = repository.openPackage(book)
-            val position = store.position(book.id)
-            val highlights = store.highlights(book.id, generation)
-            check(withContext(Dispatchers.IO) { repository.importGeneration(book.id) } == generation) {
-                "This EPUB changed while opening. Try again."
-            }
-            opened = OpenedEpub(
-                book, generation, EpubDocumentSource(index, cache, repository, generation),
-                position, highlights, initialReference?.let { index.target(it) },
-            )
+            opened = EpubReaderSession.open(bookId, repository, cache, store, initialReference)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -121,7 +96,7 @@ internal fun LocalEpubReader(
     val session = opened
     if (session != null) {
         EpubReaderContent(
-            session, store, preferences, selectedTab, onBack, onTabSelected,
+            session, preferences, selectedTab, onBack, onTabSelected,
             onFontSize, onLineHeight, onTheme, onAlignment, onFont,
         )
     } else {
@@ -138,20 +113,10 @@ internal fun LocalEpubReader(
     }
 }
 
-private data class OpenedEpub(
-    val book: EpubBook,
-    val generation: Long,
-    val source: EpubDocumentSource,
-    val position: EpubPosition?,
-    val highlights: List<EpubPrivateHighlight>,
-    val initialTarget: EpubTarget?,
-)
-
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
 private fun EpubReaderContent(
-    opened: OpenedEpub,
-    store: EpubReadingStore,
+    opened: EpubReaderSession,
     preferences: ReaderPreferences,
     selectedTab: BookshelfTab,
     onBack: () -> Unit,
@@ -165,8 +130,10 @@ private fun EpubReaderContent(
     val source = opened.source
     val bookId = opened.book.id
     val index = source.packageIndex
-    val spine = remember(index) { index.spine.filter { it.linear } }
-    val spineIndexes = remember(spine) { spine.mapIndexed { i, occurrence -> occurrence.key to i }.toMap() }
+    val window = opened.window
+    val spine = window.spine
+    val spineIndexes = window.spineIndexes
+    val sections = window.sections
     val outline = remember(index) {
         index.contents.map { entry ->
             ReaderOutlineEntry(entry.key, entry.parentKey, entry.depth, entry.title, entry.target == null)
@@ -175,26 +142,10 @@ private fun EpubReaderContent(
     val outlineByKey = remember(outline) { outline.associateBy { it.occurrenceKey } }
     val contentsTargets = remember(index) { index.contents.associate { it.key to it.target } }
     val contentsByOccurrence = remember(index) { index.contents.groupBy { it.target?.occurrence?.key } }
-    val initial = remember(opened) {
-        opened.initialTarget?.let { return@remember EpubJump(it) }
-        val prior = opened.position
-        val occurrence = prior?.anchor?.occurrenceKey?.let(spineIndexes::get)?.let(spine::get)
-        EpubJump(EpubTarget(occurrence ?: spine.first(), null), prior.takeIf { occurrence != null })
-    }
-    var jump by remember(opened) { mutableStateOf(initial) }
+    var jump by remember(opened) { mutableStateOf(opened.initialJump()) }
     var positioned by remember(opened) { mutableStateOf(false) }
     var auxiliary by remember(opened) { mutableStateOf<EpubSpineOccurrence?>(null) }
-    val returns = remember(opened) { mutableStateListOf<EpubJump>() }
-    val sections = remember(opened) { mutableStateMapOf<String, EpubSection>() }
-    val verified = remember(opened) {
-        mutableStateMapOf<Int, Boolean>().apply {
-            opened.position?.takeIf { it.normalizationVersion == EPUB_NORMALIZATION_VERSION }
-                ?.verifiedOrdinals?.forEach { put(it, true) }
-        }
-    }
-    var highlights by remember(opened) { mutableStateOf(opened.highlights) }
-    var lastPosition by remember(opened) { mutableStateOf(opened.position) }
-    var progress by remember(opened) { mutableFloatStateOf(opened.position?.fraction?.coerceIn(0f, 1f) ?: 0f) }
+    val highlights = opened.highlights
     var notice by remember(opened) { mutableStateOf<String?>(null) }
     var menus by rememberSaveable(bookId) { mutableStateOf(false) }
     var showSettings by rememberSaveable(bookId) { mutableStateOf(false) }
@@ -241,35 +192,15 @@ private fun EpubReaderContent(
     val activeOccurrence by remember(visible) {
         derivedStateOf { if (positioned) visible.value?.row?.occurrence ?: jump.target.occurrence else jump.target.occurrence }
     }
-    val verifiedOrdinals by remember(verified, spine) {
-        val linearOrdinals = spine.mapTo(mutableSetOf()) { it.ordinal }
-        derivedStateOf { verified.filter { (ordinal, ready) -> ready && ordinal in linearOrdinals }.keys.sorted() }
-    }
-
-    suspend fun load(occurrence: EpubSpineOccurrence): EpubSection {
-        sections[occurrence.key]?.let { return it }
-        val state = try {
-            val document = source.load(occurrence)
-            if (document.blocks.isEmpty()) EpubSection.Unavailable("This EPUB section has no readable content.")
-            else EpubSection.Ready(document)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            EpubSection.Unavailable(error.message ?: "This EPUB section could not be read.")
-        }
-        sections[occurrence.key] = state
-        if (occurrence.linear) verified[occurrence.ordinal] = state is EpubSection.Ready
-        return state
-    }
 
     LaunchedEffect(jump, retry) {
         if (positioned) return@LaunchedEffect
         var occurrence = jump.target.occurrence
         auxiliary = occurrence.takeUnless { it.linear }
-        var state = load(occurrence)
+        var state = window.load(occurrence)
         if (retry == 0 && opened.initialTarget == null && jump.position == null && state is EpubSection.Unavailable) {
             for (candidate in spine.drop(1)) {
-                val next = load(candidate)
+                val next = window.load(candidate)
                 if (next is EpubSection.Ready) {
                     occurrence = candidate
                     state = next
@@ -321,7 +252,7 @@ private fun EpubReaderContent(
     }
 
     LaunchedEffect(layoutSignature) {
-        val checkpoint = lastPosition
+        val checkpoint = opened.lastPosition
         if (positioned && auxiliary == null && laidOutSignature != layoutSignature && checkpoint != null) {
             val occurrence = spineIndexes[checkpoint.anchor.occurrenceKey]?.let(spine::get)
             if (occurrence != null) {
@@ -334,12 +265,7 @@ private fun EpubReaderContent(
 
     LaunchedEffect(activeOccurrence, positioned, retry) {
         if (!positioned) return@LaunchedEffect
-        val ordinal = spineIndexes[activeOccurrence.key]
-        val adjacent = if (ordinal == null) emptyList() else listOfNotNull(spine.getOrNull(ordinal + 1), spine.getOrNull(ordinal - 1))
-        val keep = (adjacent + activeOccurrence).mapTo(mutableSetOf()) { it.key }
-        sections.keys.toList().filterNot(keep::contains).forEach { sections.remove(it) }
-        load(activeOccurrence)
-        for (next in adjacent) load(next)
+        window.focus(activeOccurrence)
     }
 
     fun anchorAt(location: EpubVisiblePosition, document: ReaderChapterDocument): EpubTextAnchor? {
@@ -367,57 +293,47 @@ private fun EpubReaderContent(
             val lastItem = (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.key as? String)?.let(rowByKey::get)
             val reachedEnd = location.atEnd && lastItem?.occurrence == spine.last() &&
                 lastItem.block != null && lastItem.block.key == (sections[spine.last().key] as? EpubSection.Ready)?.document?.blocks?.lastOrNull()?.key &&
-                verifiedOrdinals.size == spine.size
+                window.verifiedOrdinals.size == spine.size
             val ratio = if (reachedEnd) 1f else {
                 val fraction = anchor.textOffset.toFloat() / document.displayedText.length.coerceAtLeast(1)
                 ((ordinal + fraction) / spine.size).coerceIn(0f, 0.99f)
             }
-            EpubPosition(anchor, layoutSignature, location.offsetPx, ratio, updatedAtMillis = 0, normalizationVersion = EPUB_NORMALIZATION_VERSION, verifiedOrdinals = verifiedOrdinals)
+            EpubPosition(anchor, layoutSignature, location.offsetPx, ratio, updatedAtMillis = 0, normalizationVersion = EPUB_NORMALIZATION_VERSION, verifiedOrdinals = window.verifiedOrdinals)
         }.onEach { position ->
-            if (position != null) {
-                lastPosition = position.copy(updatedAtMillis = System.currentTimeMillis())
-                progress = position.fraction
-            }
+            if (position != null) opened.record(position)
         }.debounce(500.milliseconds).collect { observation ->
-            if (observation != null) lastPosition?.let { store.queuePosition(bookId, opened.generation, it) }
+            if (observation != null) opened.flush()
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(opened, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) lastPosition?.let { store.queuePosition(bookId, opened.generation, it) }
+            if (event == Lifecycle.Event.ON_STOP) opened.flush()
         }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
-            lastPosition?.let { store.queuePosition(bookId, opened.generation, it) }
+            opened.flush()
         }
     }
 
     fun navigate(target: EpubTarget, returnTo: EpubJump? = null, anchor: EpubTextAnchor? = null) {
-        if (returnTo != null && returns.size < 16) returns.add(returnTo)
-        else if (target.occurrence.linear) returns.clear()
         menus = false
         notice = null
         positioned = false
-        jump = EpubJump(target, anchor = anchor)
+        jump = opened.navigate(target, returnTo, anchor)
         retry++
     }
 
     fun returnFromNote() {
         menus = false
         notice = null
-        val destination = returns.removeLastOrNull() ?: run {
-            val prior = lastPosition
-            val occurrence = prior?.anchor?.occurrenceKey?.let(spineIndexes::get)?.let(spine::get)
-            EpubJump(EpubTarget(occurrence ?: spine.first()), prior.takeIf { occurrence != null })
-        }
         positioned = false
-        jump = destination
+        jump = opened.returnFromNote()
         retry++
     }
 
-    BackHandler(returns.isNotEmpty() || auxiliary != null || menus) {
+    BackHandler(opened.canReturn || auxiliary != null || menus) {
         if (menus) menus = false else returnFromNote()
     }
 
@@ -425,7 +341,7 @@ private fun EpubReaderContent(
         val document = (sections[occurrence.key] as? EpubSection.Ready)?.document
         val anchor = visible.value?.takeIf { it.row.occurrence == occurrence }
             ?.let { location -> document?.let { anchorAt(location, it) } }
-        val prior = lastPosition?.takeIf { it.anchor.occurrenceKey == occurrence.key && it.anchor == anchor }
+        val prior = opened.lastPosition?.takeIf { it.anchor.occurrenceKey == occurrence.key && it.anchor == anchor }
         return EpubJump(EpubTarget(occurrence), prior, anchor)
     }
 
@@ -491,8 +407,7 @@ private fun EpubReaderContent(
                         TextButton(onClick = {
                             scope.launch {
                                 try {
-                                    store.updateHighlights(bookId, opened.generation) { entries -> entries.filterNot { it.id == highlight.id } }
-                                        ?.let { highlights = it }
+                                    opened.removeHighlight(highlight.id)
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (_: Exception) {
@@ -530,9 +445,10 @@ private fun EpubReaderContent(
     }
 
     val progressControls: @Composable () -> Unit = {
+        val progress = opened.lastPosition?.fraction?.coerceIn(0f, 1f) ?: 0f
         Text("${(progress * 100).toInt()}% read", color = colors.text)
         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.track)
-        if (auxiliary != null || returns.isNotEmpty()) SecondaryButton(onClick = ::returnFromNote) { Text("Return to passage") }
+        if (auxiliary != null || opened.canReturn) SecondaryButton(onClick = ::returnFromNote) { Text("Return to passage") }
     }
     Box(Modifier.fillMaxSize()) {
         ReaderSurface(
@@ -585,23 +501,15 @@ private fun EpubReaderContent(
                                 onLinkClick = { followLink(occurrence, it) },
                                 loadLocalImage = source::loadImage,
                                 onSaveSelection = { _, start, end ->
-                                    val text = state.document.displayedText
-                                    val safeStart = text.safeBoundary(start)
-                                    val safeEnd = text.safeBoundary(end)
-                                    val quote = if (safeEnd - safeStart in 1..4_000) text.substring(safeStart, safeEnd) else ""
-                                    if (quote.isNotBlank()) {
-                                        val anchor = EpubTextAnchor.capture(occurrence.key, state.document, block.key, safeStart)
-                                        val highlight = EpubPrivateHighlight(UUID.randomUUID().toString(), anchor, quote, occurrence.path)
-                                        scope.launch {
-                                            try {
-                                                store.updateHighlights(bookId, opened.generation) { it + highlight }?.let { highlights = it }
-                                            } catch (cancelled: CancellationException) {
-                                                throw cancelled
-                                            } catch (failure: Exception) {
-                                                notice = failure.message ?: "Could not save the highlight."
-                                            }
+                                    scope.launch {
+                                        try {
+                                            opened.saveHighlight(occurrence, state.document, block.key, start, end)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (failure: Exception) {
+                                            notice = failure.message ?: "Could not save the highlight."
                                         }
-                                    } else notice = "Select a shorter passage to save a highlight."
+                                    }
                                 },
                                 highlightRanges = highlightRanges[occurrence.key].orEmpty(),
                                 onTextLayout = { offset, layout, topPx ->
@@ -614,7 +522,7 @@ private fun EpubReaderContent(
                     is EpubSection.Unavailable -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(state.explanation, color = colors.text)
                         SecondaryButton(onClick = {
-                            sections.remove(occurrence.key)
+                            window.retry(occurrence)
                             navigate(EpubTarget(occurrence, null))
                         }) { Text("Retry section") }
                     }

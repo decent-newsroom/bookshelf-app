@@ -1,15 +1,13 @@
 package eu.decentnewsroom.bookshelf.data.ratings
 
-import eu.decentnewsroom.bookshelf.data.nostr.NostrRelayClient
-import eu.decentnewsroom.bookshelf.data.ratings.BookSuggestion
-import eu.decentnewsroom.bookshelf.data.ratings.BookSuggestionPolicy
+import eu.decentnewsroom.bookshelf.data.nostr.RatingRelaySource
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.domain.BookRatingSummary
 import kotlinx.coroutines.CancellationException
 
 /** Reads verified R1 ratings through the shared Quartz relay boundary. */
 public class BookRatingsRepository(
-    private val relayClient: NostrRelayClient,
+    private val relayClient: RatingRelaySource,
     private val cache: BookRatingCache? = null,
     /** Blocks relay reads while Android has no validated internet connection. */
     private val isInternetAvailable: () -> Boolean = { true },

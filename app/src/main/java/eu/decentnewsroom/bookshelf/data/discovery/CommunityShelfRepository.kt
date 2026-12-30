@@ -2,7 +2,7 @@ package eu.decentnewsroom.bookshelf.data.discovery
 
 import eu.decentnewsroom.bookshelf.data.bookshelf.BookshelfDirectoryRules
 import eu.decentnewsroom.bookshelf.data.mercury.MercuryBookRepository
-import eu.decentnewsroom.bookshelf.data.nostr.NostrRelayClient
+import eu.decentnewsroom.bookshelf.data.nostr.CommunityShelfRelaySource
 import eu.decentnewsroom.bookshelf.data.nostr.normalizeSecureRelayUrl
 import eu.decentnewsroom.bookshelf.domain.NostrEvent
 import eu.decentnewsroom.bookshelf.domain.BookReference
@@ -16,7 +16,7 @@ import java.io.File
 
 /** Public discovery never changes the user's own collection. */
 class CommunityShelfRepository(
-    private val relay: NostrRelayClient,
+    private val relay: CommunityShelfRelaySource,
     private val books: MercuryBookRepository,
     cacheDir: File,
     private val followRelayHints: () -> Boolean = { true },
@@ -154,15 +154,23 @@ class CommunityShelfRepository(
         for (batch in shelf.references.chunked(12)) {
             val pending = batch.filter { ref -> found.values.none { matchesReference(ref, it) } }
             if (pending.isNotEmpty()) {
-                val api = try { books.getBooksForReferences(pending) }
-                    catch (failure: CancellationException) { throw failure }
-                    catch (_: Exception) { emptyList() }
+                val api = try {
+                    books.getBooksForReferences(pending)
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (_: Exception) {
+                    emptyList()
+                }
                 api.filter { book -> pending.any { matchesReference(it, book) } }.forEach { found[it.coordinate] = it }
                 val missing = pending.filter { ref -> found.values.none { matchesReference(ref, it) } }
                 if (missing.isNotEmpty()) {
-                    val fallback = try { books.getMyBooksForReferences(missing) }
-                        catch (failure: CancellationException) { throw failure }
-                        catch (_: Exception) { emptyList() }
+                    val fallback = try {
+                        books.getMyBooksForReferences(missing)
+                    } catch (failure: CancellationException) {
+                        throw failure
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
                     fallback.filter { book -> missing.any { matchesReference(it, book) } }.forEach { found[it.coordinate] = it }
                     configuredEventBooks(missing).forEach { found[it.coordinate] = it }
                     val stillMissing = missing.filter { ref -> found.values.none { matchesReference(ref, it) } }

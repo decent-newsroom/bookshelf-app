@@ -14,7 +14,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import eu.decentnewsroom.bookshelf.AppGraph
+import eu.decentnewsroom.bookshelf.data.audiobook.AudiobookDownloads
+import eu.decentnewsroom.bookshelf.data.connectivity.ValidatedInternetConnectivity
 import eu.decentnewsroom.bookshelf.data.audiobook.audioCacheKey
 import eu.decentnewsroom.bookshelf.data.audiobook.audioPlaylistRevision
 import eu.decentnewsroom.bookshelf.domain.BookChapter
@@ -47,7 +48,11 @@ data class AudiobookPlaybackState(
 
 /** Process-wide state and controls for the single player owned by [AudiobookPlaybackService]. */
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
-class AudiobookPlayback(context: Context) {
+class AudiobookPlayback(
+    context: Context,
+    private val connectivity: ValidatedInternetConnectivity,
+    private val audiobookDownloads: AudiobookDownloads,
+) {
     private val appContext = context.applicationContext
     private val resume = AudiobookResumeStore(appContext)
     private val preferences = appContext.getSharedPreferences("bookshelf_audiobook_preferences", Context.MODE_PRIVATE)
@@ -99,7 +104,7 @@ class AudiobookPlayback(context: Context) {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            this@AudiobookPlayback.error = if (AppGraph.connectivity.isOnline) {
+            this@AudiobookPlayback.error = if (connectivity.isOnline) {
                 "Could not play this chapter. Try again."
             } else OFFLINE_MESSAGE
             player?.pause()
@@ -119,8 +124,8 @@ class AudiobookPlayback(context: Context) {
         val saved = (liveCheckpoint ?: resume.load(detail.summary.coordinate))?.takeUnless { it.endedOn(detail) }
         val selection = audiobookSelection(tracks, requestedChapterKey, saved, ::audioCacheKey)
         val hasSelection = tracks.any { it.occurrenceKey == requestedChapterKey || it.occurrenceKey == saved?.chapterKey }
-        if (hasSelection || AppGraph.connectivity.isOnline) return selection
-        return tracks.firstOrNull(AppGraph.audiobookDownloads::isDownloaded)
+        if (hasSelection || connectivity.isOnline) return selection
+        return tracks.firstOrNull(audiobookDownloads::isDownloaded)
             ?.let { AudiobookSelection(it.occurrenceKey) } ?: selection
     }
 
@@ -220,7 +225,7 @@ class AudiobookPlayback(context: Context) {
         servicePlayer.setPlaybackSpeed(mutableState.value.speed)
         servicePlayer.setPauseAtEndOfMediaItems(!mutableState.value.autoPlay)
         servicePlayer.addListener(listener)
-        online = AppGraph.connectivity.isOnline
+        online = connectivity.isOnline
         ticker = scope.launch {
             while (isActive) {
                 delay(500L)
@@ -231,15 +236,15 @@ class AudiobookPlayback(context: Context) {
             }
         }
         connectivityWatcher = scope.launch {
-            AppGraph.connectivity.online.collect { isOnline ->
+            connectivity.online.collect { isOnline ->
                 val lostAccess = online && !isOnline
                 online = isOnline
                 if (lostAccess) switchToOfflineQueue()
             }
         }
         downloadWatcher = scope.launch {
-            AppGraph.audiobookDownloads.state.collect {
-                if (AppGraph.connectivity.isOnline || blockedSelection != null ||
+            audiobookDownloads.state.collect {
+                if (connectivity.isOnline || blockedSelection != null ||
                     servicePlayer.playbackState == Player.STATE_ENDED
                 ) return@collect
                 val chapter = activeChapter() ?: return@collect
@@ -301,8 +306,8 @@ class AudiobookPlayback(context: Context) {
         val start = tracks.indexOfFirst { it.occurrenceKey == selection.chapterKey }
         if (start < 0) return
         // A network callback or download removal can change availability while constructing the queue.
-        val downloadedKeys = if (AppGraph.connectivity.isOnline) null else {
-            tracks.filter(AppGraph.audiobookDownloads::isDownloaded).mapTo(HashSet()) { it.occurrenceKey }
+        val downloadedKeys = if (connectivity.isOnline) null else {
+            tracks.filter(audiobookDownloads::isDownloaded).mapTo(HashSet()) { it.occurrenceKey }
         }
         if (downloadedKeys != null && tracks[start].occurrenceKey !in downloadedKeys) {
             if (book == null || book?.summary?.coordinate == detail.summary.coordinate) {
@@ -417,7 +422,7 @@ class AudiobookPlayback(context: Context) {
     }
 
     private fun canAccess(chapter: BookChapter): Boolean =
-        AppGraph.connectivity.isOnline || AppGraph.audiobookDownloads.isDownloaded(chapter)
+        connectivity.isOnline || audiobookDownloads.isDownloaded(chapter)
 
     private fun playableTracks(detail: BookDetail): List<BookChapter> =
         detail.chapters.filter { it.available && it.audio != null && it.id != null }
