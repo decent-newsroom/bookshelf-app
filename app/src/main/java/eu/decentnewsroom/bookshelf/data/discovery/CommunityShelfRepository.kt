@@ -74,7 +74,7 @@ class CommunityShelfRepository(
         val since = cached?.since(now)
         val incoming = relay.fetchCommunityDirectories(since)
         val updates = latestCommunityDirectories(incoming)
-        val retryMissing = since != null && cached?.previews?.values?.any { it.isEmpty() } == true
+        val retryMissing = since != null && cached.previews.values.any { it.isEmpty() }
         if (updates.isEmpty() && !retryMissing) return@withContext CommunityLoad(previous, emptySet())
 
         val snapshot = refreshCommunitySnapshot(cached, routes, hints, now, updates, ::resolvePreview)
