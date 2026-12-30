@@ -1,6 +1,10 @@
 # **Bookshelf — Native book narration**
 
-**Implementation plan | Proposed feature**
+**Implementation roadmap | Chapter narration and neural voice packs implemented in source, owner verification pending**
+
+The [foundation decision](../decisions/0112-narration-foundation.md) covers Android system TTS for rendered chapters and native EPUB sections, including a sleep timer and mini-player. [ADR 0113](../decisions/0113-offline-neural-voices.md) adds downloadable Supertonic 3 and Kokoro packs, language selection and localized previews. [ADR 0114](../decisions/0114-individual-piper-voices.md) makes smaller individual Piper voices the default and retains both multilingual packs as options. All providers use the same Media3 player.
+
+The original roadmap follows. The neural integration was brought forward for multilingual use. Physical device benchmarks, packaging and distribution review are pending. Chapter advancement, synchronized highlighting, semantic resume, persistent audio cache and encrypted publications remain open.
 
 ## **1. Objective**
 

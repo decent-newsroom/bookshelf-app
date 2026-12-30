@@ -59,6 +59,16 @@ internal class ReaderNavigation(detail: BookDetail) {
     fun listItemForEntry(key: String?): Int? = key?.let(entryIndexes::get)
     fun entryAt(listItemIndex: Int): ReaderOutlineEntry? = entries.getOrNull(listItemIndex - 1)
     fun chapterAt(listItemIndex: Int): Int? = entryAt(listItemIndex)?.chapterIndex?.takeIf(leafIndexes::containsKey)
+
+    /** A header or division leads into its first section. Never skip an unloaded leaf to read another one. */
+    fun listenChapterAt(listItemIndex: Int): Int? {
+        if (listItemIndex > entries.size) return entries.lastOrNull { !it.isDivision }?.chapterIndex
+        val current = entryAt(listItemIndex) ?: return entries.firstOrNull { !it.isDivision }?.chapterIndex
+        if (!current.isDivision) return current.chapterIndex
+        return entries.asSequence().drop(listItemIndex).takeWhile { it.depth > current.depth }
+            .firstOrNull { !it.isDivision }?.chapterIndex
+    }
+
     fun trackingChapterAt(listItemIndex: Int, reachedEnd: Boolean): Int? =
         if (reachedEnd) leafIndexes.keys.maxOrNull() else chapterAt(listItemIndex)
 

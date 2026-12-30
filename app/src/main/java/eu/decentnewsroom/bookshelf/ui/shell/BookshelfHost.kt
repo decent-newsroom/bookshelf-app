@@ -89,8 +89,20 @@ internal class BookshelfHost(
         reader.refreshDownloadedBook(book) { enterReader(book) }
     }
 
-    fun reopenActiveAudiobook() {
-        val active = reader.audiobookPlayback.state.value.activeBook ?: return
+    fun reopenPlayer() {
+        val playback = reader.audiobookPlayback
+        val narration = playback.narration.state.value
+        val publication = narration.publication
+        if (publication != null) {
+            // Reuse ordinary reader resume. Narration never moves the reading bookmark.
+            if ((destination as? Destination.Reader)?.publication == publication) return
+            when (publication) {
+                is ReaderPublicationId.LocalEpub -> openEpub(publication)
+                is ReaderPublicationId.Nostr -> narration.summary?.let(::openBook)
+            }
+            return
+        }
+        val active = playback.state.value.activeBook ?: return
         if (reader.uiState.value.selectedBook == active) return
         val tab = if (destination.tab == BookshelfTab.Audiobooks) BookshelfTab.Audiobooks else BookshelfTab.Home
         navigate(Destination.Reader(ReaderPublicationId.Nostr(active.summary.coordinate), Destination.Tab(tab)))

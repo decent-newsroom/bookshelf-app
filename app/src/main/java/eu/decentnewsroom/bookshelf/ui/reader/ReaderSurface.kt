@@ -28,14 +28,18 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import eu.decentnewsroom.bookshelf.data.reader.ReaderPublicationId
+import eu.decentnewsroom.bookshelf.narration.NarrationControls
 import eu.decentnewsroom.bookshelf.ui.BookshelfTab
+import eu.decentnewsroom.bookshelf.ui.narration.NarrationStrip
 import eu.decentnewsroom.bookshelf.ui.onboarding.OnboardingTooltip
 import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ReaderSurface(
-    identity: Any,
+    identity: ReaderPublicationId,
+    narration: NarrationControls,
     colors: ReaderColors,
     listState: LazyListState,
     showNavigationMenus: Boolean,
@@ -79,6 +83,14 @@ internal fun ReaderSurface(
                 content = content,
             )
         }
+        // Keep the viewport unchanged and move clear of the last lines once scrolling reaches the end.
+        val dock = if (!listState.canScrollForward && listState.canScrollBackward) Alignment.TopCenter else Alignment.BottomCenter
+        NarrationStrip(
+            controls = narration,
+            publication = identity,
+            visible = !showNavigationMenus,
+            modifier = Modifier.align(dock).heightIn(max = maxHeight * 0.6f),
+        )
         if (showNavigationMenus) {
             Box(
                 Modifier.matchParentSize()

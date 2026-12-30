@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -48,11 +49,12 @@ internal fun ReaderControlsMenu(
     bookTitle: String,
     colors: ReaderColors, onBack: () -> Unit, onToggleSaved: (() -> Unit)?, onBookActions: (() -> Unit)?,
     onShowContents: () -> Unit, onShowSettings: () -> Unit, onShowHighlights: () -> Unit,
+    onListen: () -> Unit,
     progressControls: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth().padding(12.dp).verticalScroll(rememberScrollState())) {
-        ReaderControlCards(bookTitle, colors, onBack, onBookActions, onShowContents, onShowSettings, onShowHighlights, progressControls) {
+        ReaderControlCards(bookTitle, colors, onBack, onBookActions, onShowContents, onShowSettings, onShowHighlights, onListen, progressControls) {
             onToggleSaved?.let { ReaderSaveAction(isSaved, it) }
         }
     }
@@ -67,6 +69,7 @@ private fun ReaderControlCards(
     onShowContents: () -> Unit,
     onShowSettings: () -> Unit,
     onShowHighlights: () -> Unit,
+    onListen: () -> Unit,
     progressControls: @Composable () -> Unit,
     saveAction: @Composable () -> Unit,
 ) {
@@ -77,7 +80,7 @@ private fun ReaderControlCards(
             saveAction = saveAction,
         )
         Spacer(Modifier.height(12.dp))
-        ReaderChapterActionsCard(bookTitle, colors, onShowContents, onShowHighlights)
+        ReaderChapterActionsCard(bookTitle, colors, onShowContents, onShowHighlights, onListen)
         Spacer(Modifier.height(24.dp))
         ReaderProgressCard(colors, progressControls)
     }
@@ -160,6 +163,7 @@ internal fun ReaderChapterActionsCard(
     colors: ReaderColors,
     onShowContents: () -> Unit,
     onShowHighlights: () -> Unit,
+    onListen: () -> Unit = {},
 ) {
     ReaderMenuCard(colors) {
         Column {
@@ -173,12 +177,16 @@ internal fun ReaderChapterActionsCard(
             ReaderChapterAction("Contents", colors, onShowContents)
             HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = colors.track)
             ReaderChapterAction("Highlights", colors, onShowHighlights)
+            HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = colors.track)
+            ReaderChapterAction("Listen", colors, onListen) {
+                Icon(Icons.Default.Headphones, contentDescription = null, tint = colors.accent)
+            }
         }
     }
 }
 
 @Composable
-private fun ReaderChapterAction(label: String, colors: ReaderColors, onClick: () -> Unit) {
+private fun ReaderChapterAction(label: String, colors: ReaderColors, onClick: () -> Unit, icon: (@Composable () -> Unit)? = null) {
     Row(
         modifier = Modifier.fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
@@ -187,6 +195,7 @@ private fun ReaderChapterAction(label: String, colors: ReaderColors, onClick: ()
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        icon?.invoke()
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = colors.text)
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = colors.muted)
     }
@@ -222,6 +231,7 @@ internal fun ReaderHeader(
     colors: ReaderColors,
     onBack: () -> Unit, onToggleSaved: () -> Unit, onBookActions: () -> Unit,
     onShowContents: () -> Unit, onShowSettings: () -> Unit, onShowHighlights: () -> Unit,
+    onListen: () -> Unit,
     showBookListTip: Boolean, onBookListTipDismissed: () -> Unit,
     progressControls: @Composable () -> Unit,
 ) {
@@ -245,6 +255,7 @@ internal fun ReaderHeader(
         onShowContents = onShowContents,
         onShowSettings = onShowSettings,
         onShowHighlights = onShowHighlights,
+        onListen = onListen,
         progressControls = progressControls,
         cover = { modifier ->
             BookCover(
@@ -279,6 +290,7 @@ internal fun ReaderHeader(
     onShowContents: () -> Unit,
     onShowSettings: () -> Unit,
     onShowHighlights: () -> Unit,
+    onListen: () -> Unit,
     progressControls: @Composable () -> Unit,
     cover: @Composable (Modifier) -> Unit,
     onBookActions: (() -> Unit)? = null,
@@ -286,7 +298,7 @@ internal fun ReaderHeader(
     saveAction: @Composable () -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ReaderControlCards(title, colors, onBack, onBookActions, onShowContents, onShowSettings, onShowHighlights, progressControls, saveAction)
+        ReaderControlCards(title, colors, onBack, onBookActions, onShowContents, onShowSettings, onShowHighlights, onListen, progressControls, saveAction)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
             cover(Modifier.size(width = 88.dp, height = 124.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

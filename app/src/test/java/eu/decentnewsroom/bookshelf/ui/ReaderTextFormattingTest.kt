@@ -1,6 +1,6 @@
 package eu.decentnewsroom.bookshelf.ui
 
-import eu.decentnewsroom.bookshelf.ui.reader.withReaderParagraphSpacing
+import eu.decentnewsroom.bookshelf.data.rendering.withReaderParagraphSpacing
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

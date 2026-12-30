@@ -17,9 +17,14 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import eu.decentnewsroom.bookshelf.AppGraph
 import eu.decentnewsroom.bookshelf.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 class AudiobookPlaybackService : MediaSessionService() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var player: ExoPlayer? = null
     private var session: MediaSession? = null
 
@@ -43,10 +48,8 @@ class AudiobookPlaybackService : MediaSessionService() {
             override fun setPlayWhenReady(playWhenReady: Boolean) {
                 if (playWhenReady) playback.resumePlayback() else playback.pause()
             }
-            override fun stop() {
-                playback.pause()
-                servicePlayer.stop()
-            }
+            override fun pause() = playback.pause()
+            override fun stop() = playback.stopPlayback()
             override fun seekToPrevious() = playback.previous()
             override fun seekToPreviousMediaItem() = playback.previous()
             override fun seekToNext() = playback.next()
@@ -60,7 +63,7 @@ class AudiobookPlaybackService : MediaSessionService() {
             .setCallback(TransportCallback())
             .build()
         player = servicePlayer
-        playback.attach(servicePlayer)
+        playback.attach(servicePlayer, serviceScope)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -70,6 +73,7 @@ class AudiobookPlaybackService : MediaSessionService() {
             AppGraph.audiobookPlayback.detach(it)
             it.release()
         }
+        serviceScope.cancel()
         session?.release()
         player = null
         session = null

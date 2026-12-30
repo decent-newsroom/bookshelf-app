@@ -18,8 +18,11 @@ import eu.decentnewsroom.bookshelf.data.reader.*
 import eu.decentnewsroom.bookshelf.data.reading.ReadingState
 import eu.decentnewsroom.bookshelf.ui.reading.*
 import eu.decentnewsroom.bookshelf.domain.*
+import eu.decentnewsroom.bookshelf.narration.NarrationChapter
+import eu.decentnewsroom.bookshelf.narration.NarrationControls
 import eu.decentnewsroom.bookshelf.ui.*
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
+import eu.decentnewsroom.bookshelf.ui.narration.ListenSheet
 import eu.decentnewsroom.bookshelf.ui.theme.readerColors
 import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 import kotlinx.coroutines.FlowPreview
@@ -34,6 +37,7 @@ import kotlin.time.Duration.Companion.milliseconds
 @Composable
 internal fun ReaderScreen(
     media: ReaderMedia,
+    narration: NarrationControls,
     detail: BookDetail, isSaved: Boolean, preferences: ReaderPreferences, progress: ReadingProgress,
     selectedTab: BookshelfTab, onBack: () -> Unit, onTabSelected: (BookshelfTab) -> Unit,
     onToggleSaved: () -> Unit,
@@ -86,6 +90,12 @@ internal fun ReaderScreen(
     val latestInlineReviewComposer by rememberUpdatedState(inlineReviewComposer)
     val navigation = remember(detail) { ReaderNavigation(detail) }
     val audioPlayback = rememberReaderAudioPlayback(detail.summary.coordinate, media)
+    // The system notification can resume narration while an inline clip is playing.
+    LaunchedEffect(audioPlayback, narration) {
+        narration.state.collect {
+            if (it.playWhenReady && audioPlayback.state?.wantsPlayback == true) audioPlayback.pause()
+        }
+    }
     val startPosition = readerStartPosition(progress, initialChapterIndex)
     val savedEntryIndex = if (initialChapterIndex == null) navigation.listItemForEntry(progress.readerEntryKey) else null
     val initialEntryOffset = if (savedEntryIndex != null) progress.readerEntryScrollOffsetPx.coerceAtLeast(0) else startPosition.scrollOffsetPx
@@ -299,8 +309,40 @@ internal fun ReaderScreen(
         }
     }
     pendingChapterLinkUrl?.let { url -> ChapterLinkPolicy.parse(url)?.let { link -> AlertDialog(onDismissRequest = { pendingChapterLinkUrl = null }, title = { Text("Open external link?") }, text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text("This chapter links outside Bookshelf."); Text(link.host, fontWeight = FontWeight.SemiBold) } }, confirmButton = { SecondaryButton({ pendingChapterLinkUrl = null; runCatching { uriHandler.openUri(link.url) } }) { Text("Open") } }, dismissButton = { SecondaryButton({ pendingChapterLinkUrl = null }) { Text("Cancel") } }) } ?: run { pendingChapterLinkUrl = null } }
+    val publication = ReaderPublicationId.Nostr(detail.summary.coordinate)
+    var showListen by rememberSaveable(detail.summary.coordinate) { mutableStateOf(false) }
+    if (showListen) {
+        val choices = remember(detail) {
+            val current = navigation.listenChapterAt(listState.firstVisibleItemIndex)
+            val visible = listState.layoutInfo.visibleItemsInfo.mapNotNull { navigation.chapterAt(it.index) }
+            (listOf(current) + visible).distinct().map { index ->
+                val chapter = index?.let(detail.chapters::getOrNull)
+                if (chapter?.available != true || chapter.id == null || chapter.renderedHtml.isNullOrBlank()) null
+                else NarrationChapter(
+                    publication = publication,
+                    bookTitle = detail.summary.title,
+                    chapterTitle = chapter.title,
+                    occurrence = chapter.occurrenceKey,
+                    revision = chapter.id,
+                    language = detail.summary.languages.firstOrNull(),
+                    html = chapter.renderedHtml,
+                    summary = detail.summary,
+                )
+            }
+        }
+        ListenSheet(
+            controls = narration,
+            chapters = choices,
+            onDismiss = { showListen = false },
+            beforeStart = {
+                showNavigationMenus = false
+                audioPlayback.pause()
+            },
+        )
+    }
     ReaderSurface(
-        identity = ReaderPublicationId.Nostr(detail.summary.coordinate),
+        identity = publication,
+        narration = narration,
         colors = colors,
         listState = listState,
         showNavigationMenus = showNavigationMenus,
@@ -320,6 +362,7 @@ internal fun ReaderScreen(
                 onShowContents = { showContents = true },
                 onShowSettings = { showSettings = true },
                 onShowHighlights = { showHighlights = true },
+                onListen = { showListen = true },
                 progressControls = progressControls,
                 modifier = it,
             )
@@ -337,6 +380,7 @@ internal fun ReaderScreen(
                     onShowContents = { showContents = true },
                     onShowSettings = { showSettings = true },
                     onShowHighlights = { showHighlights = true },
+                    onListen = { showListen = true },
                     showBookListTip = !showReaderMenusTip && OnboardingTip.ReaderMenus in seenTips && OnboardingTip.BookListMembership !in seenTips,
                     onBookListTipDismissed = { onTipSeen(OnboardingTip.BookListMembership) },
                     progressControls = progressControls,

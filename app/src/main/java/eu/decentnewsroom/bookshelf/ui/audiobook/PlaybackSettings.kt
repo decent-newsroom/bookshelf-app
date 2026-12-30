@@ -67,14 +67,7 @@ internal fun PlaybackSettingsControls(
     onAutoPlayChanged: (Boolean) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingHeader("Playback speed", "${speed}×")
-        Slider(
-            value = speed,
-            onValueChange = { onSpeedChanged((it * 4).roundToInt() / 4f) },
-            valueRange = 0.75f..2f,
-            steps = 4,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Playback speed" },
-        )
+        PlaybackSpeedControl(speed, onSpeedChanged)
         Row(
             Modifier.fillMaxWidth()
                 .toggleable(value = autoPlay, role = Role.Switch, onValueChange = onAutoPlayChanged)
@@ -86,4 +79,16 @@ internal fun PlaybackSettingsControls(
             Switch(checked = autoPlay, onCheckedChange = null)
         }
     }
+}
+
+@Composable
+internal fun PlaybackSpeedControl(speed: Float, onSpeedChanged: (Float) -> Unit) {
+    SettingHeader("Playback speed", "${speed}×")
+    Slider(
+        value = speed,
+        onValueChange = { onSpeedChanged((it * 4).roundToInt() / 4f) },
+        valueRange = 0.75f..2f,
+        steps = 4,
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Playback speed" },
+    )
 }

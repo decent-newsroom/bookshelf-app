@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Router
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -74,6 +75,8 @@ import eu.decentnewsroom.bookshelf.data.reader.ReaderPreferences
 import eu.decentnewsroom.bookshelf.data.reader.ReaderTheme
 import eu.decentnewsroom.bookshelf.playback.AudiobookPlayback
 import eu.decentnewsroom.bookshelf.ui.audiobook.PlaybackSettingsControls
+import eu.decentnewsroom.bookshelf.ui.narration.NarrationNotices
+import eu.decentnewsroom.bookshelf.ui.narration.NarrationSettings
 import eu.decentnewsroom.bookshelf.ui.reader.readerTextStyle
 import eu.decentnewsroom.bookshelf.ui.tutorials.TutorialCatalog
 import eu.decentnewsroom.bookshelf.ui.tutorials.TutorialDestination
@@ -129,7 +132,7 @@ data class SettingsActions(
     val retryLabelPublication: () -> Unit = {},
 )
 
-private enum class SettingsSection { Index, Reading, Playback, ReadingProgress, Tutorials, Account, Sources, Relays, Storage, About }
+private enum class SettingsSection { Index, Reading, Playback, Narration, ReadingProgress, Tutorials, Account, Sources, Relays, Storage, About }
 
 @Composable
 fun SettingsScreen(
@@ -176,6 +179,7 @@ fun SettingsScreen(
                         SettingsSection.Index -> SettingsIndex(state, account) { section = it }
                         SettingsSection.Reading -> ReadingSettings(state, actions)
                         SettingsSection.Playback -> PlaybackSettings(audiobookPlayback)
+                        SettingsSection.Narration -> NarrationSettings(audiobookPlayback.narration)
                         SettingsSection.ReadingProgress -> ReadingProgressSettings(
                             state, actions, account, onRetryReading,
                             onOpenTrackingTutorial = {
@@ -230,6 +234,7 @@ private fun SettingsIndex(state: SettingsUiState, account: AccountSettingsState,
         )
     }
     item { IndexRow(Icons.Filled.Headphones, "Playback", "Playback speed · Auto-play next chapter") { navigate(SettingsSection.Playback) } }
+    item { IndexRow(Icons.Outlined.RecordVoiceOver, "Narration", "Offline voice packs · Voice previews") { navigate(SettingsSection.Narration) } }
     item { IndexRow(Icons.Outlined.Book, "Reading progress & privacy", "Track progress · Reading lists · Sharing") { navigate(SettingsSection.ReadingProgress) } }
     item { IndexRow(Icons.Outlined.AccountCircle, "Account & Sync", account.profileName ?: if (account.pubkey == null) "Not connected" else account.pubkey.take(12) + "…") { navigate(SettingsSection.Account) } }
     item { IndexRow(Icons.Outlined.Search, "Discovery Sources", "${state.chapterSources.size} chapter relays") { navigate(SettingsSection.Sources) } }
@@ -686,6 +691,7 @@ private fun AboutSettings() = SettingsScaffold("About") {
         )
     }
     item { Text("Version ${BuildConfig.VERSION_NAME}") }
+    item { NarrationNotices() }
     item {
         Text(
             text = buildAnnotatedString {

@@ -63,6 +63,7 @@ import eu.decentnewsroom.bookshelf.data.rendering.ReaderInlineStyle
 import eu.decentnewsroom.bookshelf.data.rendering.ReaderStyledText
 import eu.decentnewsroom.bookshelf.data.rendering.parseLegacyChapterContent
 import eu.decentnewsroom.bookshelf.data.rendering.parseLegacyChapterMedia
+import eu.decentnewsroom.bookshelf.data.rendering.withReaderParagraphSpacing
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.ui.HighlightableChapterText
 import eu.decentnewsroom.bookshelf.ui.SelectableReaderText
@@ -486,8 +487,3 @@ private fun ReaderInlineStyle.composeStyle(): SpanStyle = when (this) {
 }
 
 private fun inlineImageId(offset: Int) = "chapter-image-$offset"
-
-internal fun String.withReaderParagraphSpacing(): String =
-    replace(ParagraphClosingTagRegex) { match -> "${match.value}<br>" }
-
-private val ParagraphClosingTagRegex = Regex("</p\\s*>", RegexOption.IGNORE_CASE)

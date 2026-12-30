@@ -1,0 +1,32 @@
+Bookshelf offline narration
+
+Sherpa-ONNX v1.13.8
+https://github.com/k2-fsa/sherpa-onnx/tree/v1.13.8
+Apache License 2.0, see Sherpa-ONNX-LICENSE.txt
+
+ONNX Runtime
+https://github.com/microsoft/onnxruntime/tree/v1.28.2
+MIT License, see ONNX-Runtime-LICENSE.txt
+
+Piper Phonemize
+https://github.com/csukuangfj/piper-phonemize/tree/f3ff95afc03640bc1399e113e83361192a2fafb4
+MIT License, see Piper-Phonemize-LICENSE.txt
+
+eSpeak NG
+https://github.com/csukuangfj/espeak-ng/tree/ed530aa113046142eb5115cf2fc9157854d0ffe1
+GNU General Public License, see eSpeak-NG-COPYING.txt
+
+Optional voice models are downloaded from the Sherpa-ONNX tts-models release.
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models
+
+Piper single-language voices
+See Piper-voices.txt for individual model cards and training data sources.
+
+Supertonic 3 by Supertone
+https://huggingface.co/Supertone/supertonic-3
+The weights use OpenRAIL-M, see Supertonic-3-LICENSE.txt and its use restrictions.
+The sample code license is included in the downloaded archive.
+
+Kokoro-82M by hexgrad
+https://huggingface.co/hexgrad/Kokoro-82M
+Apache License 2.0, included in the downloaded archive.

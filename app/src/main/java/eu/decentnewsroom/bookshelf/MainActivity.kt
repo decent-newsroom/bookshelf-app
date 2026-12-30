@@ -19,7 +19,7 @@ class MainActivity : ComponentActivity() {
         applyBookshelfEdgeToEdge(readerUi.preferences.readerPreferences.value.theme)
         when (intent.action) {
             Intent.ACTION_VIEW -> host.openBookLink(intent.dataString, initial = true)
-            AudiobookPlayback.OPEN_PLAYER_ACTION -> if (savedInstanceState == null) host.reopenActiveAudiobook()
+            AudiobookPlayback.OPEN_PLAYER_ACTION -> if (savedInstanceState == null) host.reopenPlayer()
         }
         setContent {
             BookshelfApp(host, readerUi, tabs)
@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         when (intent.action) {
             Intent.ACTION_VIEW -> host.openBookLink(intent.dataString)
-            AudiobookPlayback.OPEN_PLAYER_ACTION -> host.reopenActiveAudiobook()
+            AudiobookPlayback.OPEN_PLAYER_ACTION -> host.reopenPlayer()
         }
     }
 }

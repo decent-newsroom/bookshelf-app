@@ -85,6 +85,8 @@ android {
         }
     }
 
+    packaging.resources.merges += setOf("META-INF/LICENSE.txt", "META-INF/NOTICE.txt")
+
     buildFeatures {
         buildConfig = true
         compose = true
@@ -128,6 +130,8 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.asciidoc.parser)
     implementation(libs.asciidoc.html.renderer)
+    implementation(libs.commons.compress)
+    implementation("com.k2fsa:sherpa-onnx:${libs.versions.sherpaOnnx.get()}@aar")
     implementation(libs.jsoup)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)

@@ -8,6 +8,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import eu.decentnewsroom.bookshelf.data.reader.ReaderPublicationId
 import eu.decentnewsroom.bookshelf.ui.ReaderResources
 import eu.decentnewsroom.bookshelf.ui.account.AccountViewModel
 import eu.decentnewsroom.bookshelf.ui.account.LabelViewModel
@@ -78,6 +79,10 @@ internal fun AppGraph.tabFactory(appContext: Context): ViewModelProvider.Factory
         MyBooksViewModel(
             appContext, createSavedStateHandle(), epubRepository, epubReadingStore,
             offlineBookCache, mercuryBooks, nostrProfiles,
+            onEpubRemoved = { id ->
+                val narration = audiobookPlayback.narration
+                if (narration.state.value.publication == ReaderPublicationId.LocalEpub(id)) narration.stop()
+            },
         )
     }
     initializer {

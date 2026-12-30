@@ -2,6 +2,11 @@ package eu.decentnewsroom.bookshelf.data.rendering
 
 import java.util.UUID
 
+internal fun String.withReaderParagraphSpacing(): String =
+    replace(ParagraphClosingTagRegex) { match -> "${match.value}<br>" }
+
+private val ParagraphClosingTagRegex = Regex("</p\\s*>", RegexOption.IGNORE_CASE)
+
 /** Compatibility projection for old chapter fragments and highlight coordinates. */
 internal interface LegacyChapterAnnotations {
     fun html(fragment: String): ReaderChapterText

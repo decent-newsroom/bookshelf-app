@@ -20,6 +20,7 @@ import eu.decentnewsroom.bookshelf.data.audiobook.audioCacheKey
 import eu.decentnewsroom.bookshelf.data.audiobook.audioPlaylistRevision
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.domain.BookDetail
+import eu.decentnewsroom.bookshelf.narration.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,10 +49,13 @@ data class AudiobookPlaybackState(
 
 /** Process-wide state and controls for the single player owned by [AudiobookPlaybackService]. */
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
-class AudiobookPlayback(
+class AudiobookPlayback internal constructor(
     context: Context,
     private val connectivity: ValidatedInternetConnectivity,
     private val audiobookDownloads: AudiobookDownloads,
+    private val narrationFiles: NarrationAudioStore,
+    private val packs: VoicePackControls,
+    private val engines: NarrationEngines,
 ) {
     private val appContext = context.applicationContext
     private val resume = AudiobookResumeStore(appContext)
@@ -75,7 +79,68 @@ class AudiobookPlayback(
     private var controller: MediaController? = null
     private var player: ExoPlayer? = null
     private var book: BookDetail? = null
-    private var pendingRequest: PlayRequest? = null
+    private var pendingRequest: PlaybackRequest? = null
+    private var narrator: NarrationCoordinator? = null
+    private val speech = MutableStateFlow(NarrationState(speed = state.value.speed))
+
+    internal val narration: NarrationControls = object : NarrationControls {
+        override val state = speech.asStateFlow()
+        override val voicePacks = packs
+        override suspend fun discoverVoices() = engines.discoverAndroid()
+
+        override fun start(chapter: NarrationChapter, engineName: String, voice: NarrationVoice) =
+            submit(NarrationStart(chapter, engineName, voice))
+
+        override fun preview(engineName: String, voice: NarrationVoice) =
+            submit(NarrationStart(null, engineName, voice))
+
+        override fun stopPreview() {
+            if (speech.value.isPreview) stopNarration()
+        }
+
+        private fun submit(request: NarrationStart) {
+            if (player != null && controller != null) {
+                narrate(request, playWhenReady = true)
+            } else {
+                stopNarration()
+                speech.value = request.initialState(mutableState.value.speed)
+                pendingRequest = ReadRequest(request)
+                connect()
+            }
+        }
+
+        override fun pause() {
+            if (narrating) this@AudiobookPlayback.pause()
+        }
+        override fun resume() {
+            if (narrating) resumePlayback()
+        }
+        override fun previous() { narrator?.previous() }
+        override fun next() { narrator?.next() }
+        override fun stop() = stopNarration()
+        override fun setSpeed(speed: Float) = this@AudiobookPlayback.setSpeed(speed)
+        override fun setSleepTimer(minutes: Int) { narrator?.setSleepTimer(minutes) }
+    }
+
+    private val narrating get() = narrator?.active == true || pendingRequest is ReadRequest
+
+    private fun narrate(request: NarrationStart, playWhenReady: Boolean) {
+        // Checkpoint the actual recording before surrendering its playlist to narration.
+        publish()
+        checkpoint()
+        book = null
+        blockedSelection = null
+        nextAfterOfflineQueue = null
+        error = null
+        mutableState.value = AudiobookPlaybackState(speed = state.value.speed, autoPlay = state.value.autoPlay)
+        checkNotNull(narrator).start(request, playWhenReady)
+    }
+
+    private fun stopNarration() {
+        if (pendingRequest is ReadRequest) pendingRequest = null
+        narrator?.stop() ?: run { speech.value = NarrationState(speed = state.value.speed) }
+    }
+
     private var ticker: Job? = null
     private var connectivityWatcher: Job? = null
     private var downloadWatcher: Job? = null
@@ -89,6 +154,12 @@ class AudiobookPlayback(
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             if (queueChanging) return
+            if (narrator?.active == true) {
+                narrator?.observe(player.currentMediaItem?.mediaId, player.isPlaying, player.playWhenReady,
+                    player.playbackState == Player.STATE_ENDED)
+                return
+            }
+            if (book == null) return
             if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && player.playbackState == Player.STATE_ENDED &&
                 player.playWhenReady && mutableState.value.autoPlay && nextAfterOfflineQueue != null
             ) {
@@ -104,6 +175,11 @@ class AudiobookPlayback(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            if (narrator?.active == true) {
+                narrator?.fail(NarrationError.Playback)
+                return
+            }
+            if (book == null) return
             this@AudiobookPlayback.error = if (connectivity.isOnline) {
                 "Could not play this chapter. Try again."
             } else OFFLINE_MESSAGE
@@ -134,18 +210,19 @@ class AudiobookPlayback(
             if (positionMs == null) it else it.copy(positionMs = positionMs.coerceAtLeast(0L))
         }
         val chapter = playableTracks(detail).firstOrNull { it.occurrenceKey == selection.chapterKey } ?: return
-        if (!canAccess(chapter) && book != null && book?.summary?.coordinate != detail.summary.coordinate) return
+        if (!canAccess(chapter) && (narrating || book != null && book?.summary?.coordinate != detail.summary.coordinate)) return
         val request = PlayRequest(detail, selection)
         if (player != null && controller != null) {
             setQueue(detail, selection, playImmediately = true)
         } else {
+            stopNarration()
             pendingRequest = request
             connect()
         }
     }
 
     internal fun recoverPlaylist(previous: BookDetail, recovered: BookDetail) {
-        pendingRequest?.takeIf { it.detail == previous }?.let {
+        (pendingRequest as? PlayRequest)?.takeIf { it.detail == previous }?.let {
             pendingRequest = it.copy(detail = recovered)
         }
         if (book != previous) return
@@ -168,7 +245,16 @@ class AudiobookPlayback(
     }
 
     fun pause() {
+        if (narrating) {
+            speech.value = speech.value.copy(phase = NarrationPhase.Paused, playWhenReady = false)
+        }
         player?.pause()
+    }
+
+    internal fun stopPlayback() {
+        if (narrating) return stopNarration()
+        pause()
+        player?.stop()
     }
 
     fun seekTo(positionMs: Long) {
@@ -180,9 +266,13 @@ class AudiobookPlayback(
 
     fun skipBy(deltaMs: Long) = seekTo(mutableState.value.positionMs + deltaMs)
 
-    fun previous() = moveChapter(-1)
+    fun previous() {
+        if (narrating) narrator?.previous() else moveChapter(-1)
+    }
 
-    fun next() = moveChapter(1)
+    fun next() {
+        if (narrating) narrator?.next() else moveChapter(1)
+    }
 
     fun setSpeed(speed: Float) {
         if (!speed.isFinite()) return
@@ -190,6 +280,7 @@ class AudiobookPlayback(
         if (mutableState.value.speed == selected) return
         preferences.edit().putFloat(SPEED_KEY, selected).apply()
         mutableState.value = mutableState.value.copy(speed = selected)
+        speech.value = speech.value.copy(speed = selected)
         player?.setPlaybackSpeed(selected)
     }
 
@@ -197,12 +288,21 @@ class AudiobookPlayback(
         if (mutableState.value.autoPlay == enabled) return
         preferences.edit().putBoolean(AUTO_PLAY_KEY, enabled).apply()
         mutableState.value = mutableState.value.copy(autoPlay = enabled)
-        player?.setPauseAtEndOfMediaItems(!enabled)
+        if (!narrating) player?.setPauseAtEndOfMediaItems(!enabled)
     }
 
     fun retry() = resumePlayback()
 
     internal fun resumePlayback() {
+        if (pendingRequest is ReadRequest) {
+            speech.value = speech.value.copy(phase = NarrationPhase.Initializing, playWhenReady = true)
+            return
+        }
+        if (narrator?.active == true) {
+            speech.value = speech.value.copy(playWhenReady = true)
+            player?.play()
+            return
+        }
         val detail = book ?: return
         val exo = player
         val current = mutableState.value
@@ -220,8 +320,10 @@ class AudiobookPlayback(
         }
     }
 
-    internal fun attach(servicePlayer: ExoPlayer) {
+    internal fun attach(servicePlayer: ExoPlayer, serviceScope: CoroutineScope) {
         player = servicePlayer
+        narrator = NarrationCoordinator(serviceScope, Media3NarrationOutput(servicePlayer, narrationFiles),
+            narrationFiles, engines::open, speech)
         servicePlayer.setPlaybackSpeed(mutableState.value.speed)
         servicePlayer.setPauseAtEndOfMediaItems(!mutableState.value.autoPlay)
         servicePlayer.addListener(listener)
@@ -229,7 +331,7 @@ class AudiobookPlayback(
         ticker = scope.launch {
             while (isActive) {
                 delay(500L)
-                if (servicePlayer.isPlaying) {
+                if (book != null && servicePlayer.isPlaying) {
                     publish()
                     if (SystemClock.elapsedRealtime() - lastCheckpointAt >= 5_000L) checkpoint()
                 }
@@ -258,6 +360,11 @@ class AudiobookPlayback(
         publish()
         checkpoint()
         servicePlayer.removeListener(listener)
+        if (narrating) stopNarration()
+        narrator = null
+        connection?.let { MediaController.releaseFuture(it) }
+        connection = null
+        controller = null
         ticker?.cancel()
         connectivityWatcher?.cancel()
         downloadWatcher?.cancel()
@@ -286,16 +393,28 @@ class AudiobookPlayback(
             controller = runCatching { future.get() }.getOrNull()
             val request = pendingRequest
             pendingRequest = null
-            if (controller != null && player != null && request != null) {
-                setQueue(request.detail, request.selection, playImmediately = true)
-            } else if (request != null) {
+            if (controller != null && player != null) {
+                when (request) {
+                    is PlayRequest -> setQueue(request.detail, request.selection, playImmediately = true)
+                    is ReadRequest -> narrate(request.start, speech.value.playWhenReady)
+                    null -> Unit
+                }
+            } else {
                 MediaController.releaseFuture(future)
                 controller = null
                 connection = null
-                book = request.detail
-                blockedSelection = request.selection
-                error = "Could not start the audiobook player. Try again."
-                publish()
+                when (request) {
+                    is PlayRequest -> {
+                        book = request.detail
+                        blockedSelection = request.selection
+                        error = "Could not start the audiobook player. Try again."
+                        publish()
+                    }
+                    is ReadRequest -> speech.value = speech.value.copy(
+                        phase = NarrationPhase.Failed, error = NarrationError.Playback, playWhenReady = false,
+                    )
+                    null -> Unit
+                }
             }
         }, { main.post(it) })
     }
@@ -310,6 +429,7 @@ class AudiobookPlayback(
             tracks.filter(audiobookDownloads::isDownloaded).mapTo(HashSet()) { it.occurrenceKey }
         }
         if (downloadedKeys != null && tracks[start].occurrenceKey !in downloadedKeys) {
+            if (narrating) return
             if (book == null || book?.summary?.coordinate == detail.summary.coordinate) {
                 publish()
                 checkpoint()
@@ -326,6 +446,8 @@ class AudiobookPlayback(
         checkpoint()
         queueChanging = true
         try {
+            stopNarration()
+            exo.setPauseAtEndOfMediaItems(!mutableState.value.autoPlay)
             book = detail
             error = null
             blockedSelection = null
@@ -443,7 +565,9 @@ class AudiobookPlayback(
             .build()
     }
 
-    private data class PlayRequest(val detail: BookDetail, val selection: AudiobookSelection)
+    private sealed interface PlaybackRequest
+    private data class PlayRequest(val detail: BookDetail, val selection: AudiobookSelection) : PlaybackRequest
+    private class ReadRequest(val start: NarrationStart) : PlaybackRequest
 
     companion object {
         const val OPEN_PLAYER_ACTION = "eu.decentnewsroom.bookshelf.OPEN_AUDIOBOOK_PLAYER"

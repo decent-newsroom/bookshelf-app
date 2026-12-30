@@ -5,6 +5,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReaderNavigationTest {
+    @Test fun listenResolvesTheVisibleOccurrenceAndSkipsOnlyHeadings() {
+        val navigation = ReaderNavigation(detail())
+        assertEquals(0, navigation.listenChapterAt(0))
+        assertEquals(0, navigation.listenChapterAt(1))
+        assertEquals(0, navigation.listenChapterAt(2))
+        assertEquals(1, navigation.listenChapterAt(3))
+        assertEquals(1, navigation.listenChapterAt(4))
+        assertEquals(1, navigation.listenChapterAt(5))
+    }
+
+    @Test fun listenDoesNotSubstituteAnotherChapterForAnUnresolvedTarget() {
+        val book = detail()
+        val (part, first, act, second) = book.outline
+        val missing = ReaderNavigation(book.copy(outline = listOf(part, first.copy(chapterIndex = null), act, second)))
+        assertNull(missing.listenChapterAt(1))
+        assertNull(missing.listenChapterAt(2))
+        val emptyDivision = ReaderNavigation(book.copy(outline = listOf(part, act, first)))
+        assertNull(emptyDivision.listenChapterAt(2))
+    }
+
     @Test fun firstOpenShowsLeadingDivisionWhileExplicitTargetSkipsToChapter() {
         val navigation = ReaderNavigation(detail())
         val initial = eu.decentnewsroom.bookshelf.data.reader.ReadingProgress.initial("book", 2)

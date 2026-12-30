@@ -16,7 +16,8 @@ Bookshelf is a single-module Kotlin and Jetpack Compose Android app. `AppGraph` 
 | `data/epub` | Device-local EPUB import, package indexing, document normalization, local assets, derivatives and private reading state |
 | `data/reader` | Reader preferences and device-local resume/presentation |
 | `data/audiobook` | Download catalog, audio cache, and audiobook network policy |
-| `playback` | Android media session, audiobook queue, and device-local listening bookmarks |
+| `playback` | Shared Android media session, local passage sources, audiobook queue and device-local listening bookmarks |
+| `narration` | Text projection, sentence segmentation, voice discovery, verified pack installation, on-device synthesis and passage scheduling |
 | `data/reading` | Guest/account tracking, finished history, privacy, reading-event delivery |
 | `data/ratings` | Rating normalization, aggregates/cache, review delivery |
 | `data/nostr` | External signer, verified relay transport, directory/profile synchronization |
@@ -200,7 +201,7 @@ The reader places native audio controls at rendered AsciiDoc audio blocks and ke
 
 The reader renders AsciiDoc image blocks as figures with selectable captions below them and renders inline image macros within their text lines. Chapter images load through a dedicated Coil loader that shares the public HTTPS network checks used for audio. Cached chapter HTML can supply images and captions. See [ADR 0075](decisions/0075-chapter-images-and-captions.md).
 
-Parsing currently runs inside `HtmlChapterContent` in Compose. `parseChapterContent` uses Jsoup for selected structural markup. Ordinary fragments and surrounding text pass through `parseChapterMedia` and a Compose `AnnotatedString.fromHtml` callback. Native blocks preserve quote attribution, verse and verbatim whitespace, scene breaks, table headers and spans, admonition labels, and code callout numbers. Nested media uses the chapter's existing controls. The renderer normalizes source forms where `asciidoc-kmp` loses block structure. A versioned HTML cache key allows those fragments to regenerate from saved AsciiDoc on offline opens. See [ADR 0076](decisions/0076-structured-chapter-blocks.md).
+The text reader and narration share `parseLegacyChapterContent`, which uses Jsoup for selected structural markup. Ordinary fragments and surrounding text pass through `parseLegacyChapterMedia` with a Compose `AnnotatedString.fromHtml` callback for display or compact Android HTML for narration. Native blocks preserve quote attribution, verse and verbatim whitespace, scene breaks, table headers and spans, admonition labels, and code callout numbers. Nested media uses the chapter's existing controls. The renderer normalizes source forms where `asciidoc-kmp` loses block structure. A versioned HTML cache key allows those fragments to regenerate from saved AsciiDoc on offline opens. See [ADR 0076](decisions/0076-structured-chapter-blocks.md).
 
 The renderer removes leaked attribute-unset entries from parsed prose and keeps examples in verbatim blocks. Saved chapter fragments can regenerate locally from their source. See [ADR 0077](decisions/0077-hide-attribute-unset-entries.md).
 
@@ -234,9 +235,23 @@ One Media3 service owns playback, audio focus, and Android media controls. Brows
 
 **Auto-play next chapter** is a device-wide preference that defaults to on. The playback coordinator applies it to the service player so it also governs background listening. When off, Media3 pauses at each chapter boundary and Play resumes into the next chapter. If the contiguous offline queue runs out before the publication does, Play checks whether the next chapter is now accessible. Only the end of the publication's playable sequence can trigger the existing completion rules. See [ADR 0067](decisions/0067-audiobook-autoplay-and-tutorial.md).
 
-The audiobook header opens a Playback settings sheet. The sheet and **Settings > Playback** share the same controls and playback coordinator. Playback speed defaults to 1× and is stored alongside auto-play. Both preferences apply to the active media session and are restored when the service attaches. See [ADR 0068](decisions/0068-shared-playback-settings.md).
+The audiobook header opens a Playback settings sheet. The sheet and **Settings > Playback** share the same controls and playback coordinator. Playback speed defaults to 1× and is stored alongside auto-play. Both preferences apply to the audiobook queue and are restored when the service attaches. See [ADR 0068](decisions/0068-shared-playback-settings.md).
 
 Explicit **Download audiobook** queues progressive audio on any validated connection. The download service persists its queue and stores a separate, ordered playlist for reopening from **Audiobooks**. This tab opens complete or partial offline copies directly and shows download activity for titles still awaiting a playable chapter. The writer downloads one recording at a time and enforces a 2 GiB audio budget. Complete recordings are keyed by chapter event revision and normalized URL so shared recordings reuse bytes. Updates retain the current offline edition until the replacement finishes. A failed transfer can be retried, and canceling keeps completed tracks. Streaming and download requests use public HTTPS with validated connectivity and guarded redirects. See ADRs [0064](decisions/0064-audiobook-playback-and-downloads.md) and [0065](decisions/0065-audiobooks-navigation.md).
+
+## Chapter Narration
+
+The **Listen** sheet accepts loaded, rendered Nostr chapters and native EPUB sections. It shares a picker with **Settings → Narration**. A preview uses a fixed local sample in the selected language. Only Listen passes a snapshot of the selected section to the chosen provider. The Android option explicitly discovers the default package and lists voices reporting offline support. Bookshelf cannot independently verify that claim.
+
+AppGraph owns the voice catalogue. Both pickers open on individual Piper downloads with 18 voices for 16 languages. The two optional multilingual packs extend coverage to 32 languages overall. `VoicePackStore` uses the public HTTPS client only for an explicit download. It stages, verifies and atomically installs bounded archives in private storage. It rechecks file hashes on acquisition and prevents removal during use. `NarrationEngines` serializes access to native inference across playback sessions. Piper, Supertonic 3 and Kokoro run through Sherpa-ONNX on the CPU. Model failures never switch the reader to Android TTS. See [ADR 0113](decisions/0113-offline-neural-voices.md).
+
+Piper and Kokoro share a pinned pronunciation directory. The store verifies that the expanded archive contains the exact expected eSpeak data before moving or discarding a duplicate. Acquisition rechecks the combined files, and removal preserves the shared directory until the last dependent pack is gone. Existing Kokoro installations migrate offline. See [ADR 0114](decisions/0114-individual-piper-voices.md).
+
+`NarrationTextExtractor` reads the existing structured HTML projection or `ReaderChapterDocument`. `NarrationSegmenter` preserves block identity and UTF-16 source ranges and respects the voice input limit. `AndroidTtsEngine` implements `NarrationEngine` using asynchronous file synthesis. AppGraph creates the engine factory and temporary storage. The existing playback service supplies the lifetime of `NarrationCoordinator`. The reader observes its state through the existing playback owner.
+
+The service player receives a rolling window with one passage ahead. The loader for each entry waits for its own published file, so a gap does not end the chapter or override Pause. Narration uses a dedicated local source with opaque media IDs. Published audiobook URLs still use the guarded network and download factory. A 64 MiB budget covers published WAVs under `cacheDir/narration`. Staging files are private, and retired files are removed after Media3 closes its last handle. Startup reclaims abandoned sessions.
+
+Explicit playback replaces the active source. Inline audio and the main player pause one another. Narration shares speed and uses an optional session-only timer. It ends at the chapter boundary regardless of audiobook auto-play. Removing an imported EPUB also stops its narration. Navigation, lock screen controls and the mini-player can leave narration running. Narration has no progress writes, finish actions, publication events or persistent voice choices. See [ADR 0112](decisions/0112-narration-foundation.md).
 
 ## Incoming Nostr Book Links
 
@@ -252,7 +267,7 @@ Settings adapts the existing stores and delivery queues. `AccountViewModel` hand
 
 Paper/Sepia/Night apply app-wide, including Material colors and edge-to-edge system-bar contrast before the first frame/after changes. Reader and preview share font/paragraph mapping; existing preferences default to Serif/Left.
 
-The reader header and tap-to-show menu share the same cards. Navigation keeps Back on the leading side, with Aa and Save/Remove plus the book actions menu on the trailing side. The next card puts Contents above Highlights, followed by progress and tracking with a larger gap and stacked full-width actions. The overlay's scrolling column is capped at the smaller of 75% of viewport and space above bottom navigation. Track/Reset/Stop/Sync retain state, feedback, and at least 48 dp targets. The audiobook player shares navigation and card styling and offers chapter selection in its inline Chapters list. See [menu record](plans/reader-menu-layout.md) and ADRs [0050](decisions/0050-unified-reader-progress-controls.md), [0056](decisions/0056-tutorial-paging-and-shared-navigation.md).
+The reader header and tap-to-show menu share the same cards. Navigation keeps Back on the leading side, with Aa and Save/Remove plus the book actions menu on the trailing side. The next card groups Contents, Highlights and Listen, followed by progress and tracking with a larger gap and stacked full-width actions. The overlay's scrolling column is capped at the smaller of 75% of viewport and space above bottom navigation. Track/Reset/Stop/Sync retain state, feedback, and at least 48 dp targets. The audiobook player shares navigation and card styling and offers chapter selection in its inline Chapters list. See [menu record](plans/reader-menu-layout.md) and ADRs [0050](decisions/0050-unified-reader-progress-controls.md), [0056](decisions/0056-tutorial-paging-and-shared-navigation.md).
 
 Opening the tap-to-show menu dims the reader, stops any active scroll, and disables user scrolling on the book. The menu controls remain interactive and can scroll independently. Tapping the dimmed area dismisses the menu at the current reading position. Explicit chapter jumps still use the same reader list state.
 
@@ -278,9 +293,11 @@ Contextual tips use stable app-private `OnboardingTipStore` flags initialized sy
 | `filesDir/bookshelf/review-outbox-v1.json` | Durable signed review delivery |
 | Highlight store/outbox | Durable private highlights and signed delivery |
 | `filesDir/bookshelf/reader-cache-v1` | Disposable bounded saved-book snapshots |
+| `cacheDir/narration` | Temporary session audio with startup cleanup |
+| `noBackupFilesDir/narration-packs` | Verified offline voices, removable in Settings or Listen, independent of cache clearing |
 | `filesDir/bookshelf/audiobook-downloads-v1` and Media3 download index | Disposable offline playlists, audio recordings, and transfer state |
 | Audiobook progress `SharedPreferences` | Device-local listening bookmarks |
-| `bookshelf_audiobook_preferences` | Device-wide audiobook playback speed and auto-play |
+| `bookshelf_audiobook_preferences` | Shared playback speed and audiobook auto-play |
 | `cacheDir/chapter-html` | Disposable rendered fragments |
 | `cacheDir/shelf-metadata/v1.json` | Disposable curated summaries, 24-hour freshness |
 | `cacheDir/book-ratings/v1/events.json` | Disposable verified rating revisions |

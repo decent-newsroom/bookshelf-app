@@ -5,6 +5,11 @@ import eu.decentnewsroom.bookshelf.data.epub.EpubReadingStore
 import eu.decentnewsroom.bookshelf.data.epub.EpubRepository
 import eu.decentnewsroom.bookshelf.data.audiobook.AudiobookDownloads
 import eu.decentnewsroom.bookshelf.playback.AudiobookPlayback
+import eu.decentnewsroom.bookshelf.narration.AndroidTtsEngine
+import eu.decentnewsroom.bookshelf.narration.NarrationAudioStore
+import eu.decentnewsroom.bookshelf.narration.NarrationEngines
+import eu.decentnewsroom.bookshelf.narration.VoicePackStore
+import eu.decentnewsroom.bookshelf.narration.neuralVoicePacks
 
 import android.content.Context
 import android.util.Log
@@ -229,7 +234,16 @@ object AppGraph {
             audiobookDownloadsStore = AudiobookDownloads(appContext) { connectivity.isOnline }
         }
         if (audiobookPlaybackStore == null) {
-            audiobookPlaybackStore = AudiobookPlayback(appContext, connectivity, audiobookDownloads)
+            val audio = NarrationAudioStore(appContext.cacheDir)
+            applicationScope.launch { audio.cleanAbandonedSessions() }
+            val packs = VoicePackStore(
+                File(appContext.noBackupFilesDir, "narration-packs"), applicationScope,
+                { connectivity.isOnline }, neuralVoicePacks,
+            )
+            val engines = NarrationEngines(packs::acquire, packs::release) { AndroidTtsEngine(appContext) }
+            audiobookPlaybackStore = AudiobookPlayback(
+                appContext, connectivity, audiobookDownloads, audio, packs, engines,
+            )
         }
         if (readerSettingsStore == null) {
             readerSettingsStore = ReaderSettingsStore(appContext)

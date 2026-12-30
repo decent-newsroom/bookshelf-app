@@ -137,3 +137,6 @@ Update supersession links when revising a decision. Proposed/deferred slices are
 | [ADR 0109: EPUB import tutorial](0109-epub-tutorial.md) | Accepted, copy and device review pending |
 | [ADR 0110 — Feature state and operation lifetimes](0110-feature-state-and-lifetimes.md) | Accepted, extended by 0111 |
 | [ADR 0111 — Route-scoped reading state and Settings operations](0111-route-scoped-reading-and-settings.md) | Accepted, owner verification pending |
+| [ADR 0112 — Chapter narration through the shared media session](0112-narration-foundation.md) | Accepted, extended by 0113 |
+| [ADR 0113 — Downloadable neural voices](0113-offline-neural-voices.md) | Accepted, extended by 0114 |
+| [ADR 0114 — Individual Piper downloads by default](0114-individual-piper-voices.md) | Accepted, owner verification and distribution review pending |

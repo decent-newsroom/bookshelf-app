@@ -58,6 +58,7 @@ internal fun ReaderRoute(
         key(publication) {
             LocalEpubReader(
                 bookId = publication,
+                narration = host.reader.audiobookPlayback.narration,
                 repository = resources.epubRepository,
                 cache = resources.epubCache,
                 store = resources.epubReadingStore,
@@ -121,6 +122,7 @@ internal fun ReaderRoute(
             val seenTips by resources.onboarding.seenTips.collectAsStateWithLifecycle()
             ReaderScreen(
                 media = resources.media,
+                narration = host.reader.audiobookPlayback.narration,
                 detail = selectedBook,
                 isSaved = isSaved,
                 preferences = preferences,

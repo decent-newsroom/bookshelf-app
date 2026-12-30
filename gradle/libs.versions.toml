@@ -3,6 +3,8 @@ activity = "1.13.0"
 asciidocKmp = "0.1.1"
 coil = "3.5.0"
 agp = "9.3.3"
+commonsCompress = "1.28.0"
+sherpaOnnx = "1.13.8"
 composeBom = "2026.08.00"
 desugar = "2.1.5"
 jsoup = "1.24.1"
@@ -24,6 +26,7 @@ androidx-compose-material-icons-extended = { group = "androidx.compose.material"
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
+commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }

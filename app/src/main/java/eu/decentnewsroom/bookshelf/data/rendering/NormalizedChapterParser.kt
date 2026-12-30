@@ -20,6 +20,7 @@ private data class Chunk(
     val key: String,
     val part: ReaderChapterPart,
     val anchors: Map<String, Int> = emptyMap(),
+    val inTable: Boolean = false,
 ) {
     fun shiftedAnchors(offset: Int) = anchors.mapValues { (_, value) -> value + offset }
     fun withElementAnchors(element: Element): Chunk = copy(
@@ -51,7 +52,7 @@ private class NormalizedChapterParser(
             }
             if (chunk.part.isAnchorOnly()) null else {
                 previous = chunk
-                ReaderChapterBlock(chunk.key, start, chunk.part).also { start += chunk.part.anchorText.length }
+                ReaderChapterBlock(chunk.key, start, chunk.part, chunk.inTable).also { start += chunk.part.anchorText.length }
             }
         }
         body.destinations().forEach { id ->
@@ -90,7 +91,7 @@ private class NormalizedChapterParser(
         val tag = element.normalName()
         val result = when {
             tag == "hr" -> listOf(Chunk(path, ReaderChapterPart.Divider))
-            tag == "table" -> table(element, path, context)
+            tag == "table" -> table(element, path, context).map { it.copy(inTable = true) }
             tag == "ol" || tag == "ul" -> listItems(element, path, context)
             tag == "figure" -> figure(element, path, context) ?: flow(element, path, context)
             tag == "pre" || (element.hasAttr("data-reader-verse") && element.children().none { it.isReaderBlock() }) -> {

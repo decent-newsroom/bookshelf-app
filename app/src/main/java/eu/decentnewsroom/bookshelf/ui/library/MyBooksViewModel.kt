@@ -37,6 +37,7 @@ internal class MyBooksViewModel(
     private val offlineBookCache: OfflineBookCache,
     private val repository: MercuryBookRepository,
     private val profiles: NostrProfileSource,
+    private val onEpubRemoved: (String) -> Unit,
 ) : ViewModel() {
     private val options = LibraryOptionsStore(context.applicationContext)
     private val state = MutableStateFlow(MyBooksUiState(options.read()))
@@ -82,5 +83,8 @@ internal class MyBooksViewModel(
 
     fun importLink(link: String) = epubs.importLink(link, epubRepository::importLink)
 
-    fun removeEpub(id: String) = epubs.remove { epubRepository.remove(id) }
+    fun removeEpub(id: String) = epubs.remove {
+        epubRepository.remove(id)
+        onEpubRemoved(id)
+    }
 }

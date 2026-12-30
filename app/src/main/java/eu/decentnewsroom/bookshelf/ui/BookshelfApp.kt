@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -29,6 +30,7 @@ import eu.decentnewsroom.bookshelf.data.reading.ReadingState
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.ui.account.AccountUiState
 import eu.decentnewsroom.bookshelf.ui.audiobook.AudiobookMiniPlayer
+import eu.decentnewsroom.bookshelf.ui.narration.NarrationMiniPlayer
 import eu.decentnewsroom.bookshelf.ui.books.BookOpeningScreen
 import eu.decentnewsroom.bookshelf.ui.components.BookshelfBottomBar
 import eu.decentnewsroom.bookshelf.ui.shell.BookshelfHost
@@ -124,13 +126,19 @@ internal fun BookshelfApp(host: BookshelfHost, resources: ReaderResources, tabs:
 
 @Composable
 private fun BottomBar(host: BookshelfHost, destination: Destination) {
+    val playback = host.reader.audiobookPlayback
     if (destination is Destination.Reader) {
         if (destination.publication is ReaderPublicationId.LocalEpub) return
-        val opened by host.reader.uiState.collectSelected { it.selectedBook != null }
-        if (opened) return
+        val isAudiobook by host.reader.uiState.collectSelected { it.selectedBook?.summary?.isAudiobook }
+        when (isAudiobook) {
+            true -> return NarrationMiniPlayer(playback.narration, host::reopenPlayer, Modifier.navigationBarsPadding())
+            false -> return // The text reader provides its own controls.
+            null -> Unit
+        }
     }
     Column {
-        AudiobookMiniPlayer(host.reader.audiobookPlayback, host::reopenActiveAudiobook)
+        AudiobookMiniPlayer(playback, host::reopenPlayer)
+        NarrationMiniPlayer(playback.narration, host::reopenPlayer)
         BookshelfBottomBar(selected = destination.tab, onSelected = host::selectTab)
     }
 }

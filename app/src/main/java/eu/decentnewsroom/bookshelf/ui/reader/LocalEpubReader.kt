@@ -27,11 +27,14 @@ import eu.decentnewsroom.bookshelf.data.reader.ReaderTheme
 import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterBlock
 import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterDocument
 import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterPart
+import eu.decentnewsroom.bookshelf.narration.NarrationChapter
+import eu.decentnewsroom.bookshelf.narration.NarrationControls
 import eu.decentnewsroom.bookshelf.ui.BookshelfTab
 import eu.decentnewsroom.bookshelf.ui.ChapterLinkPolicy
 import eu.decentnewsroom.bookshelf.ui.books.BookCoverContent
 import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
+import eu.decentnewsroom.bookshelf.ui.narration.ListenSheet
 import eu.decentnewsroom.bookshelf.ui.theme.readerColors
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -67,6 +70,7 @@ private data class EpubTextLayout(val offset: Int, val result: TextLayoutResult,
 @Composable
 internal fun LocalEpubReader(
     bookId: ReaderPublicationId.LocalEpub,
+    narration: NarrationControls,
     repository: EpubRepository,
     cache: EpubDerivativeCache,
     store: EpubReadingStore,
@@ -96,7 +100,7 @@ internal fun LocalEpubReader(
     val session = opened
     if (session != null) {
         EpubReaderContent(
-            session, preferences, selectedTab, onBack, onTabSelected,
+            session, narration, preferences, selectedTab, onBack, onTabSelected,
             onFontSize, onLineHeight, onTheme, onAlignment, onFont,
         )
     } else {
@@ -117,6 +121,7 @@ internal fun LocalEpubReader(
 @Composable
 private fun EpubReaderContent(
     opened: EpubReaderSession,
+    narration: NarrationControls,
     preferences: ReaderPreferences,
     selectedTab: BookshelfTab,
     onBack: () -> Unit,
@@ -190,7 +195,14 @@ private fun EpubReaderContent(
     val textLayouts = remember(opened, layoutSignature) { mutableStateMapOf<String, SnapshotStateMap<Int, EpubTextLayout>>() }
     val latestTextLayouts by rememberUpdatedState(textLayouts)
     val activeOccurrence by remember(visible) {
-        derivedStateOf { if (positioned) visible.value?.row?.occurrence ?: jump.target.occurrence else jump.target.occurrence }
+        derivedStateOf {
+            when {
+                !positioned -> jump.target.occurrence
+                // The header has no text row. Keep its Listen target loaded even after scrolling back from a link.
+                auxiliary == null && listState.firstVisibleItemIndex == 0 -> spine.first()
+                else -> visible.value?.row?.occurrence ?: jump.target.occurrence
+            }
+        }
     }
 
     LaunchedEffect(jump, retry) {
@@ -450,9 +462,38 @@ private fun EpubReaderContent(
         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.track)
         if (auxiliary != null || opened.canReturn) SecondaryButton(onClick = ::returnFromNote) { Text("Return to passage") }
     }
+    val publication = ReaderPublicationId.LocalEpub(bookId)
+    var showListen by rememberSaveable(bookId) { mutableStateOf(false) }
+    if (showListen) {
+        val occurrences = remember(opened) {
+            val visibleRows = listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
+                (item.key as? String)?.let(rowByKey::get)?.occurrence
+            }
+            (listOf(activeOccurrence) + visibleRows).distinctBy { it.key }
+        }
+        ListenSheet(
+            controls = narration,
+            chapters = occurrences.map { occurrence ->
+                val section = sections[occurrence.key] as? EpubSection.Ready
+                if (section == null) null else NarrationChapter(
+                    publication = publication,
+                    bookTitle = opened.book.title,
+                    chapterTitle = contentsByOccurrence[occurrence.key]?.firstOrNull()?.title
+                        ?: spineIndexes[occurrence.key]?.let { index -> "Section ${index + 1}" } ?: "Note",
+                    occurrence = occurrence.key,
+                    revision = bookId,
+                    language = opened.book.language.ifBlank { null },
+                    document = section.document,
+                )
+            },
+            onDismiss = { showListen = false },
+            beforeStart = { menus = false },
+        )
+    }
     Box(Modifier.fillMaxSize()) {
         ReaderSurface(
-            identity = ReaderPublicationId.LocalEpub(bookId),
+            identity = publication,
+            narration = narration,
             colors = colors,
             listState = listState,
             showNavigationMenus = menus,
@@ -464,7 +505,7 @@ private fun EpubReaderContent(
             menu = { modifier ->
                 ReaderControlsMenu(true, opened.book.title, colors, onBack, null, null,
                     { showContents = true }, { showSettings = true }, { showHighlights = true },
-                    progressControls, modifier)
+                    { showListen = true }, progressControls, modifier)
             },
         ) {
             if (auxiliary == null) item(key = EPUB_HEADER_KEY) {
@@ -481,6 +522,7 @@ private fun EpubReaderContent(
                     onShowContents = { showContents = true },
                     onShowSettings = { showSettings = true },
                     onShowHighlights = { showHighlights = true },
+                    onListen = { showListen = true },
                     progressControls = progressControls,
                     cover = { modifier ->
                         BookCoverContent(book.title, book.coverPath?.let(::File), modifier, colors.track, colors.accent)

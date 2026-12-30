@@ -19,6 +19,8 @@ internal data class ReaderChapterBlock(
     val key: String,
     val start: Int,
     val part: ReaderChapterPart,
+    // Large tables can be flattened into ordinary text blocks for incremental layout.
+    val inTable: Boolean = false,
 )
 
 /** Offsets are measured in the chapter's canonical UTF-16 projection. */
