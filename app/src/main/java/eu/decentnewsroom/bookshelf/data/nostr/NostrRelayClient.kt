@@ -91,10 +91,19 @@ class NostrRelayClient(
     }
 
     /** Recent public directories from the configured read routes, verified before use. */
-    suspend fun fetchCommunityDirectories(): List<NostrEvent> = fetchAll(
-        filter = Filter(kinds = listOf(BookKinds.DIRECTORY), limit = 100),
+    suspend fun fetchCommunityDirectories(since: Long? = null): List<NostrEvent> = fetchAll(
+        filter = communityDirectoryFilter(since),
         relaySet = readRelays(),
     ) { event -> NostrEventVerifier.verify(event, context = NostrEventContext(expectedKind = BookKinds.DIRECTORY))?.event }
+
+    suspend fun fetchCommunityShelf(pubkey: String, identifier: String): List<NostrEvent> {
+        require(identifier != BookshelfDirectoryRules.IDENTIFIER)
+        return fetchAll(communityShelfFilter(pubkey, identifier), readRelays()) { event ->
+            NostrEventVerifier.verify(event, context = NostrEventContext(
+                expectedKind = BookKinds.DIRECTORY, expectedPubkey = pubkey, expectedDTag = identifier,
+            ))?.event
+        }
+    }
 
     suspend fun fetchLatestDirectory(pubkey: String): NostrEvent? {
         ensureUserRelayList(pubkey)
@@ -736,6 +745,13 @@ class NostrRelayClient(
         fun safeReason(reason: String?) = reason.orEmpty().replace(Regex("\\s+"), " ").trim().take(MAX_REASON_LENGTH)
     }
 }
+
+internal fun communityShelfFilter(pubkey: String, identifier: String) =
+    Filter(kinds = listOf(BookKinds.DIRECTORY), authors = listOf(pubkey.lowercase()),
+        tags = mapOf("d" to listOf(identifier)), limit = 1)
+
+internal fun communityDirectoryFilter(since: Long?) =
+    Filter(kinds = listOf(BookKinds.DIRECTORY), since = since, limit = if (since == null) 100 else 20)
 
 internal fun profileFilter(pubkey: String) =
     Filter(kinds = listOf(BookKinds.PROFILE_METADATA), authors = listOf(pubkey.lowercase()), limit = 1)

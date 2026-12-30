@@ -9,9 +9,10 @@ class TutorialCatalogTest {
     @Test
     fun everyStepHasExactlyOneBundledExample() {
         val tutorials = TutorialCatalog.topics.map(TutorialCatalog::get)
-        assertEquals(9, tutorials.size)
+        assertEquals(10, tutorials.size)
+        assertEquals(TutorialDestination.MyBooks, TutorialTopic.ImportEpubs.destination)
         val steps = tutorials.flatMap { it.steps }
-        assertEquals(25, steps.size)
+        assertEquals(28, steps.size)
         tutorials.forEach { tutorial ->
             assertEquals(tutorial.steps.size, tutorial.steps.map { it.id }.distinct().size)
         }

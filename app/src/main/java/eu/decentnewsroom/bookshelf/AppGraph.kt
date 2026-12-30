@@ -198,8 +198,8 @@ object AppGraph {
     val discoverySettings: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettingsStore
         get() = checkNotNull(discoverySettingsStore)
 
-    val communityShelves: eu.decentnewsroom.bookshelf.data.discovery.CommunityShelfRepository
-        get() = eu.decentnewsroom.bookshelf.data.discovery.CommunityShelfRepository(checkNotNull(directoryRelayClientStore), mercuryBooks, { discoverySettings.settings.value.followRelayHints })
+    lateinit var communityShelves: eu.decentnewsroom.bookshelf.data.discovery.CommunityShelfRepository
+        private set
 
     val curatedShelves: CuratedShelfRepository
         get() = curatedShelfRepositoryStore ?: error("AppGraph.initialize(context) must be called before using curated shelves.")
@@ -334,6 +334,9 @@ object AppGraph {
         }
         if (curatedShelfRepositoryStore == null) {
             curatedShelfRepositoryStore = CuratedShelfRepository(mercuryBooks, checkNotNull(shelfMetadataCacheStore))
+            communityShelves = eu.decentnewsroom.bookshelf.data.discovery.CommunityShelfRepository(
+                directoryRelayClient, mercuryBooks, appContext.cacheDir,
+            ) { discoverySettings.settings.value.followRelayHints }
         }
         if (relaySyncStore == null || nostrProfileRepositoryStore == null) {
             val sessionStore = NostrSignerSessionStore(appContext)

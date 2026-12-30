@@ -48,7 +48,8 @@ fun CommunityShelfScreen(shelf: CommunityShelf, books: List<BookSummary>, loadin
             }
         }
         item { Text("By ${communityShelfAuthor(shelf)} · ${shelf.references.size} books") }
-        if (loading) item { LoadingInline("Loading books...") }
+        if (loading) item { LoadingInline("Checking for updates...") }
+        if (!loading && shelf.references.isEmpty()) item { Text("This bookshelf is empty.") }
         hintMessage?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
         if (!loading && missing > 0) item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

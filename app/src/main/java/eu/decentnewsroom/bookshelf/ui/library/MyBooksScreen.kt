@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -55,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +70,9 @@ import eu.decentnewsroom.bookshelf.data.epub.EpubReadingStore
 import eu.decentnewsroom.bookshelf.ui.books.LocalEpubBookCard
 import eu.decentnewsroom.bookshelf.data.reader.BookReadingPresentation
 import eu.decentnewsroom.bookshelf.AppGraph
+import eu.decentnewsroom.bookshelf.R
+import eu.decentnewsroom.bookshelf.ui.tutorials.TutorialScreen
+import eu.decentnewsroom.bookshelf.ui.tutorials.TutorialTopic
 import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.ui.books.BookActionRow
@@ -273,6 +278,7 @@ internal fun MyBooksScreen(
     val store = remember(context) { LibraryOptionsStore(context.applicationContext) }
     var options by remember(store) { mutableStateOf(store.read()) }
     var activeSheet by rememberSaveable { mutableStateOf<LibrarySheet?>(null) }
+    var showEpubTutorial by rememberSaveable { mutableStateOf(false) }
     var showAuthors by rememberSaveable { mutableStateOf(false) }
     var pendingRemoval by remember { mutableStateOf<ShelfRow?>(null) }
     var contentMatches by remember { mutableStateOf(emptySet<String>()) }
@@ -296,8 +302,18 @@ internal fun MyBooksScreen(
             listOf("Unlabeled" to visible.filter { it.labels.isEmpty() }).filter { it.second.isNotEmpty() }
     } else listOf("" to visible)
 
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val shelfState = rememberLazyListState()
+    if (showEpubTutorial) {
+        TutorialScreen(
+            topic = TutorialTopic.ImportEpubs,
+            onClose = { showEpubTutorial = false },
+            onAction = {
+                showEpubTutorial = false
+                activeSheet = null
+            },
+        )
+    } else Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state = shelfState, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Text(
                     "My Books",
@@ -380,6 +396,8 @@ internal fun MyBooksScreen(
     }
     if (activeSheet == LibrarySheet.EPUB_IMPORT) {
         EpubImportSheet(
+            showingTutorial = showEpubTutorial,
+            onOpenTutorial = { showEpubTutorial = true },
             link = epubLink,
             savedCoordinates = savedCoordinates,
             onSelectEdition = { book ->
@@ -500,6 +518,8 @@ internal fun MyBooksScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EpubImportSheet(
+    showingTutorial: Boolean,
+    onOpenTutorial: () -> Unit,
     link: String,
     savedCoordinates: Set<String>,
     onSelectEdition: (BookSummary) -> Unit,
@@ -510,6 +530,8 @@ private fun EpubImportSheet(
 ) {
     var searching by remember { mutableStateOf(false) }
     var editions by remember { mutableStateOf(emptyList<BookSummary>()) }
+    val editionListState = rememberLazyListState()
+    if (showingTutorial) return
     fun dismiss() {
         searching = false
         onDismiss()
@@ -534,6 +556,7 @@ private fun EpubImportSheet(
     ) {
         if (editions.isNotEmpty()) {
             LazyColumn(
+                state = editionListState,
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -546,6 +569,7 @@ private fun EpubImportSheet(
                         Text("Import EPUB for offline reading")
                     }
                 }
+                item { EpubTutorialButton(onOpenTutorial) }
                 item { Text("Nostr editions", style = MaterialTheme.typography.titleMedium) }
                 items(editions, key = { it.coordinate }) { book ->
                     NostrEditionButton(book, book.coordinate in savedCoordinates) { onSelectEdition(book) }
@@ -576,23 +600,10 @@ private fun EpubImportSheet(
                 SecondaryButton(onClick = ::dismiss, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
                 return@Column
             }
-            Text(
-                "Imported EPUBs are saved on this device for offline reading.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             SecondaryButton(onClick = onChooseFiles, modifier = Modifier.fillMaxWidth()) {
                 Text("Choose local files")
             }
-            OutlinedTextField(
-                value = link,
-                onValueChange = onLinkChange,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("EPUB link") },
-                supportingText = { Text("Paste a public HTTPS link to an EPUB, including a Blossom link.") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                singleLine = true,
-            )
+            EpubLinkField(link, onLinkChange)
             Button(
                 onClick = {
                     if (gutenbergIdFromUrl(link) == null) onImportLink() else searching = true
@@ -602,11 +613,33 @@ private fun EpubImportSheet(
             ) {
                 Text("Import from link")
             }
+            EpubTutorialButton(onOpenTutorial)
             SecondaryButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
                 Text("Cancel")
             }
         }
     }
+}
+
+@Composable
+private fun EpubTutorialButton(onClick: () -> Unit) {
+    SecondaryButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.tutorial_epub_help))
+    }
+}
+
+@Composable
+internal fun EpubLinkField(link: String, onLinkChange: (String) -> Unit, readOnly: Boolean = false) {
+    OutlinedTextField(
+        value = link,
+        onValueChange = onLinkChange,
+        readOnly = readOnly,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("EPUB link") },
+        supportingText = { Text("Public HTTPS download link") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        singleLine = true,
+    )
 }
 
 @Composable
@@ -617,6 +650,11 @@ private fun NostrEditionButton(book: BookSummary, saved: Boolean, onClick: () ->
         name = AppGraph.nostrProfiles.cachedProfile(book.pubkey)?.preferredName
     }
     val publisher = name?.let { "$it ($npub)" } ?: npub
+    NostrEditionCard(book, publisher, saved, onClick)
+}
+
+@Composable
+internal fun NostrEditionCard(book: BookSummary, publisher: String, saved: Boolean, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),

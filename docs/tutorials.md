@@ -1,6 +1,6 @@
 # Tutorials and authoring
 
-The Tutorials feature supplies an offline catalog and a reusable viewer. The eight lessons approved on 2026-10-09 and the new Listen to audiobooks lesson provide 25 steps. Readers can choose a short lesson for the task they need. Start reading is the suggested starting point. Account connection is optional.
+The offline catalog contains ten lessons with 28 steps. Start reading is the suggested starting point. Account connection is optional.
 
 ## Lesson copy
 
@@ -9,6 +9,7 @@ The Tutorials feature supplies an offline catalog and a reusable viewer. The eig
 | [Start reading](tutorials/getting-started.md) | Open a book, navigate chapters, and adjust reading comfort | 3 | `getting_started` |
 | [Search](tutorials/search.md) | Find books or chapter text and open a match | 3 | `search` |
 | [Save a book and return to it](tutorials/save-and-resume.md) | Keep a book and resume reading | 2 | `save_and_resume` |
+| [Import EPUBs](tutorials/import-epubs.md) | Import files or links and choose a Gutenberg edition | 3 | `import_epubs` |
 | [Read offline](tutorials/offline-reading.md) | Prepare and check stored chapters | 3 | `offline_reading` |
 | [Listen to audiobooks](tutorials/listen-to-audiobooks.md) | Start playback, choose chapter auto-play, and listen offline | 3 | `listen_to_audiobooks` |
 | [Keep the lines you love](tutorials/highlights.md) | Save, revisit, and optionally publish highlights | 3 | `highlights` |
@@ -35,6 +36,7 @@ Each topic supplies a localized final-page action and a typed `TutorialDestinati
 | Start reading | Start reading | Home, to choose a book |
 | Search | Search now | Search |
 | Save a book and return to it | Open My Books | My Books |
+| Import EPUBs | Open My Books | My Books |
 | Read offline | Check offline storage | Settings: Storage & Offline |
 | Listen to audiobooks | Open Audiobooks | Audiobooks, to find downloads |
 | Keep the lines you love | Start reading | Home, to choose a book |

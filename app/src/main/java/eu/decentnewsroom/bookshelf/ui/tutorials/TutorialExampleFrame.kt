@@ -90,6 +90,10 @@ private fun TutorialExampleContent(example: TutorialExample) {
         TutorialExample.ConnectSigner,
         TutorialExample.ReviewSharing -> SearchSettingsTutorialExample(example)
 
+        TutorialExample.LocalFiles,
+        TutorialExample.EpubLink,
+        TutorialExample.ChooseEdition -> EpubTutorialExample(example)
+
         TutorialExample.StartListening,
         TutorialExample.ChooseAutoPlay,
         TutorialExample.DownloadAudiobook -> AudiobookTutorialExample(example)

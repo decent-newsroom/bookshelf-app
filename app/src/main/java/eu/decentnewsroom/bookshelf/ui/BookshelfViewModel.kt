@@ -18,6 +18,8 @@ import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.data.bookshelf.BookshelfDirectoryRules
 import eu.decentnewsroom.bookshelf.data.connectivity.ValidatedInternetConnectivity
 import eu.decentnewsroom.bookshelf.data.discovery.CuratedShelf
+import eu.decentnewsroom.bookshelf.data.discovery.PREVIEW_SIZE
+import eu.decentnewsroom.bookshelf.data.discovery.orderedBooks
 import eu.decentnewsroom.bookshelf.data.discovery.NostrBookLinkParser
 import eu.decentnewsroom.bookshelf.data.discovery.BookRecommendationRepository
 import eu.decentnewsroom.bookshelf.data.discovery.BookRecommendationResult
@@ -75,6 +77,8 @@ import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.playback.AudiobookPlayback
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -134,8 +138,10 @@ class BookshelfViewModel(
     )
     val uiState: StateFlow<BookshelfUiState> = _uiState.asStateFlow()
     private var communityJob: Job? = null
+    private var communityLoadingOnline = false
     private var communityGeneration = 0L
     private var communityDetailJob: Job? = null
+    private var restoringOfflineShelf = false
     private var communityDetailGeneration = 0L
     private var searchJob: Job? = null
     private var searchGeneration = 0L
@@ -482,7 +488,8 @@ class BookshelfViewModel(
                         )
                     }
                 }
-                if (online) { refreshCommunityShelves(); retryCommunityShelf() }
+                if (online || _uiState.value.communityShelves.isEmpty()) refreshCommunityShelves()
+                if (online) retryCommunityShelf()
                 // Reload from disk after cancellation, or refresh stale/offline results on reconnect.
                 _uiState.value.bookDetails?.book?.let(::showRecommendations)
             }
@@ -600,14 +607,38 @@ class BookshelfViewModel(
 
     fun retryCommunityShelf() {
         val shelf = _uiState.value.openCommunityShelf ?: return
-        if (!discoverySettingsStore.settings.value.loadCommunityShelves || !connectivity.isOnline || communityDetailJob?.isActive == true) return
+        if (!discoverySettingsStore.settings.value.loadCommunityShelves) return
+        val online = connectivity.isOnline
+        if (communityDetailJob?.isActive == true) {
+            if (!online || !restoringOfflineShelf) return
+            communityDetailJob?.cancel()
+        }
+        restoringOfflineShelf = !online
         val generation = ++communityDetailGeneration
         communityDetailJob = viewModelScope.launch {
-            _uiState.update { it.copy(communityDetailLoading = true) }
+            _uiState.update { it.copy(communityDetailLoading = online) }
             try {
                 val withKnownBooks = shelf.copy(books = _uiState.value.communityDetailBooks)
-                communityShelfRepository.loadAll(withKnownBooks) { books ->
-                    _uiState.update { if (communityDetailGeneration == generation && it.openCommunityShelf?.id == shelf.id) it.copy(communityDetailBooks = books) else it }
+                communityShelfRepository.browse(withKnownBooks, online) { updated ->
+                    val preview = updated.copy(books = updated.orderedBooks(updated.books, PREVIEW_SIZE))
+                    withContext(Dispatchers.Main.immediate) {
+                        _uiState.update { state ->
+                            val open = state.openCommunityShelf
+                            if (communityDetailGeneration != generation || open?.id != shelf.id) state
+                            else state.copy(
+                                openCommunityShelf = preview.copy(authorName = open.authorName),
+                                communityDetailBooks = updated.books,
+                                communityShelves = state.communityShelves.mapNotNull { item ->
+                                    when {
+                                        item.id != shelf.id -> item
+                                        preview.references.isEmpty() -> null
+                                        preview.books.isEmpty() -> item
+                                        else -> preview.copy(authorName = item.authorName)
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
             } catch (failure: CancellationException) {
                 throw failure
@@ -2438,13 +2469,24 @@ class BookshelfViewModel(
     }
 
     private fun refreshCommunityShelves() {
-        if (!discoverySettingsStore.settings.value.loadCommunityShelves || !connectivity.isOnline || communityJob?.isActive == true) return
+        if (!discoverySettingsStore.settings.value.loadCommunityShelves) return
+        val online = connectivity.isOnline
+        if (communityJob?.isActive == true) {
+            if (!online || communityLoadingOnline) return
+            communityJob?.cancel()
+        }
+        communityLoadingOnline = online
         val generation = ++communityGeneration
         communityJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingCommunityShelves = true, communityShelfMessage = null) }
             try {
-                val shelves = communityShelfRepository.load()
-                _uiState.update { if (communityGeneration == generation) it.copy(communityShelves = shelves, isLoadingCommunityShelves = false, communityShelfMessage = if (shelves.isEmpty()) "No community bookshelves found on these relays." else null) else it }
+                val result = communityShelfRepository.load(online) { cached ->
+                    withContext(Dispatchers.Main.immediate) {
+                        _uiState.update { if (communityGeneration == generation) it.copy(communityShelves = cached) else it }
+                    }
+                }
+                val shelves = result.shelves
+                _uiState.update { if (communityGeneration == generation) it.copy(communityShelves = shelves, isLoadingCommunityShelves = false, communityShelfMessage = if (online && shelves.isEmpty()) "No community bookshelves found on these relays." else null) else it }
                 coroutineScope {
                     shelves.map { it.pubkey }.distinct().chunked(4).forEach { batch ->
                         batch.map { pubkey -> async {
@@ -2464,7 +2506,7 @@ class BookshelfViewModel(
                                 }
                             }
                             loadName(false)
-                            if (connectivity.isOnline) loadName(true)
+                            if (pubkey in result.refreshAuthors && connectivity.isOnline) loadName(true)
                         } }.awaitAll()
                     }
                 }

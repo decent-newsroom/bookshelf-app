@@ -10,7 +10,7 @@ val TutorialTopic.destination: TutorialDestination
     get() = when (this) {
         TutorialTopic.GettingStarted, TutorialTopic.Highlights, TutorialTopic.Reviews -> TutorialDestination.Home
         TutorialTopic.Search -> TutorialDestination.Search
-        TutorialTopic.SaveAndResume -> TutorialDestination.MyBooks
+        TutorialTopic.SaveAndResume, TutorialTopic.ImportEpubs -> TutorialDestination.MyBooks
         TutorialTopic.OfflineReading -> TutorialDestination.Storage
         TutorialTopic.ListenToAudiobooks -> TutorialDestination.Audiobooks
         TutorialTopic.TrackingProgress -> TutorialDestination.ReadingProgress
@@ -47,6 +47,11 @@ enum class TutorialTopic(
         id = "save_and_resume",
         titleRes = R.string.tutorial_topic_save_and_resume_title,
         summaryRes = R.string.tutorial_topic_save_and_resume_summary,
+    ),
+    ImportEpubs(
+        id = "import_epubs",
+        titleRes = R.string.tutorial_topic_import_epubs_title,
+        summaryRes = R.string.tutorial_topic_import_epubs_summary,
     ),
     OfflineReading(
         id = "offline_reading",
@@ -170,6 +175,29 @@ object TutorialCatalog {
                     titleRes = R.string.tutorial_save_and_resume_resume_reading_title,
                     bodyRes = R.string.tutorial_save_and_resume_resume_reading_body,
                     example = TutorialExample.ResumeReading,
+                ),
+            ),
+        ),
+        TutorialTopic.ImportEpubs to Tutorial(
+            topic = TutorialTopic.ImportEpubs,
+            steps = listOf(
+                TutorialStep(
+                    id = "local_files",
+                    titleRes = R.string.tutorial_import_epubs_local_files_title,
+                    bodyRes = R.string.tutorial_import_epubs_local_files_body,
+                    example = TutorialExample.LocalFiles,
+                ),
+                TutorialStep(
+                    id = "epub_link",
+                    titleRes = R.string.tutorial_import_epubs_epub_link_title,
+                    bodyRes = R.string.tutorial_import_epubs_epub_link_body,
+                    example = TutorialExample.EpubLink,
+                ),
+                TutorialStep(
+                    id = "choose_edition",
+                    titleRes = R.string.tutorial_import_epubs_choose_edition_title,
+                    bodyRes = R.string.tutorial_import_epubs_choose_edition_body,
+                    example = TutorialExample.ChooseEdition,
                 ),
             ),
         ),

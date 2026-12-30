@@ -84,4 +84,16 @@
     <string name="tutorial_connect_account_connect_signer_body">Ready to share a favourite passage or a review? Connect your Nostr identity with a compatible Android signer. Open Settings &gt; Account &amp; Sync, tap Connect account, and review the request in your signer.\n\nBrowsing, reading, and saving books work without an account, so you can connect whenever you feel ready.</string>
     <string name="tutorial_connect_account_review_sharing_title">Choose what you share</string>
     <string name="tutorial_connect_account_review_sharing_body">Connecting enables bookshelf sync and signed reviews. Saving books while connected can ask your signer to share your bookshelf publicly. Review those requests before approving them.\n\nReading lists and finished books have separate sharing choices in Settings &gt; Reading progress &amp; privacy. Check those choices before sharing your reading activity.</string>
+    <string name="tutorial_epub_help">How EPUB imports work</string>
+    <string name="tutorial_topic_import_epubs_title">Import EPUBs</string>
+    <string name="tutorial_topic_import_epubs_summary">Add files or links to My Books and choose between an EPUB and a Nostr edition.</string>
+    <string name="tutorial_import_epubs_local_files_title">Bring your own books</string>
+    <string name="tutorial_import_epubs_local_files_body">In My Books, tap the three dots at the bottom right and choose Import EPUB. Tap Choose local files and select one or more EPUBs. You can do this offline without an account.\n\nOpen an imported book from My Books. Bookshelf keeps a copy on this device, so removing it from My Books leaves your original file in place.</string>
+    <string name="tutorial_example_local_files">Choose local files above an imported EPUB in My Books.</string>
+    <string name="tutorial_import_epubs_epub_link_title">Use a download link</string>
+    <string name="tutorial_import_epubs_epub_link_body">Copy a public HTTPS link to the EPUB file. On Project Gutenberg, copy the link for an EPUB download on the book page. Blossom links work too.\n\nPaste it into EPUB link and tap Import from link. Bookshelf downloads the file for offline reading. For Project Gutenberg links, it first looks for Nostr editions of the same book.</string>
+    <string name="tutorial_example_epub_link">An EPUB download address in the EPUB link field above Import from link.</string>
+    <string name="tutorial_import_epubs_choose_edition_title">Choose an edition</string>
+    <string name="tutorial_import_epubs_choose_edition_body">Bookshelf uses the Gutenberg book number to find matching Nostr editions. If it finds any, compare the publishers and tap an edition to save and open it. An edition already in My Books opens directly.\n\nPrefer the file? Tap Import EPUB for offline reading, even while the search runs. If the search finds no matches or is unavailable, Bookshelf downloads the EPUB automatically.</string>
+    <string name="tutorial_example_choose_edition">Import EPUB for offline reading and a Nostr edition with its publisher and Save and open action.</string>
 </resources>

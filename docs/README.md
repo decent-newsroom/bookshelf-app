@@ -27,7 +27,7 @@ These records summarize implemented slices; they do not establish that builds or
 | [Reading lists and finished history](plans/reading-lists-and-finished-history.md) | Implemented; deferred extensions listed |
 | [My Books filters and labels](plans/my-books-filters-and-labels.md) | Implemented; owner build/device verification pending |
 | [Full-text search and recommendations](plans/full-text-search-and-recommendations.md) | Implemented, including persistent recommendation cache |
-| [Tutorial component illustrations](plans/tutorial-component-illustrations.md) | Implemented for all 22 steps; owner build/device verification pending |
+| [Tutorial component illustrations](plans/tutorial-component-illustrations.md) | All 28 steps in the [current catalog](tutorials.md) have illustrations. Owner build/device verification pending |
 | [Native book narration](plans/native-book-narration.md) | Proposed feature; implementation and device validation pending |
 | [Narration foundation, Phase 1](plans/native-book-narration-phase-1.md) | Detailed proposed implementation plan; owner verification pending |
 | [Local EPUB publications and native reader](plans/epub-local-publications.md) | Native EPUB route implemented under [ADR 0101](decisions/0101-native-epub-reader.md). Owner build and device verification pending |

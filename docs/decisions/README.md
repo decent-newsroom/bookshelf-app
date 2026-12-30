@@ -132,3 +132,6 @@ Update supersession links when revising a decision. Proposed/deferred slices are
 
 | [ADR 0105: External EPUB links and Gutenberg discovery](0105-external-epub-links.md) | Accepted; owner verification pending; extends 0102 |
 | [ADR 0106: Gutenberg source lookup](0106-gutenberg-source-lookup.md) | Accepted; owner verification pending; refines 0105 |
+| [ADR 0107: Cache public community shelf previews](0107-community-shelf-cache.md) | Accepted, owner verification pending |
+| [ADR 0108: Revalidate opened community shelves](0108-community-shelf-detail.md) | Accepted, owner verification pending |
+| [ADR 0109: EPUB import tutorial](0109-epub-tutorial.md) | Accepted, copy and device review pending |

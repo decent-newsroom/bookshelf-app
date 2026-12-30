@@ -9,6 +9,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [v0.3.0]
 
+- Open the Import EPUBs tutorial from Settings, the EPUB import form or the Gutenberg edition chooser.
+- “View all” shows previously loaded community books immediately and checks the selected shelf for changes in the background.
+- Community bookshelves now open from cache, including offline. Home checks for recent changes with a smaller relay request and refreshes the full list weekly.
 - Choose a publisher’s Nostr edition or import the original Gutenberg EPUB for offline reading, even when only one edition matches.
 - Save matched Nostr books to My Books when importing Gutenberg links.
 - Import EPUBs from public HTTPS links and open an unambiguous matching Nostr publication for recognized Project Gutenberg links.

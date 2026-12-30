@@ -8,13 +8,21 @@ import eu.decentnewsroom.bookshelf.domain.NostrEvent
 import eu.decentnewsroom.bookshelf.domain.BookReference
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.File
 
-/** Session-only discovery; directories never change the user's own collection. */
+/** Public discovery never changes the user's own collection. */
 class CommunityShelfRepository(
     private val relay: NostrRelayClient,
     private val books: MercuryBookRepository,
+    cacheDir: File,
     private val followRelayHints: () -> Boolean = { true },
 ) {
+    private val cache = CommunityShelfCache(cacheDir)
+
     private suspend fun configuredEventBooks(references: List<BookReference>): List<BookSummary> {
         val ids = references.filter { it.coordinate == null }.mapNotNull { it.eventId }
         if (ids.isEmpty()) return emptyList()
@@ -49,36 +57,99 @@ class CommunityShelfRepository(
         return events.mapNotNull(books::mapIndexEvent).firstOrNull { matchesReference(reference, it) }
             ?.copy(discoveryRelayHint = hint)
     }
-    suspend fun load(): List<CommunityShelf> {
-        val events = latestCommunityDirectories(relay.fetchCommunityDirectories())
-        val result = mutableListOf<CommunityShelf>()
-        for (event in events.filter { BookshelfDirectoryRules.extractBookReferences(it.tags).isNotEmpty() }.take(8)) {
-            val allReferences = BookshelfDirectoryRules.extractBookReferences(event.tags)
-            val references = allReferences.take(24)
-            if (references.isEmpty()) continue
-            val resolved = try {
-                val api = try { books.getBooksForReferences(references) } catch (failure: CancellationException) { throw failure } catch (_: Exception) { emptyList() }
-                val validApi = api.filter { book -> references.any { matchesReference(it, book) } }
-                val missing = references.filter { ref -> validApi.none { matchesReference(ref, it) } }
-                val fallback = if (missing.isEmpty()) emptyList() else try {
-                    books.getMyBooksForReferences(missing.take(8))
-                } catch (failure: CancellationException) { throw failure } catch (_: Exception) { emptyList() }
-                val known = validApi + fallback + configuredEventBooks(missing)
-                val hinted = hintedBooks(missing.filter { ref -> known.none { matchesReference(ref, it) } }.take(8))
-                known + hinted
-            } catch (failure: CancellationException) { throw failure } catch (_: Exception) { continue }
-            val ordered = references.mapNotNull { ref -> resolved.firstOrNull { matchesReference(ref, it) } }.distinctBy { it.coordinate }
-            if (ordered.isEmpty()) continue
-            val identifier = event.tags.first { it.firstOrNull() == "d" }[1]
-            val title = event.tags.firstOrNull { it.firstOrNull() == "title" }?.getOrNull(1)
-                ?.trim()?.takeIf { it.isNotEmpty() } ?: identifier.replace('-', ' ').replace('_', ' ').ifBlank { "Untitled bookshelf" }
-            result += CommunityShelf("community:${event.pubkey}:$identifier", title, event.pubkey, ordered,
-                allReferences.size > references.size, allReferences)
+
+    internal suspend fun load(
+        online: Boolean,
+        onCached: suspend (List<CommunityShelf>) -> Unit,
+    ): CommunityLoad = withContext(Dispatchers.IO) {
+        // NIP-65 routes can arrive after Home starts. Scope public previews to stable bootstrap settings.
+        val routes = relay.configuredRelayUrls.sorted()
+        val hints = followRelayHints()
+        val cached = cache.read()?.takeIf { it.routes == routes && it.followHints == hints }
+        val previous = cached?.shelves().orEmpty()
+        if (!online) return@withContext CommunityLoad(previous, emptySet())
+        if (previous.isNotEmpty()) onCached(previous)
+
+        val now = System.currentTimeMillis() / 1000
+        val since = cached?.since(now)
+        val incoming = relay.fetchCommunityDirectories(since)
+        val updates = latestCommunityDirectories(incoming)
+        val retryMissing = since != null && cached?.previews?.values?.any { it.isEmpty() } == true
+        if (updates.isEmpty() && !retryMissing) return@withContext CommunityLoad(previous, emptySet())
+
+        val snapshot = refreshCommunitySnapshot(cached, routes, hints, now, updates, ::resolvePreview)
+        currentCoroutineContext().ensureActive()
+        if (snapshot.shelves().isEmpty() && snapshot.previews.isNotEmpty()) {
+            return@withContext CommunityLoad(previous, emptySet())
         }
-        return result
+        val shelves = if (routes == relay.configuredRelayUrls.sorted() && hints == followRelayHints()) {
+            cache.saveHome(snapshot).shelves()
+        } else snapshot.shelves()
+        val knownAuthors = if (since == null) emptySet() else previous.map { it.pubkey }.toSet()
+        CommunityLoad(shelves, shelves.map { it.pubkey }.toSet() - knownAuthors)
     }
+
+    private suspend fun resolvePreview(references: List<BookReference>): List<BookSummary> {
+        val resolved = try {
+            val api = try { books.getBooksForReferences(references) } catch (failure: CancellationException) { throw failure } catch (_: Exception) { emptyList() }
+            val validApi = api.filter { book -> references.any { matchesReference(it, book) } }
+            val missing = references.filter { ref -> validApi.none { matchesReference(ref, it) } }
+            val fallback = if (missing.isEmpty()) emptyList() else try {
+                books.getMyBooksForReferences(missing.take(8))
+            } catch (failure: CancellationException) { throw failure } catch (_: Exception) { emptyList() }
+            val known = validApi + fallback + configuredEventBooks(missing)
+            val hinted = hintedBooks(missing.filter { ref -> known.none { matchesReference(ref, it) } }.take(8))
+            known + hinted
+        } catch (failure: CancellationException) { throw failure } catch (_: Exception) { return emptyList() }
+        return references.mapNotNull { ref -> resolved.firstOrNull { matchesReference(ref, it) } }.distinctBy { it.coordinate }
+    }
+
+    internal suspend fun browse(
+        initial: CommunityShelf,
+        online: Boolean,
+        onUpdate: suspend (CommunityShelf) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        val original = initial.directory ?: return@withContext
+        val routes = relay.configuredRelayUrls.sorted()
+        val hints = followRelayHints()
+        val cached = cache.read()?.takeIf { it.routes == routes && it.followHints == hints }
+        val stored = cached?.directories?.firstOrNull { it.sameShelf(original) }
+        val local = latestCommunityDirectories(listOfNotNull(original, stored)).first()
+        val known = cached?.previews?.get(local.id).orEmpty() + initial.books + cached?.details?.get(local.id).orEmpty()
+        var shelf = local.toCommunityShelf(emptyList())
+        shelf = shelf.copy(books = shelf.orderedBooks(known))
+        onUpdate(shelf)
+        if (!online) return@withContext
+
+        val updates = try {
+            relay.fetchCommunityShelf(local.pubkey, local.shelfIdentifier)
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val latest = latestCommunityDirectories(updates + local).first { it.sameShelf(local) }
+        suspend fun persist() {
+            currentCoroutineContext().ensureActive()
+            if (routes == relay.configuredRelayUrls.sorted() && hints == followRelayHints()) {
+                cache.saveDetail(routes, hints, latest, shelf.books)
+            }
+        }
+        if (latest.id != local.id) {
+            val revised = latest.toCommunityShelf(emptyList())
+            shelf = revised.copy(books = revised.orderedBooks(shelf.books))
+            onUpdate(shelf)
+            persist()
+        }
+        loadAll(shelf) { books ->
+            shelf = shelf.copy(books = books)
+            onUpdate(shelf)
+        }
+        persist()
+    }
+
     /** Resolve every reference in bounded batches, reporting results incrementally. */
-    suspend fun loadAll(shelf: CommunityShelf, onBatch: (List<BookSummary>) -> Unit) {
+    private suspend fun loadAll(shelf: CommunityShelf, onBatch: suspend (List<BookSummary>) -> Unit) {
         val found = shelf.books.associateBy { it.coordinate }.toMutableMap()
         for (batch in shelf.references.chunked(12)) {
             val pending = batch.filter { ref -> found.values.none { matchesReference(ref, it) } }
@@ -97,8 +168,8 @@ class CommunityShelfRepository(
                     val stillMissing = missing.filter { ref -> found.values.none { matchesReference(ref, it) } }
                     hintedBooks(stillMissing).forEach { found[it.coordinate] = it }
                 }
+                onBatch(found.values.toList())
             }
-            onBatch(found.values.toList())
         }
     }
 }
@@ -111,7 +182,7 @@ internal fun matchesReference(ref: BookReference, book: BookSummary): Boolean =
 
 data class CommunityShelf(val id: String, val title: String, val pubkey: String,
     val books: List<BookSummary>, val truncated: Boolean, val references: List<BookReference> = emptyList(),
-    val authorName: String? = null)
+    val authorName: String? = null, val directory: NostrEvent? = null)
 
 internal fun latestCommunityDirectories(events: List<NostrEvent>): List<NostrEvent> = events
     .filter { event ->
@@ -121,3 +192,30 @@ internal fun latestCommunityDirectories(events: List<NostrEvent>): List<NostrEve
     .groupBy { event -> event.pubkey.lowercase() to event.tags.first { it.firstOrNull() == "d" }[1] }
     .values.mapNotNull { revisions -> revisions.sortedWith(compareByDescending<NostrEvent> { it.createdAt }.thenBy { it.id }).firstOrNull() }
     .sortedWith(compareByDescending<NostrEvent> { it.createdAt }.thenBy { it.id })
+
+internal data class CommunityLoad(val shelves: List<CommunityShelf>, val refreshAuthors: Set<String>)
+
+internal suspend fun refreshCommunitySnapshot(
+    cached: CommunitySnapshot?,
+    routes: List<String>,
+    hints: Boolean,
+    now: Long,
+    incoming: List<NostrEvent>,
+    resolve: suspend (List<BookReference>) -> List<BookSummary>,
+): CommunitySnapshot {
+    val base = cached?.takeIf { it.since(now) != null }
+    // Merge before dropping empty shelves so an emptied revision supersedes its preview.
+    val directories = latestCommunityDirectories(base?.directories.orEmpty() + incoming).take(100)
+    val previews = mutableMapOf<String, List<BookSummary>>()
+    for (event in directories) {
+        val refs = BookshelfDirectoryRules.extractBookReferences(event.tags).take(PREVIEW_SIZE)
+        if (refs.isEmpty()) continue
+        val books = base?.previews?.get(event.id)?.takeIf { it.isNotEmpty() } ?: resolve(refs).ifEmpty {
+            cached?.previews?.get(event.id).orEmpty()
+        }
+        previews[event.id] = books
+        if (previews.size == 8) break
+    }
+    val checkedAt = if (incoming.isEmpty() && base != null) base.checkedAt else now
+    return CommunitySnapshot(routes, hints, base?.fullAt ?: now, checkedAt, directories, previews)
+}
