@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Book
@@ -28,20 +29,19 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import eu.decentnewsroom.bookshelf.data.epub.EpubBook
 import eu.decentnewsroom.bookshelf.data.epub.EpubRepository
@@ -70,6 +71,7 @@ import eu.decentnewsroom.bookshelf.data.reader.BookReadingPresentation
 import eu.decentnewsroom.bookshelf.AppGraph
 import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
 import eu.decentnewsroom.bookshelf.domain.BookSummary
+import eu.decentnewsroom.bookshelf.ui.books.BookActionRow
 import eu.decentnewsroom.bookshelf.ui.books.BookCard
 import eu.decentnewsroom.bookshelf.ui.components.Notice
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
@@ -79,6 +81,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal enum class LibrarySort(val title: String) { INDEX("Bookshelf order"), TITLE("Title"), AUTHOR("Author"), PROGRESS("Percentage read"), OPENED("Last opened") }
+
+private enum class LibrarySheet { ACTIONS, FILTERS, SEARCH, EPUB_IMPORT }
 
 internal data class LibraryOptions(
     val query: String = "",
@@ -223,7 +227,6 @@ internal fun MyBooksScreen(
     var epubRows by remember(epubRepository) { mutableStateOf(emptyList<ShelfRow.Local>()) }
     var epubError by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
-    var showEpubImport by rememberSaveable { mutableStateOf(false) }
     var epubLink by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     suspend fun refreshEpubs() {
@@ -268,9 +271,7 @@ internal fun MyBooksScreen(
     }
     val store = remember(context) { LibraryOptionsStore(context.applicationContext) }
     var options by remember(store) { mutableStateOf(store.read()) }
-    var showMenu by rememberSaveable { mutableStateOf(false) }
-    var showActions by remember { mutableStateOf(false) }
-    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var activeSheet by rememberSaveable { mutableStateOf<LibrarySheet?>(null) }
     var showAuthors by rememberSaveable { mutableStateOf(false) }
     var pendingRemoval by remember { mutableStateOf<ShelfRow?>(null) }
     var contentMatches by remember { mutableStateOf(emptySet<String>()) }
@@ -308,7 +309,10 @@ internal fun MyBooksScreen(
             item { Text("${allBooks.size} books saved on this device.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (allBooks.isEmpty()) item { Text("Save books from search results or import an EPUB. They stay on this device even without a login.") }
             else if (visible.isEmpty()) item {
-                Column { Text(if (searchingContents) "Searching saved chapter contents…" else "No books match your filters."); TextButton(onClick = { update(options.clearFilters()) }) { Text("Clear filters") } }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (searchingContents) "Searching saved chapter contents…" else "No books match your filters.")
+                    SecondaryButton(onClick = { update(options.clearFilters()) }) { Text("Clear filters") }
+                }
             }
             groups.forEachIndexed { index, (name, groupBooks) ->
                 if (options.groupLabels && groupBooks.isNotEmpty()) item(key = "group:$index:$name") {
@@ -336,61 +340,55 @@ internal fun MyBooksScreen(
                 }
             }
         }
-        Box(Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
-            FloatingActionButton(onClick = { showActions = true }) {
-                BadgedBox(badge = { if (options.hasFilters) Badge() }) {
-                    Icon(Icons.Outlined.MoreVert, contentDescription = if (options.hasFilters) "My Books actions, filters active" else "My Books actions")
-                }
+        FloatingActionButton(
+            onClick = { activeSheet = LibrarySheet.ACTIONS },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
+        ) {
+            BadgedBox(badge = { if (options.hasFilters) Badge() }) {
+                Icon(Icons.Outlined.MoreVert, contentDescription = if (options.hasFilters) "My Books actions, filters active" else "My Books actions")
             }
-            DropdownMenu(
-                expanded = showActions,
-                onDismissRequest = { showActions = false },
-                shape = MaterialTheme.shapes.medium,
-                containerColor = MaterialTheme.colorScheme.surface,
+        }
+    }
+    if (activeSheet == LibrarySheet.ACTIONS) {
+        ModalBottomSheet(onDismissRequest = { activeSheet = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                val actionColors = MenuDefaults.itemColors(
-                    textColor = MaterialTheme.colorScheme.onSurface,
-                    leadingIconColor = MaterialTheme.colorScheme.primary,
+                BookActionRow(
+                    icon = Icons.Outlined.FilterList,
+                    label = "Filter & sort",
+                    onClick = { activeSheet = LibrarySheet.FILTERS },
                 )
-                DropdownMenuItem(
-                    text = { Text("Filter & sort") },
-                    leadingIcon = { Icon(Icons.Outlined.FilterList, contentDescription = null) },
-                    colors = actionColors,
-                    onClick = { showActions = false; showMenu = true },
+                BookActionRow(
+                    icon = Icons.Outlined.Search,
+                    label = "Search",
+                    onClick = { activeSheet = LibrarySheet.SEARCH },
                 )
-                DropdownMenuItem(
-                    text = { Text("Search") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                    colors = actionColors,
-                    onClick = { showActions = false; showSearch = true },
-                )
-                DropdownMenuItem(
-                    text = { Text(if (importing) "Importing EPUB…" else "Import EPUB") },
-                    leadingIcon = { Icon(Icons.Outlined.Book, contentDescription = null) },
-                    colors = actionColors,
+                BookActionRow(
+                    icon = Icons.Outlined.Book,
+                    label = if (importing) "Importing EPUB…" else "Import EPUB",
+                    onClick = { activeSheet = LibrarySheet.EPUB_IMPORT },
                     enabled = !importing,
-                    onClick = { showActions = false; showEpubImport = true },
                 )
             }
         }
     }
-    if (showEpubImport) AlertDialog(
-        onDismissRequest = { showEpubImport = false },
-        title = { Text("Import EPUB") },
-        text = {
-            Column {
-                TextButton(onClick = {
-                    showEpubImport = false
-                    picker.launch(arrayOf("application/epub+zip"))
-                }) { Text("Choose local files") }
-                Text("Or paste a public HTTPS EPUB link, including a Blossom link. Imported EPUBs are saved on this device for offline reading.")
-                OutlinedTextField(value = epubLink, onValueChange = { epubLink = it }, label = { Text("EPUB link") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = epubLink.isNotBlank(), onClick = {
+    if (activeSheet == LibrarySheet.EPUB_IMPORT) {
+        EpubImportSheet(
+            link = epubLink,
+            onLinkChange = { epubLink = it },
+            onDismiss = { activeSheet = null },
+            onChooseFiles = {
+                activeSheet = null
+                picker.launch(arrayOf("application/epub+zip"))
+            },
+            onImportLink = {
                 val link = epubLink
-                showEpubImport = false
+                activeSheet = null
                 scope.launch {
                     importing = true
                     epubError = null
@@ -428,10 +426,9 @@ internal fun MyBooksScreen(
                         importing = false
                     }
                 }
-            }) { Text("Import") }
-        },
-        dismissButton = { TextButton(onClick = { showEpubImport = false }) { Text("Cancel") } },
-    )
+            },
+        )
+    }
     pendingRemoval?.let { book ->
         AlertDialog(
             onDismissRequest = { pendingRemoval = null },
@@ -458,7 +455,7 @@ internal fun MyBooksScreen(
             dismissButton = { TextButton(onClick = { pendingRemoval = null }) { Text("Cancel") } },
         )
     }
-    if (showSearch) ModalBottomSheet(onDismissRequest = { showSearch = false }) {
+    if (activeSheet == LibrarySheet.SEARCH) ModalBottomSheet(onDismissRequest = { activeSheet = null }) {
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Search My Books", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
@@ -478,7 +475,7 @@ internal fun MyBooksScreen(
             Text("Content search includes chapters available offline.", style = MaterialTheme.typography.bodySmall)
         }
     }
-    if (showMenu) ModalBottomSheet(onDismissRequest = { showMenu = false }) {
+    if (activeSheet == LibrarySheet.FILTERS) ModalBottomSheet(onDismissRequest = { activeSheet = null }) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Filter & sort", style = MaterialTheme.typography.titleLarge)
             SecondaryButton(onClick = { update(options.clearFilters()) }) { Text("Clear filters") }
@@ -510,6 +507,54 @@ internal fun MyBooksScreen(
             if (labels.isNotEmpty()) Text("Labels", style = MaterialTheme.typography.titleSmall)
             labels.forEach { label -> SelectionRow(label, label in options.labels) { selected -> update(options.copy(labels = if (selected) options.labels + label else options.labels - label)) } }
             onSyncLabels?.let { sync -> SecondaryButton(onClick = sync) { Text("Sync personal labels") } }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EpubImportSheet(
+    link: String,
+    onLinkChange: (String) -> Unit,
+    onChooseFiles: () -> Unit,
+    onImportLink: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Import EPUB", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "Imported EPUBs are saved on this device for offline reading.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SecondaryButton(onClick = onChooseFiles, modifier = Modifier.fillMaxWidth()) {
+                Text("Choose local files")
+            }
+            OutlinedTextField(
+                value = link,
+                onValueChange = onLinkChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("EPUB link") },
+                supportingText = { Text("Paste a public HTTPS link to an EPUB, including a Blossom link.") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                singleLine = true,
+            )
+            Button(onClick = onImportLink, enabled = link.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                Text("Import from link")
+            }
+            SecondaryButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                Text("Cancel")
+            }
         }
     }
 }

@@ -7,6 +7,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.3.0]
+
 - Save matched Nostr books to My Books when importing Gutenberg links.
 - Import EPUBs from public HTTPS links and open an unambiguous matching Nostr publication for recognized Project Gutenberg links.
 - Keep long EPUB prose paragraphs together so internal reader blocks do not force a line break.
@@ -20,7 +22,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Reject unsupported fixed-layout and encrypted EPUBs, and require confirmation before opening an external link.
 - Report excessively nested EPUB metadata as exceeding the XML limit.
 - Use the native reader’s block rules when rendering EPUB text, including verse.
-- Group My Books filter, search and EPUB import actions in an expandable menu, and place Clear filters at the top of the filter sheet.
+- Open Filter & sort, Search and Import EPUB from a bottom sheet in My Books. Show Clear filters at the top of the filter sheet and give it the same background in empty search results.
+- Import EPUBs from files or a link in a bottom sheet with filled buttons.
 - Mark a book as read from its book menu.
 - Show the book title above Contents and Highlights in the reader controls.
 - Combine duplicate missing-section notices in the reader.
