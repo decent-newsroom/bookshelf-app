@@ -12,6 +12,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Split navigation, discovery, library, reader and account work into separate feature owners. Canceled book opens and late signer responses are checked against the current request.
 - Keep cached shelves available offline and refresh stale curated shelves when validated internet returns.
 - Keep confirmed EPUB imports and removals running when the activity rotates.
+- Calculate progress for the displayed edition and reuse the open book’s reading information while scrolling.
+- Avoid duplicate storage scans when opening Settings.
+
+### Fixed
+
+- Clear the offline Search notice when connectivity returns. Search waits for an explicit retry.
+- Keep an interrupted account switch from exposing the previous account’s reading data or personal labels.
 
 ## [v0.3.0]
 

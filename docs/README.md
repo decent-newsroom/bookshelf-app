@@ -16,7 +16,7 @@ These records summarize implemented slices; they do not establish that builds or
 
 | Record | Status / remaining work |
 | --- | --- |
-| [Bookshelf architecture refactor](plans/bookshelf-architecture-refactor.md) | Feature owners and navigation implemented under [ADR 0110](decisions/0110-feature-state-and-lifetimes.md). Owner build, tests and device verification pending. |
+| [Bookshelf architecture refactor](plans/bookshelf-architecture-refactor.md) | Owner reported a passing build and tests for `426d705`. [Follow-up cleanup](decisions/0111-route-scoped-reading-and-settings.md) and device checks await verification. |
 | [Mercury search](SEARCH_IMPROVEMENT_PROPOSAL.md) | Implemented; global language selection and analyzer guarantees deferred |
 | [Quartz migration](QUARTZ_RELAY_CLIENT_MIGRATION.md) | Directory/profile and chapter transports implemented |
 | [Ratings and suggestions](plans/book-ratings-and-suggestions.md) | Ratings implemented; suggestion policy exists without a production discovery UI |

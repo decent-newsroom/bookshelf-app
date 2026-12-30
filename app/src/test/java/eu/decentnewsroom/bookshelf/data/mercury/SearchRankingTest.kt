@@ -29,19 +29,17 @@ class SearchRankingTest {
     }
 
     @Test
-    fun newerParentThatDroppedTheMatchCannotContributeAnObsoleteSection() {
+    fun newestEditionCannotKeepADroppedChapterMatchFromEitherChannel() {
         val older = book("book", 1, "old")
         val newer = book("book", 2, "other")
-        val result = rank(
-            metadata = listOf(older),
-            sections = listOf(section("old")),
-            parents = listOf(older, newer),
-        ).single()
-
-        assertEquals(newer.id, result.book.id)
-        assertEquals(setOf(MatchProvenance.TITLE), result.provenance)
-        assertNull(result.matchedChapterCoordinate)
-        assertNull(result.excerpt)
+        val channels = listOf(older to listOf(older, newer), newer to listOf(older))
+        for ((metadata, parents) in channels) {
+            val result = rank(listOf(metadata), listOf(section("old")), parents).single()
+            assertEquals(newer.id, result.book.id)
+            assertEquals(setOf(MatchProvenance.TITLE), result.provenance)
+            assertNull(result.matchedChapterCoordinate)
+            assertNull(result.excerpt)
+        }
     }
 
     @Test

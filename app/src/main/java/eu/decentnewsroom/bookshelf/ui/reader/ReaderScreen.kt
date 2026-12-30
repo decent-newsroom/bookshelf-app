@@ -20,7 +20,6 @@ import eu.decentnewsroom.bookshelf.ui.reading.*
 import eu.decentnewsroom.bookshelf.domain.*
 import eu.decentnewsroom.bookshelf.ui.*
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
-import eu.decentnewsroom.bookshelf.ui.books.LocalBookReadingPresentations
 import eu.decentnewsroom.bookshelf.ui.theme.readerColors
 import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 import kotlinx.coroutines.FlowPreview
@@ -68,14 +67,19 @@ internal fun ReaderScreen(
     isDownloadingRemainingChapters: Boolean = false,
     onRetryOutline: () -> Unit = {},
 ) {
-    val tracked = readingState.tracked.firstOrNull { it.bookCoordinate == detail.summary.coordinate }
-    val finished = readingState.finished.firstOrNull { it.bookCoordinate == detail.summary.coordinate }
-    val presentation = LocalBookReadingPresentations.current[detail.summary.coordinate]
-        ?: resolveBookReadingPresentation(progress, tracked, finished, detail.summary)
+    val tracked = remember(readingState.tracked, detail.summary.coordinate) {
+        readingState.tracked.firstOrNull { it.bookCoordinate == detail.summary.coordinate }
+    }
+    val finished = remember(readingState.finished, detail.summary.coordinate) {
+        readingState.finished.firstOrNull { it.bookCoordinate == detail.summary.coordinate }
+    }
+    val currentPublicationFingerprint = remember(detail.summary) { readingPublicationFingerprint(detail.summary) }
+    val presentation = remember(progress, tracked, finished, detail.summary) {
+        resolveBookReadingPresentation(progress, tracked, finished, detail.summary, currentPublicationFingerprint)
+    }
     val latestProgress by rememberUpdatedState(progress)
     val latestMarkedFinished by rememberUpdatedState(presentation.isMarkedFinished)
     val streamKnown = detail.summary.sectionStreamKnown && detail.summary.chapterCount > 0
-    val showFinishCards = readerHasCompleteContent(detail.summary.sectionStreamKnown && detail.summary.chapterRefs.size == detail.summary.chapterCount, detail.summary.chapterCount, detail.chapters.size, detail.chapters.all { it.available }, detail.truncated)
     val latestDetail by rememberUpdatedState(detail)
     val latestReaderObservation by rememberUpdatedState(onReaderObservation)
     val latestPrepareReview by rememberUpdatedState(onPrepareInlineReview)
@@ -85,7 +89,6 @@ internal fun ReaderScreen(
     val startPosition = readerStartPosition(progress, initialChapterIndex)
     val savedEntryIndex = if (initialChapterIndex == null) navigation.listItemForEntry(progress.readerEntryKey) else null
     val initialEntryOffset = if (savedEntryIndex != null) progress.readerEntryScrollOffsetPx.coerceAtLeast(0) else startPosition.scrollOffsetPx
-    val currentPublicationFingerprint = remember(detail.summary) { readingPublicationFingerprint(detail.summary) }
     val initialListItemIndex = navigation.initialListItem(progress, initialChapterIndex)
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = initialListItemIndex,
@@ -94,13 +97,15 @@ internal fun ReaderScreen(
     val resumePositionTracker = remember(detail.summary.coordinate, currentPublicationFingerprint, detail.chapters.size) {
         ReaderResumePositionTracker(detail.chapters.size, startPosition.chapterIndex to startPosition.scrollOffsetPx, navigation)
     }
-    val completeContent = readerHasCompleteContent(
-        detail.summary.sectionStreamKnown && detail.summary.chapterRefs.size == detail.summary.chapterCount,
-        detail.summary.chapterCount,
-        detail.chapters.size,
-        detail.chapters.all { it.available },
-        detail.truncated,
-    )
+    val completeContent = remember(detail) {
+        readerHasCompleteContent(
+            detail.summary.sectionStreamKnown && detail.summary.chapterRefs.size == detail.summary.chapterCount,
+            detail.summary.chapterCount,
+            detail.chapters.size,
+            detail.chapters.all { it.available },
+            detail.truncated,
+        )
+    }
     val savedEndpoint = initialChapterIndex == null && progress.reachedEnd && progress.completeContent &&
         progress.fullChapterCount == detail.summary.chapterCount && completeContent &&
         progress.publicationFingerprint == currentPublicationFingerprint
@@ -203,8 +208,8 @@ internal fun ReaderScreen(
                 }
             }
     }
-    LaunchedEffect(detail.summary.coordinate, isSignedIn, showFinishCards, listState) {
-        if (isSignedIn && showFinishCards && inlineReviewComposer == null) {
+    LaunchedEffect(detail.summary.coordinate, isSignedIn, completeContent, listState) {
+        if (isSignedIn && completeContent && inlineReviewComposer == null) {
             snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == "reader-review" } }.first { it }
             if (latestInlineReviewComposer == null) latestPrepareReview()
         }
@@ -383,7 +388,7 @@ internal fun ReaderScreen(
                 }
             }
         }
-        if (showFinishCards) {
+        if (completeContent) {
             item(key = "reader-finish") { FinishBookCard(finished, readingState.preferences.finishedDeviceOnly,
                 tracked != null || (finished != null && !presentation.isMarkedFinished), onFinishBook) }
             if (isSignedIn) item(key = "reader-review") {

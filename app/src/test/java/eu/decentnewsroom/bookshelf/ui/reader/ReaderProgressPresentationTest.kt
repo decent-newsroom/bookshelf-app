@@ -1,65 +1,35 @@
 package eu.decentnewsroom.bookshelf.ui.reader
 
-import eu.decentnewsroom.bookshelf.data.reader.BookReadingPresentation
-import eu.decentnewsroom.bookshelf.data.reader.BookReadingProgressSource
 import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
 import eu.decentnewsroom.bookshelf.data.reader.readingPublicationFingerprint
 import eu.decentnewsroom.bookshelf.data.reader.resolveBookReadingPresentation
 import eu.decentnewsroom.bookshelf.data.reading.TrackedBook
 import eu.decentnewsroom.bookshelf.domain.BookSummary
-import eu.decentnewsroom.bookshelf.domain.ChapterReference
 import eu.decentnewsroom.bookshelf.ui.books.chapterReadingProgressLabel
+import eu.decentnewsroom.bookshelf.fourChapterBook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReaderProgressPresentationTest {
     @Test
-    fun trackedMainPositionFallsBackToActualLocalLocation() {
-        val book = summary()
+    fun readerShowsLocalChapterAndFurthestTrackedSectionSeparately() {
         val progress = progress(index = 1)
-        val trackedPresentation = resolveBookReadingPresentation(
-            progress = null,
-            tracked = tracked(position = 3),
-            finished = null,
-            book = book,
-        )
+        val synced = tracked(position = 3)
+        val presentation = resolveBookReadingPresentation(null, synced, null, fourChapterBook)
+        val local = readerPositionPresentation(progress, presentation, fourChapterBook)
 
-        val result = readerPositionPresentation(progress, trackedPresentation, book)
-
-        assertEquals(BookReadingProgressSource.Tracked, trackedPresentation.source)
-        assertEquals(BookReadingProgressSource.Local, result.source)
-        assertEquals(0.25f, result.fraction!!, 0.0001f)
-        assertEquals("About 25% by chapter position", result.progressLabel)
-    }
-
-    @Test
-    fun furthestTrackedPositionStaysVisibleWhileReadingEarlierSection() {
-        val label = readerFurthestTrackedLabel(progress(index = 1), tracked(position = 3), summary())
-
-        assertEquals("Furthest tracked section: 4 of 4", label)
-    }
-
-    @Test
-    fun lastTrackedSectionDoesNotMarkTheBookComplete() {
-        val presentation = resolveBookReadingPresentation(
-            progress = null,
-            tracked = tracked(position = 3),
-            finished = null,
-            book = summary(),
-        )
-
-        assertEquals(75, presentation.percentage)
-        assertFalse(presentation.isComplete)
-        assertEquals("Furthest tracked section: 4 of 4", readerFurthestTrackedLabel(progress(), tracked(position = 3), summary()))
+        assertEquals("Chapter 2 of 4 | About 25% by chapter position", chapterReadingProgressLabel(progress, local))
+        assertEquals(presentation.progressLabel, chapterReadingProgressLabel(progress, presentation))
+        assertEquals("Furthest tracked section: 4 of 4", readerFurthestTrackedLabel(progress, synced, fourChapterBook))
+        assertNull(readerFurthestTrackedLabel(progress, tracked(position = 1), fourChapterBook))
     }
 
     @Test
     fun freshReaderKeepsChapterOnePositionDespiteHigherTrackedProgress() {
-        val book = summary()
+        val book = fourChapterBook
         val progress = ReadingProgress.initial("book", 4)
         val trackedPresentation = resolveBookReadingPresentation(
             progress = null,
@@ -79,32 +49,21 @@ class ReaderProgressPresentationTest {
     }
 
     @Test
-    fun furthestTrackedLabelIsOmittedWhenItMatchesLocalPosition() {
-        assertNull(readerFurthestTrackedLabel(progress(index = 2), tracked(position = 2), summary()))
-    }
-
-    @Test
-    fun furthestTrackedLabelHandlesUnknownOrderAndChangedEdition() {
-        val progress = progress(index = 0)
-        val unknownOrder = summary().copy(sectionStreamKnown = false)
-        assertEquals(
-            "Furthest tracked section: unavailable",
-            readerFurthestTrackedLabel(progress, tracked(position = 3), unknownOrder),
-        )
-
-        val previousEdition = summary().copy(id = "old-edition")
-        val currentEdition = summary().copy(id = "current-edition")
-        val staleTracked = tracked(position = 3, book = previousEdition, sectionId = "missing-event")
-        assertEquals(
-            "Furthest tracked section: unavailable",
-            readerFurthestTrackedLabel(progress, staleTracked, currentEdition),
-        )
-        assertNull(readerFurthestTrackedLabel(progress, null, currentEdition))
+    fun furthestTrackedLabelRequiresKnownOrderAndResolvesReorderedSectionsByEventId() {
+        val progress = progress()
+        val previous = fourChapterBook.copy(id = "old-edition")
+        val synced = tracked(position = 3, book = previous, sectionId = "event-1")
+        val unavailable = "Furthest tracked section: unavailable"
+        val unknown = fourChapterBook.copy(sectionStreamKnown = false)
+        assertEquals("Furthest tracked section: 2 of 4", readerFurthestTrackedLabel(progress, synced, fourChapterBook))
+        assertEquals(unavailable, readerFurthestTrackedLabel(progress, synced.copy(sectionId = "missing"), fourChapterBook))
+        assertEquals(unavailable, readerFurthestTrackedLabel(progress, tracked(position = 3), unknown))
+        assertNull(readerFurthestTrackedLabel(progress, null, fourChapterBook))
     }
 
     @Test
     fun completedLocalPresentationIsPreservedAndLocalProgressCanReachEnd() {
-        val book = summary()
+        val book = fourChapterBook
         val completedProgress = progress(index = 3).copy(
             reachedEnd = true,
             contentFingerprint = "verified-content",
@@ -116,48 +75,16 @@ class ReaderProgressPresentationTest {
         val local = readerPositionPresentation(completedProgress, completed, book)
         val fallback = readerPositionPresentation(completedProgress, tracked, book)
 
-        assertSame(completed, local)
-        assertTrue(local.isComplete)
-        assertEquals(100, local.percentage)
+        assertEquals("Chapter 4 of 4 | 100% read", chapterReadingProgressLabel(completedProgress, local))
         assertTrue(fallback.isComplete)
         assertFalse(fallback.isMarkedFinished)
-    }
-
-    @Test
-    fun changedEditionTrackedEventIdResolvesInsteadOfUsingStalePosition() {
-        val progress = progress(index = 0)
-        val previousEdition = summary().copy(id = "old-edition")
-        val currentEdition = summary().copy(id = "current-edition")
-        val tracked = tracked(position = 3, book = previousEdition, sectionId = "event-1")
-
-        assertEquals(
-            "Furthest tracked section: 2 of 4",
-            readerFurthestTrackedLabel(progress, tracked, currentEdition),
-        )
-    }
-
-    @Test
-    fun markedFinishedLocalPresentationIsPreserved() {
-        val markedFinished = BookReadingPresentation(
-            hasStarted = true,
-            fraction = 1f,
-            isComplete = true,
-            isMarkedFinished = true,
-        )
-
-        assertSame(markedFinished, readerPositionPresentation(progress(), markedFinished, summary()))
+        val marked = completed.copy(isMarkedFinished = true)
+        assertTrue(readerPositionPresentation(progress(), marked, book).isMarkedFinished)
     }
 
     private fun progress(index: Int = 0) = ReadingProgress(
-        bookCoordinate = "book",
-        currentChapterIndex = index,
-        chapterCount = 4,
-        updatedAtMillis = 500_000,
-        hasStarted = true,
-        reachedEnd = false,
-        fullChapterCount = 4,
-        completeContent = true,
-        chapterCoordinate = "chapter-$index",
+        "book", index, 4, 500_000, hasStarted = true, fullChapterCount = 4,
+        completeContent = true, chapterCoordinate = "chapter-$index",
     )
 
     private fun tracked(
@@ -171,34 +98,5 @@ class ReaderProgressPresentationTest {
         total = 4,
         sectionId = sectionId,
         updatedAt = 1_000L,
-    )
-
-    private fun summary() = BookSummary(
-        id = "edition",
-        coordinate = "book",
-        pubkey = "author",
-        identifier = "book",
-        title = "Book",
-        summary = null,
-        authors = emptyList(),
-        coverImageUrl = null,
-        sourceUrl = null,
-        language = null,
-        releaseDate = null,
-        version = null,
-        type = "book",
-        topics = emptyList(),
-        relay = null,
-        createdAt = 1L,
-        chapterCount = 4,
-        chapterRefs = (0..3).map { index ->
-            ChapterReference(
-                coordinate = "chapter-$index",
-                pubkey = "author",
-                identifier = "chapter-$index",
-                relay = null,
-                eventId = "event-$index",
-            )
-        },
     )
 }

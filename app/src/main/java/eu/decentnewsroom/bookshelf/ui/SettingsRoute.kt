@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import eu.decentnewsroom.bookshelf.data.reading.ReadingState
 import eu.decentnewsroom.bookshelf.ui.settings.AccountSettingsActions
 import eu.decentnewsroom.bookshelf.ui.settings.AccountSettingsState
@@ -16,9 +15,13 @@ import eu.decentnewsroom.bookshelf.ui.shell.ExternalSignerActions
 import eu.decentnewsroom.bookshelf.ui.tutorials.TutorialDestination
 
 @Composable
-internal fun SettingsRoute(host: BookshelfHost, signer: ExternalSignerActions, activeReading: ReadingState) {
+internal fun SettingsRoute(
+    host: BookshelfHost,
+    settingsViewModel: SettingsViewModel,
+    signer: ExternalSignerActions,
+    activeReading: ReadingState,
+) {
     val account by host.account.uiState.collectAsStateWithLifecycle()
-    val settingsViewModel: SettingsViewModel = viewModel(factory = host.settingsFactory)
     val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(settingsViewModel) { settingsViewModel.refreshStats() }
     SettingsScreen(

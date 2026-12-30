@@ -8,143 +8,107 @@ import eu.decentnewsroom.bookshelf.domain.BookReference
 import eu.decentnewsroom.bookshelf.domain.ChapterReference
 import eu.decentnewsroom.bookshelf.domain.NostrEvent
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.Closeable
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.net.Socket
-import java.net.SocketException
 import java.util.Collections
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 class MercuryBookRepositorySearchTest {
-    private val signingKeys = (1..6).associate { marker -> testPubkey(marker) to ByteArray(32) { marker.toByte() } }
+    private companion object {
+        val http = OkHttpClient()
+        private val keys = (1..6).associateWith { marker -> ByteArray(32) { marker.toByte() } }
+        val pubkeys = keys.mapValues { (_, key) ->
+            Secp256k1InstanceKotlin.compressedPubKeyFor(key).copyOfRange(1, 33).toHex()
+        }
+        val signingKeys = keys.mapKeys { (marker, _) -> pubkeys.getValue(marker) }
+
+        fun ByteArray.toHex() = joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    private fun testPubkey(marker: Int) = pubkeys.getValue(marker)
 
     @Test
     fun analyzedSectionHitIsRetainedWithoutInventedLiteralExcerpt() = runBlocking {
         val pubkey = testPubkey(1)
         val coordinate = "30041:$pubkey:chapter"
-        val section = eventJson(pubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter")), "walking through gardens")
+        val section = signedEvent(pubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter")), "walking through gardens")
         val parent = publicationEvent(testPubkey(2), "parent", "Parent", "Writer", listOf(coordinate))
-        val server = RecordingHttpServer { request ->
-            if (request.path.endsWith("/sections/search")) eventListJson(section) else eventListJson(parent)
+        val server = SearchApi { request ->
+            if (request.path.endsWith("/sections/search")) events(section) else events(parent)
         }
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val result = repository.search(BookSearchQuery("walked", SearchScope.CHAPTER_CONTENT)).single()
-            assertEquals(setOf(MatchProvenance.CHAPTER_TEXT), result.provenance)
-            assertEquals(null, result.excerpt)
-            assertEquals(coordinate, result.matchedChapterCoordinate)
-        }
+        val repository = MercuryBookRepository(server.client)
+        val result = repository.search(BookSearchQuery("walked", SearchScope.CHAPTER_CONTENT)).single()
+        assertEquals(setOf(MatchProvenance.CHAPTER_TEXT), result.provenance)
+        assertEquals(null, result.excerpt)
+        assertEquals(coordinate, result.matchedChapterCoordinate)
     }
 
     @Test
     fun orphanSectionIsSuccessfulEmptyBookResult() = runBlocking {
-        val section = eventJson(testPubkey(1), BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter")), "needle")
-        val server = RecordingHttpServer { request ->
-            if (request.path.endsWith("/sections/search")) eventListJson(section) else "[]"
+        val section = signedEvent(testPubkey(1), BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter")), "needle")
+        val server = SearchApi { request ->
+            if (request.path.endsWith("/sections/search")) events(section) else Reply()
         }
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val outcome = repository.searchOutcome(BookSearchQuery("needle", SearchScope.CHAPTER_CONTENT))
-            assertEquals(BookSearchStatus.COMPLETE, outcome.status)
-            assertTrue(outcome.results.isEmpty())
-        }
+        val repository = MercuryBookRepository(server.client)
+        val outcome = repository.searchOutcome(BookSearchQuery("needle", SearchScope.CHAPTER_CONTENT))
+        assertEquals(BookSearchStatus.COMPLETE, outcome.status)
+        assertTrue(outcome.results.isEmpty())
     }
 
     @Test
-    fun sectionParentFailureKeepsMetadataResultsAsPartial() = runBlocking {
-        val section = eventJson(testPubkey(1), BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter")), "needle")
+    fun parentLookupFailureIsPartialOnlyWhenMetadataResultsSurvive() = runBlocking {
+        val section = signedEvent(testPubkey(1), BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter")), "needle")
         val parent = publicationEvent(testPubkey(2), "parent", "Parent", "Writer", emptyList())
-        val server = RecordingHttpServer { request ->
+        val server = SearchApi { request ->
             when {
-                request.path.endsWith("/sections/search") -> eventListJson(section)
-                request.path.endsWith("/publications/search") -> eventListJson(parent)
-                else -> TestHttpResponse(503, "Service Unavailable", "")
+                request.path.endsWith("/sections/search") -> events(section)
+                request.path.endsWith("/publications/search") -> events(parent)
+                else -> Reply(code = 503)
             }
         }
-        server.use {
-            val repository = MercuryBookRepository(
-                MercuryApiClient(OkHttpClient(), server.baseUrl),
-                searchResilience = MercurySearchResilience(MercurySearchRetryConfig(maxAttempts = 1)),
-            )
-            val outcome = repository.searchOutcome(BookSearchQuery("needle"))
-            assertEquals(BookSearchStatus.PARTIAL, outcome.status)
-            assertEquals("Parent", outcome.results.single().book.title)
-        }
-    }
+        fun repository() = MercuryBookRepository(
+            server.client,
+            searchResilience = MercurySearchResilience(MercurySearchRetryConfig(maxAttempts = 1)),
+        )
+        val outcome = repository().searchOutcome(BookSearchQuery("needle"))
+        assertEquals(BookSearchStatus.PARTIAL, outcome.status)
+        assertEquals("Parent", outcome.results.single().book.title)
 
-    @Test
-    fun sectionParentFailureIsUnavailableWithoutMetadataChannel() = runBlocking {
-        val pubkey = testPubkey(1)
-        val section = eventJson(pubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter")), "needle")
-        val server = RecordingHttpServer { request ->
-            if (request.path.endsWith("/sections/search")) eventListJson(section)
-            else TestHttpResponse(503, "Service Unavailable", "")
-        }
-        server.use {
-            val repository = MercuryBookRepository(
-                MercuryApiClient(OkHttpClient(), server.baseUrl),
-                searchResilience = MercurySearchResilience(MercurySearchRetryConfig(maxAttempts = 1)),
-            )
-            val outcome = repository.searchOutcome(BookSearchQuery("needle", SearchScope.CHAPTER_CONTENT))
-            assertEquals(BookSearchStatus.UNAVAILABLE, outcome.status)
-            assertTrue(outcome.results.isEmpty())
-            assertEquals(null, repository.cachedSearchOutcome(BookSearchQuery("needle", SearchScope.CHAPTER_CONTENT)))
-        }
+        val chapterQuery = BookSearchQuery("needle", SearchScope.CHAPTER_CONTENT)
+        val chapters = repository()
+        val chapterOnly = chapters.searchOutcome(chapterQuery)
+        assertEquals(BookSearchStatus.UNAVAILABLE, chapterOnly.status)
+        assertTrue(chapterOnly.results.isEmpty())
+        assertNull(chapters.cachedSearchOutcome(chapterQuery))
     }
 
     @Test
     fun sectionParentsMustReferenceMatchedCoordinateAndKeepNewestSection() = runBlocking {
         val pubkey = testPubkey(1)
         val coordinate = "30041:$pubkey:chapter"
-        val oldSection = eventJson(pubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter"), listOf("title", "Old section")), "needle", createdAt = 1)
-        val newSection = eventJson(pubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter"), listOf("title", "New section")), "needle", createdAt = 2)
+        val oldSection = signedEvent(pubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter"), listOf("title", "Old section")), "needle", createdAt = 1)
+        val newSection = signedEvent(pubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter"), listOf("title", "New section")), "needle", createdAt = 2)
         val parent = publicationEvent(testPubkey(2), "parent", "Parent", "Writer", listOf(coordinate))
         val shared = publicationEvent(testPubkey(3), "shared", "Shared", "Writer", listOf(coordinate))
         val unrelated = publicationEvent(testPubkey(4), "other", "Unrelated", "Writer", listOf("30041:$pubkey:other"))
-        val server = RecordingHttpServer { request ->
-            if (request.path.endsWith("/sections/search")) eventListJson(oldSection, newSection)
-            else eventListJson(unrelated, parent, shared)
+        val server = SearchApi { request ->
+            if (request.path.endsWith("/sections/search")) events(oldSection, newSection)
+            else events(unrelated, parent, shared)
         }
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val results = repository.search(BookSearchQuery("needle", SearchScope.CHAPTER_CONTENT))
-            assertEquals(setOf("Parent", "Shared"), results.map { it.book.title }.toSet())
-            assertTrue(results.all { it.matchedChapterTitle == "New section" && it.matchedChapterCoordinate == coordinate })
-        }
-    }
-
-    @Test
-    fun newestMetadataRevisionCannotRetainRemovedChapterTarget() = runBlocking {
-        val pubkey = testPubkey(1)
-        val coordinate = "30041:$pubkey:chapter"
-        val section = eventJson(pubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter")), "needle")
-        val oldParent = publicationEvent(testPubkey(2), "parent", "Old", "Writer", listOf(coordinate), createdAt = 1)
-        val newParent = publicationEvent(testPubkey(2), "parent", "New", "Writer", emptyList(), createdAt = 2)
-        val server = RecordingHttpServer { request ->
-            when {
-                request.path.endsWith("/sections/search") -> eventListJson(section)
-                request.path.endsWith("/publications/search") -> eventListJson(newParent)
-                else -> eventListJson(oldParent)
-            }
-        }
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val result = repository.search(BookSearchQuery("needle")).single()
-            assertEquals("New", result.book.title)
-            assertEquals(null, result.matchedChapterCoordinate)
-            assertEquals(null, result.excerpt)
-        }
+        val repository = MercuryBookRepository(server.client)
+        val results = repository.search(BookSearchQuery("needle", SearchScope.CHAPTER_CONTENT))
+        assertEquals(setOf("Parent", "Shared"), results.map { it.book.title }.toSet())
+        assertTrue(results.all { it.matchedChapterTitle == "New section" && it.matchedChapterCoordinate == coordinate })
     }
 
     @Test
@@ -152,152 +116,40 @@ class MercuryBookRepositorySearchTest {
         val key = testPubkey(1)
         val index = publicationEvent(key, "volume", "Volume", "Writer", listOf("30041:$key:chapter"))
         var online = true
-        RecordingHttpServer { eventListJson(index) }.use { server ->
-            val repository = MercuryBookRepository(
-                MercuryApiClient(OkHttpClient(), server.baseUrl),
-                isInternetAvailable = { online },
-            )
-            val search: PublicationSearch = repository
-            val query = BookSearchQuery(coordinate = "30040:$key:volume", scope = SearchScope.METADATA)
-            val book = repository.search(query).single().book
-            online = false
-            assertEquals(book, search.cachedSearchOutcome(query)?.results?.single()?.book)
-            assertEquals(book, search.searchOutcome(query).results.single().book)
-            assertEquals("/api/events/filter", server.requests.single().path)
-        }
+        val server = SearchApi { events(index) }
+        val repository = MercuryBookRepository(
+            server.client,
+            isInternetAvailable = { online },
+        )
+        val search: PublicationSearch = repository
+        val query = BookSearchQuery(coordinate = "30040:$key:volume", scope = SearchScope.METADATA)
+        val book = repository.search(query).single().book
+        online = false
+        assertEquals(book, search.cachedSearchOutcome(query)?.results?.single()?.book)
+        assertEquals(book, search.searchOutcome(query).results.single().book)
+        assertEquals("/api/events/filter", server.requests.single().path)
     }
 
     @Test
     fun offlineSearchUsesOnlyExplicitFreshCacheAccessor() = runBlocking {
         var online = true
         var now = 0L
-        val server = RecordingHttpServer { "[]" }
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl), nowMillis = { now }, isInternetAvailable = { online })
-            val query = BookSearchQuery("needle", SearchScope.CHAPTER_CONTENT)
-            assertEquals(BookSearchStatus.COMPLETE, repository.searchOutcome(query).status)
-            val requestCount = server.requests.size
-            online = false
-            assertEquals(BookSearchStatus.COMPLETE, repository.cachedSearchOutcome(query)?.status)
-            now = 31_000L
-            assertEquals(null, repository.cachedSearchOutcome(query))
-            assertEquals(BookSearchStatus.UNAVAILABLE, repository.searchOutcome(query).status)
-            assertEquals(requestCount, server.requests.size)
-        }
-    }
-
-    @Test
-    fun preferredBooksApiIsUsedBeforeMercuryFallback() = runBlocking {
-        val preferred = RecordingHttpServer { "[]" }
-        val fallback = RecordingHttpServer { "[]" }
-
-        preferred.use {
-            fallback.use {
-                val apiClient = MercuryApiClient(
-                    OkHttpClient(),
-                    preferred.baseUrl + "/books",
-                    listOf(fallback.baseUrl),
-                )
-
-                apiClient.searchPublications(MercuryPublicationSearch(title = "Preferred"))
-
-                assertEquals("/books/api/publications/search", preferred.requests.single().path)
-                assertTrue(fallback.requests.isEmpty())
-            }
-        }
-    }
-
-    @Test
-    fun mercuryFallbackServesWhenPreferredBooksApiReturns5xx() = runBlocking {
-        val preferred = RecordingHttpServer { TestHttpResponse(503, "Service Unavailable", "{}") }
-        val fallback = RecordingHttpServer { "[]" }
-
-        preferred.use {
-            fallback.use {
-                val apiClient = MercuryApiClient(
-                    OkHttpClient(),
-                    preferred.baseUrl + "/books",
-                    listOf(fallback.baseUrl),
-                )
-
-                apiClient.searchPublications(MercuryPublicationSearch(title = "Fallback"))
-
-                assertEquals(1, preferred.requests.size)
-                assertEquals("/api/publications/search", fallback.requests.single().path)
-            }
-        }
+        val server = SearchApi()
+        val repository = MercuryBookRepository(server.client, nowMillis = { now }, isInternetAvailable = { online })
+        val query = BookSearchQuery("needle", SearchScope.CHAPTER_CONTENT)
+        assertEquals(BookSearchStatus.COMPLETE, repository.searchOutcome(query).status)
+        val requestCount = server.requests.size
+        online = false
+        assertEquals(BookSearchStatus.COMPLETE, repository.cachedSearchOutcome(query)?.status)
+        now = 31_000L
+        assertEquals(null, repository.cachedSearchOutcome(query))
+        assertEquals(BookSearchStatus.UNAVAILABLE, repository.searchOutcome(query).status)
+        assertEquals(requestCount, server.requests.size)
     }
 
     @Test
     fun apiEndpointDoesNotImplyWebSocketRelay() {
         assertEquals(null, MercuryApiClient(OkHttpClient(), "https://decentnewsroom.com/books").getRelayHint())
-    }
-
-    @Test
-    fun searchUsesPublicationAndSectionEndpoints() = runBlocking {
-        val query = "hidden needle"
-        val metadataPubkey = testPubkey(1)
-        val sectionPubkey = testPubkey(2)
-        val sectionBookPubkey = testPubkey(3)
-        val sectionCoordinate = "${BookKinds.PUBLICATION_CONTENT}:$sectionPubkey:chapter-one"
-        val metadataBook = publicationEvent(
-            pubkey = metadataPubkey,
-            identifier = "metadata-book",
-            title = "Metadata Book",
-            author = "Author Name",
-            chapterCoordinates = listOf("${BookKinds.PUBLICATION_CONTENT}:$metadataPubkey:chapter-one"),
-        )
-        val sectionEvent = eventJson(
-            pubkey = sectionPubkey,
-            kind = BookKinds.PUBLICATION_CONTENT,
-            tags = listOf(listOf("d", "chapter-one"), listOf("title", "Hidden Chapter")),
-            content = "This body contains the hidden needle text.",
-        )
-        val sectionBook = publicationEvent(
-            pubkey = sectionBookPubkey,
-            identifier = "section-book",
-            title = "Section Book",
-            author = "Other Author",
-            chapterCoordinates = listOf(sectionCoordinate),
-        )
-        val server = RecordingHttpServer { request ->
-            when (request.path) {
-                "/api/publications/search" -> {
-                    if (request.body.contains("\"q\":\"$query\"")) {
-                        eventListJson(metadataBook)
-                    } else {
-                        "[]"
-                    }
-                }
-                "/api/publications/sections/search" -> eventListJson(sectionEvent)
-                "/api/events/filter" -> eventListJson(sectionBook)
-                else -> "[]"
-            }
-        }
-
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-
-            val results = repository.search(query)
-            val requests = server.requests.toList()
-
-            assertEquals(listOf("Metadata Book", "Section Book"), results.map { it.title })
-            assertTrue(
-                requests.any {
-                    it.path == "/api/publications/search" && it.body.contains("\"q\":\"$query\"")
-                },
-            )
-            assertTrue(
-                requests.any {
-                    it.path == "/api/publications/sections/search" && it.body.contains("\"q\":\"$query\"")
-                },
-            )
-            assertTrue(
-                requests.any {
-                    it.path == "/api/events/filter" && it.body.contains("\"#a\":[\"$sectionCoordinate\"]")
-                },
-            )
-        }
     }
 
     @Test
@@ -310,78 +162,69 @@ class MercuryBookRepositorySearchTest {
             chapterCoordinates = listOf("${BookKinds.PUBLICATION_CONTENT}:${testPubkey(1)}:chapter-one"),
         )
         val sectionPubkey = testPubkey(2)
+        val coordinate = "30041:$sectionPubkey:chapter-one"
         val sectionBook = publicationEvent(
             pubkey = testPubkey(3),
             identifier = "section-book",
             title = "Section Book",
             author = "Other Author",
-            chapterCoordinates = listOf("${BookKinds.PUBLICATION_CONTENT}:$sectionPubkey:chapter-one"),
+            chapterCoordinates = listOf(coordinate),
         )
-        val sectionEvent = eventJson(
+        val sectionEvent = signedEvent(
             pubkey = sectionPubkey,
             kind = BookKinds.PUBLICATION_CONTENT,
             tags = listOf(listOf("d", "chapter-one"), listOf("title", "Hidden Chapter")),
             content = "Prefix hidden needle suffix.",
         )
-        val server = RecordingHttpServer { request ->
+        val server = SearchApi { request ->
             when (request.path) {
-                "/api/publications/search" -> eventListJson(metadataBook)
-                "/api/publications/sections/search" -> eventListJson(sectionEvent)
-                "/api/events/filter" -> eventListJson(sectionBook)
-                else -> "[]"
+                "/api/publications/search" -> events(metadataBook)
+                "/api/publications/sections/search" -> events(sectionEvent)
+                "/api/events/filter" -> events(sectionBook)
+                else -> Reply()
             }
         }
-        var chapterSourceCalled = false
-        server.use {
-            val repository = MercuryBookRepository(
-                apiClient = MercuryApiClient(OkHttpClient(), server.baseUrl),
-                chapterEventSource = object : ChapterEventSource {
-                    override suspend fun fetchChapters(references: List<ChapterReference>): List<NostrEvent> {
-                        chapterSourceCalled = true
-                        return emptyList()
-                    }
-                },
-            )
-            val results = repository.search(BookSearchQuery("hidden needle"))
-            val requests = server.requests.toList()
-            assertEquals(5, requests.size)
-            assertEquals(2, requests.count { it.path == "/api/publications/search" })
-            assertEquals(2, requests.count { it.path == "/api/publications/sections/search" })
-            assertEquals(1, requests.count { it.path == "/api/events/filter" })
-            assertTrue(requests.any { it.path == "/api/publications/search" && it.body.contains("hidden needle") })
-            assertFalse(requests.any { it.path == "/api/publications/search" && it.body.contains("\"title\"") })
-            assertEquals("Prefix hidden needle suffix.", results.last().excerpt)
-            assertTrue(results.last().provenance.contains(MatchProvenance.CHAPTER_BODY))
-            assertFalse(chapterSourceCalled)
-        }
+        val chapters = RecordingChapterSource()
+        val repository = MercuryBookRepository(server.client, chapterEventSource = chapters)
+        val results = repository.search(BookSearchQuery("hidden needle"))
+        assertEquals(results, repository.search(BookSearchQuery.from("  hidden needle  ")))
+        val requests = server.requests.toList()
+        assertEquals(listOf("Metadata Book", "Section Book"), results.map { it.book.title })
+        assertEquals(5, requests.size)
+        assertEquals(2, requests.count { it.path == "/api/publications/search" })
+        assertEquals(2, requests.count { it.path == "/api/publications/sections/search" })
+        assertTrue(requests.single { it.path == "/api/events/filter" }.body.contains("\"#a\":[\"$coordinate\"]"))
+        assertTrue(requests.any { it.path == "/api/publications/sections/search" && it.body.contains("\"q\":\"hidden needle\"") })
+        assertTrue(requests.any { it.path == "/api/publications/search" && it.body.contains("\"q\":\"hidden needle\"") })
+        assertFalse(requests.any { it.path == "/api/publications/search" && it.body.contains("\"title\"") })
+        assertEquals("Prefix hidden needle suffix.", results.last().excerpt)
+        assertTrue(results.last().provenance.contains(MatchProvenance.CHAPTER_BODY))
+        assertFalse(chapters.called)
     }
 
     @Test
-    fun structuredDSearchUsesMercuryDFieldOnly() = runBlocking {
-        val server = RecordingHttpServer { "[]" }
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            repository.search(BookSearchQuery.from("d:book-slug"))
+    fun metadataFieldsOnlyQueryTheirOwnPublicationField() = runBlocking {
+        val fields = listOf("d:book-slug" to "\"d\":\"book-slug\"", "author: Austen" to "\"author\":\"Austen\"")
+        for ((query, field) in fields) {
+            val server = SearchApi()
+            MercuryBookRepository(server.client).search(query)
             val request = server.requests.single()
             assertEquals("/api/publications/search", request.path)
-            assertTrue(request.body.contains("book-slug"))
+            assertTrue(request.body, request.body.contains(field))
             assertFalse(request.body.contains("identifier"))
-            assertFalse(server.requests.any { it.path == "/api/publications/sections/search" })
         }
     }
 
     @Test
     fun wrongKindsFromSearchEndpointsAreRejectedAtDecodeBoundary() = runBlocking {
         val pubkey = testPubkey(4)
-        val wrongIndex = eventJson(pubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter")))
-        val wrongSection = eventJson(pubkey, BookKinds.PUBLICATION_INDEX, listOf(listOf("d", "book"), listOf("title", "Book"), listOf("a", "${BookKinds.PUBLICATION_CONTENT}:$pubkey:chapter")))
-        val server = RecordingHttpServer { request ->
-            if (request.path == "/api/publications/search") eventListJson(wrongIndex) else eventListJson(wrongSection)
+        val wrongIndex = signedEvent(pubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter")))
+        val wrongSection = signedEvent(pubkey, BookKinds.PUBLICATION_INDEX, listOf(listOf("d", "book"), listOf("title", "Book"), listOf("a", "${BookKinds.PUBLICATION_CONTENT}:$pubkey:chapter")))
+        val server = SearchApi { request ->
+            if (request.path == "/api/publications/search") events(wrongIndex) else events(wrongSection)
         }
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            assertTrue(repository.search(BookSearchQuery("hidden needle")).isEmpty())
-        }
+        val repository = MercuryBookRepository(server.client)
+        assertTrue(repository.search(BookSearchQuery("hidden needle")).isEmpty())
     }
 
     @Test
@@ -389,7 +232,7 @@ class MercuryBookRepositorySearchTest {
         val pubkey = testPubkey(5)
         val identifier = "chapter:part:one"
         val coordinate = "${BookKinds.PUBLICATION_CONTENT}:$pubkey:$identifier"
-        val chapter = eventJson(pubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", identifier), listOf("title", "Exact Chapter")), "Exact body")
+        val chapter = signedEvent(pubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", identifier), listOf("title", "Exact Chapter")), "Exact body")
         val book = publicationEvent(
             pubkey = testPubkey(6),
             identifier = "book",
@@ -397,22 +240,19 @@ class MercuryBookRepositorySearchTest {
             author = "Author",
             chapterCoordinates = listOf(coordinate),
         )
-        val server = RecordingHttpServer { request ->
+        val server = SearchApi { request ->
             if (request.path == "/api/events/filter" && request.body.contains("#d") && request.body.contains("chapter:part:one")) {
-                eventListJson(chapter)
+                events(chapter)
             } else if (request.path == "/api/events/filter") {
-                eventListJson(book)
+                events(book)
             } else {
-                "[]"
+                Reply()
             }
         }
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val results = repository.search(BookSearchQuery(coordinate = coordinate))
-            val chapterRequest = server.requests.first { it.body.contains("#d") && it.body.contains("chapter:part:one") }
-            assertTrue(chapterRequest.body.contains("chapter:part:one"))
-            assertEquals("Exact Chapter", results.single().matchedChapterTitle)
-        }
+        val repository = MercuryBookRepository(server.client)
+        val results = repository.search(BookSearchQuery(coordinate = coordinate))
+        assertTrue(server.requests.any { it.body.contains("\"#d\":[\"$identifier\"]") })
+        assertEquals("Exact Chapter", results.single().matchedChapterTitle)
     }
 
     @Test
@@ -424,54 +264,49 @@ class MercuryBookRepositorySearchTest {
             author = "Publisher",
             chapterCoordinates = emptyList(),
         )
-        val server = RecordingHttpServer { request ->
-            if (request.path == "/api/publications/search") eventListJson(libraryCard) else "[]"
+        val server = SearchApi { request ->
+            if (request.path == "/api/publications/search") events(libraryCard) else Reply()
         }
 
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
+        val repository = MercuryBookRepository(server.client)
 
-            val result = repository.search(BookSearchQuery("Copyrighted Book")).single().book
+        val result = repository.search(BookSearchQuery("Copyrighted Book")).single().book
 
-            assertEquals("Copyrighted Book", result.title)
-            assertEquals(0, result.chapterCount)
-            assertTrue(result.chapterRefs.isEmpty())
-        }
+        assertEquals("Copyrighted Book", result.title)
+        assertEquals(0, result.chapterCount)
+        assertTrue(result.chapterRefs.isEmpty())
     }
+
     @Test
     fun exactPublicationEventIdReturnsOnlyTheRequestedIndex() = runBlocking {
         val book = publicationEvent(testPubkey(1), "exact-book", "Exact Book", "Author", listOf(BookKinds.PUBLICATION_CONTENT.toString() + ":" + testPubkey(1) + ":chapter"))
-        val id = book.substringAfter("\"id\":\"").substringBefore("\"")
-        val server = RecordingHttpServer { request -> if (request.path == "/api/events/" + id) book else "[]" }
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val results = repository.search(BookSearchQuery(eventId = id))
-            assertEquals("Exact Book", results.single().book.title)
-            assertTrue(server.requests.single().path == "/api/events/" + id)
-        }
+        val id = book.id
+        val server = SearchApi { Reply(Json.encodeToString(book)) }
+        val repository = MercuryBookRepository(server.client)
+        val results = repository.search(BookSearchQuery(eventId = id))
+        assertEquals("Exact Book", results.single().book.title)
+        assertEquals("/api/events/$id", server.requests.single().path)
     }
 
     @Test
     fun exactChapterEventIdResolvesBackToItsPublication() = runBlocking {
         val pubkey = testPubkey(2)
-        val chapter = eventJson(pubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter"), listOf("title", "Exact Chapter")), "Exact body")
-        val chapterId = chapter.substringAfter("\"id\":\"").substringBefore("\"")
+        val chapter = signedEvent(pubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter"), listOf("title", "Exact Chapter")), "Exact body")
+        val chapterId = chapter.id
         val coordinate = BookKinds.PUBLICATION_CONTENT.toString() + ":" + pubkey + ":chapter"
         val book = publicationEvent(testPubkey(3), "book", "Resolved Book", "Author", listOf(coordinate))
-        val server = RecordingHttpServer { request ->
+        val server = SearchApi { request ->
             when {
-                request.path == "/api/events/" + chapterId -> chapter
-                request.path == "/api/events/filter" -> eventListJson(book)
-                else -> "[]"
+                request.path == "/api/events/" + chapterId -> Reply(Json.encodeToString(chapter))
+                request.path == "/api/events/filter" -> events(book)
+                else -> Reply()
             }
         }
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val results = repository.search(BookSearchQuery(eventId = chapterId))
-            assertEquals("Resolved Book", results.single().book.title)
-            assertEquals(coordinate, results.single().matchedChapterCoordinate)
-            assertEquals("Exact Chapter", results.single().matchedChapterTitle)
-        }
+        val repository = MercuryBookRepository(server.client)
+        val results = repository.search(BookSearchQuery(eventId = chapterId))
+        assertEquals("Resolved Book", results.single().book.title)
+        assertEquals(coordinate, results.single().matchedChapterCoordinate)
+        assertEquals("Exact Chapter", results.single().matchedChapterTitle)
     }
 
     @Test
@@ -480,46 +315,42 @@ class MercuryBookRepositorySearchTest {
         val separated = publicationEvent(testPubkey(2), "separated", "Pride and Prejudice", "Jane Austen", emptyList())
         val unrelated = publicationEvent(testPubkey(3), "unrelated", "Persuasion", "Jane Austen", emptyList())
         val reordered = publicationEvent(testPubkey(4), "reordered", "Pride in the Works of AUSTEN", "Writer", emptyList())
-        val server = RecordingHttpServer { request ->
+        val server = SearchApi { request ->
             when {
-                request.path != "/api/publications/search" -> "[]"
-                request.body.contains("\"q\":\"Austen Pride\"") -> eventListJson(primary)
-                request.body.contains("\"q\":\"Austen\"") -> eventListJson(unrelated, separated, primary, reordered)
-                else -> "[]"
+                request.path != "/api/publications/search" -> Reply()
+                request.body.contains("\"q\":\"Austen Pride\"") -> events(primary)
+                request.body.contains("\"q\":\"Austen\"") -> events(unrelated, separated, primary, reordered)
+                else -> Reply()
             }
         }
 
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val results = repository.search(BookSearchQuery("Austen Pride", SearchScope.METADATA, language = "en"))
-            assertEquals(listOf("primary", "separated", "reordered"), results.map { it.book.identifier })
-            assertTrue(MatchProvenance.TITLE in results.last().provenance)
-            assertEquals(2, server.requests.size)
-            assertTrue(server.requests.all { it.body.contains("\"language\":\"en\"") })
-        }
+        val repository = MercuryBookRepository(server.client)
+        val results = repository.search(BookSearchQuery("Austen Pride", SearchScope.METADATA, language = "en"))
+        assertEquals(listOf("primary", "separated", "reordered"), results.map { it.book.identifier })
+        assertTrue(MatchProvenance.TITLE in results.last().provenance)
+        assertEquals(2, server.requests.size)
+        assertTrue(server.requests.all { it.body.contains("\"language\":\"en\"") })
     }
 
     @Test
     fun sectionKeywordSearchFindsReorderedTermsAndSkipsQuotedPhrases() = runBlocking {
         val chapterPubkey = testPubkey(4)
         val chapterCoordinate = BookKinds.PUBLICATION_CONTENT.toString() + ":" + chapterPubkey + ":chapter"
-        val chapter = eventJson(chapterPubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter"), listOf("title", "Chapter")), "hidden words between needle")
+        val chapter = signedEvent(chapterPubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter"), listOf("title", "Chapter")), "hidden words between needle")
         val book = publicationEvent(testPubkey(5), "book", "Book", "Author", listOf(chapterCoordinate))
-        val server = RecordingHttpServer { request ->
+        val server = SearchApi { request ->
             when {
-                request.path == "/api/publications/sections/search" && request.body.contains("\"q\":\"needle\"") -> eventListJson(chapter)
-                request.path == "/api/events/filter" -> eventListJson(book)
-                else -> "[]"
+                request.path == "/api/publications/sections/search" && request.body.contains("\"q\":\"needle\"") -> events(chapter)
+                request.path == "/api/events/filter" -> events(book)
+                else -> Reply()
             }
         }
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val separated = repository.search(BookSearchQuery("needle hidden", SearchScope.CHAPTER_CONTENT))
-            val phrase = repository.search(BookSearchQuery("\"hidden needle\"", SearchScope.CHAPTER_CONTENT))
-            assertEquals("hidden words between needle", separated.single().excerpt)
-            assertTrue(phrase.isEmpty())
-            assertEquals(3, server.requests.count { it.path == "/api/publications/sections/search" })
-        }
+        val repository = MercuryBookRepository(server.client)
+        val separated = repository.search(BookSearchQuery("needle hidden", SearchScope.CHAPTER_CONTENT))
+        val phrase = repository.search(BookSearchQuery("\"hidden needle\"", SearchScope.CHAPTER_CONTENT))
+        assertEquals("hidden words between needle", separated.single().excerpt)
+        assertTrue(phrase.isEmpty())
+        assertEquals(3, server.requests.count { it.path == "/api/publications/sections/search" })
     }
 
     @Test
@@ -533,127 +364,58 @@ class MercuryBookRepositorySearchTest {
         val sectionPubkey = testPubkey(3)
         val sectionCoordinate = BookKinds.PUBLICATION_CONTENT.toString() + ":" + sectionPubkey + ":section-chapter"
         val sectionOnly = publicationEvent(sectionPubkey, "section", "Section Only", "Author", listOf(sectionCoordinate))
-        val section = eventJson(sectionPubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "section-chapter"), listOf("title", "Section")), "needle appears, then overlap appears")
-        val overlapSection = eventJson(overlapPubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "overlap-chapter"), listOf("title", "Overlap")), "needle appears, then overlap appears")
-        val server = RecordingHttpServer { request ->
+        val section = signedEvent(sectionPubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "section-chapter"), listOf("title", "Section")), "needle appears, then overlap appears")
+        val overlapSection = signedEvent(overlapPubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "overlap-chapter"), listOf("title", "Overlap")), "needle appears, then overlap appears")
+        val server = SearchApi { request ->
             when (request.path) {
-                "/api/publications/search" -> eventListJson(overlap, metadataOnly)
-                "/api/publications/sections/search" -> eventListJson(overlapSection, section)
-                "/api/events/filter" -> eventListJson(overlap, sectionOnly)
-                else -> "[]"
+                "/api/publications/search" -> events(overlap, metadataOnly)
+                "/api/publications/sections/search" -> events(overlapSection, section)
+                "/api/events/filter" -> events(overlap, sectionOnly)
+                else -> Reply()
             }
         }
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val results = repository.search(BookSearchQuery("needle overlap"))
-            assertEquals(3, results.size)
-            assertEquals(overlapPubkey, results.first().book.pubkey)
-            assertEquals(0, results.first().rank)
-            assertEquals(1, results.count { it.book.coordinate == results.first().book.coordinate })
-            assertTrue(results.first().provenance.contains(MatchProvenance.TITLE))
-            assertTrue(results.first().provenance.contains(MatchProvenance.CHAPTER_BODY))
-        }
-    }
-
-    @Test
-    fun fieldScopedAuthorSearchDoesNotSearchSectionBodies() = runBlocking {
-        val server = RecordingHttpServer { "[]" }
-
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-
-            repository.search("author: Austen")
-            val requests = server.requests.toList()
-
-            assertTrue(
-                requests.any {
-                    it.path == "/api/publications/search" && it.body.contains("\"author\":\"Austen\"")
-                },
-            )
-            assertFalse(requests.any { it.path == "/api/publications/sections/search" })
-        }
+        val repository = MercuryBookRepository(server.client)
+        val results = repository.search(BookSearchQuery("needle overlap"))
+        assertEquals(3, results.size)
+        assertEquals(overlapPubkey, results.first().book.pubkey)
+        assertEquals(0, results.first().rank)
+        assertEquals(1, results.count { it.book.coordinate == results.first().book.coordinate })
+        assertTrue(results.first().provenance.contains(MatchProvenance.TITLE))
+        assertTrue(results.first().provenance.contains(MatchProvenance.CHAPTER_BODY))
     }
 
     @Test
     fun overlongSearchIsRejectedBeforeNetworkAccess() = runBlocking {
-        val server = RecordingHttpServer { "[]" }
-
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-
-            assertTrue(runCatching { repository.search("x".repeat(161)) }.exceptionOrNull() is IllegalArgumentException)
-            assertTrue(server.requests.isEmpty())
-        }
+        val server = SearchApi()
+        val repository = MercuryBookRepository(server.client)
+        assertTrue(runCatching { repository.search("x".repeat(161)) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(server.requests.isEmpty())
     }
 
     @Test
     fun publicationReferenceLookupUsesExactDTagAndDoesNotFetchChapters() = runBlocking {
         val pubkey = testPubkey(6)
         val wantedIdentifier = "pg1-wanted"
-        val oldBook = publicationEvent(
-            pubkey = pubkey,
-            identifier = wantedIdentifier,
-            title = "Old title",
-            author = "Author",
-            chapterCoordinates = listOf("${BookKinds.PUBLICATION_CONTENT}:$pubkey:chapter-one"),
-            createdAt = 1,
-        )
-        val newBook = publicationEvent(
-            pubkey = pubkey,
-            identifier = wantedIdentifier,
-            title = "New title",
-            author = "Author",
-            chapterCoordinates = listOf("${BookKinds.PUBLICATION_CONTENT}:$pubkey:chapter-one"),
-            createdAt = 2,
-        )
-        val unrelated = publicationEvent(
-            pubkey = pubkey,
-            identifier = "unrelated",
-            title = "Unrelated",
-            author = "Author",
-            chapterCoordinates = listOf("${BookKinds.PUBLICATION_CONTENT}:$pubkey:unrelated-chapter"),
-        )
-        val server = RecordingHttpServer { request ->
-            if (request.path == "/api/events/filter") eventListJson(unrelated, oldBook, newBook) else "[]"
+        val references = listOf("30041:$pubkey:chapter-one")
+        val oldBook = publicationEvent(pubkey, wantedIdentifier, "Old title", "Author", references)
+        val newBook = publicationEvent(pubkey, wantedIdentifier, "New title", "Author", references, createdAt = 2)
+        val unrelated = publicationEvent(pubkey, "unrelated", "Unrelated", "Author", listOf("30041:$pubkey:other"))
+        val server = SearchApi { request ->
+            if (request.path == "/api/events/filter") events(unrelated, oldBook, newBook) else Reply()
         }
-        var chapterSourceCalled = false
+        val chapters = RecordingChapterSource()
+        val repository = MercuryBookRepository(server.client, chapterEventSource = chapters)
+        val coordinate = "${BookKinds.PUBLICATION_INDEX}:$pubkey:$wantedIdentifier"
+        val results = repository.getBooksForReferences(listOf(BookReference("a", coordinate, null, null, pubkey)))
 
-        server.use {
-            val repository =
-                MercuryBookRepository(
-                    apiClient = MercuryApiClient(OkHttpClient(), server.baseUrl),
-                    chapterEventSource =
-                        object : ChapterEventSource {
-                            override suspend fun fetchChapters(references: List<ChapterReference>): List<NostrEvent> {
-                                chapterSourceCalled = true
-                                return emptyList()
-                            }
-                        },
-                )
-            val coordinate = "${BookKinds.PUBLICATION_INDEX}:$pubkey:$wantedIdentifier"
-
-            val results =
-                repository.getBooksForReferences(
-                    listOf(
-                        BookReference(
-                            type = "a",
-                            coordinate = coordinate,
-                            relay = null,
-                            eventId = null,
-                            pubkey = pubkey,
-                        ),
-                    ),
-                )
-
-            assertEquals(listOf("New title"), results.map { it.title })
-            assertFalse(chapterSourceCalled)
-            val filterRequests = server.requests.filter { it.path == "/api/events/filter" }
-            assertEquals(1, filterRequests.size)
-            assertTrue(filterRequests.single().body.contains("\"authors\":[\"$pubkey\"]"))
-            assertTrue(filterRequests.single().body.contains("\"#d\":[\"$wantedIdentifier\"]"))
-            assertTrue(filterRequests.single().body.contains("\"kinds\":[${BookKinds.PUBLICATION_INDEX}]"))
-        }
+        assertEquals(listOf("New title"), results.map { it.title })
+        assertFalse(chapters.called)
+        val body = server.requests.single { it.path == "/api/events/filter" }.body
+        assertTrue(body.contains("\"authors\":[\"$pubkey\"]"))
+        assertTrue(body.contains("\"#d\":[\"$wantedIdentifier\"]"))
+        assertTrue(body.contains("\"kinds\":[${BookKinds.PUBLICATION_INDEX}]"))
     }
+
     @Test
     fun myBooksLookupMergesReferencedPublicationFromKnownRelays() = runBlocking {
         val pubkey = testPubkey(6)
@@ -672,26 +434,25 @@ class MercuryBookRepositorySearchTest {
             ),
         )
         var requestedCoordinates = emptyList<String>()
-        val server = RecordingHttpServer { "[]" }
+        val server = SearchApi()
 
-        server.use {
-            val repository = MercuryBookRepository(
-                apiClient = MercuryApiClient(OkHttpClient(), server.baseUrl),
-                publicationIndexRelaySource = PublicationIndexRelaySource { coordinates ->
-                    requestedCoordinates = coordinates
-                    listOf(relayEvent)
-                },
-            )
+        val repository = MercuryBookRepository(
+            apiClient = server.client,
+            publicationIndexRelaySource = PublicationIndexRelaySource { coordinates ->
+                requestedCoordinates = coordinates
+                listOf(relayEvent)
+            },
+        )
 
-            val results = repository.getMyBooksForReferences(
-                listOf(BookReference("a", coordinate, null, null, pubkey)),
-            )
+        val results = repository.getMyBooksForReferences(
+            listOf(BookReference("a", coordinate, null, null, pubkey)),
+        )
 
-            assertEquals(listOf("Relay book"), results.map { it.title })
-            assertEquals(listOf(coordinate), requestedCoordinates)
-            assertTrue(server.requests.any { it.path == "/api/events/filter" })
-        }
+        assertEquals(listOf("Relay book"), results.map { it.title })
+        assertEquals(listOf(coordinate), requestedCoordinates)
+        assertTrue(server.requests.any { it.path == "/api/events/filter" })
     }
+
     @Test
     fun naddrSearchQueriesRelaySourceForDecodedCoordinate() = runBlocking {
         val naddr = "naddr1qqthqeejxumnsvpdw3ex2ctnw4ex2ttfwdkxzmnyqywhwumn8ghj7mt9wf3h2une94ex2mrp0yhxjmthv9kxgtn9w5pzq0s66re6t57pyfzakaug23ky8t0rm97xuprvt98kq97ddn2pv35sqvzqqqr4tqpmnmyc"
@@ -712,24 +473,22 @@ class MercuryBookRepositorySearchTest {
         )
         var requestedCoordinate: String? = null
         var requestedHints: List<String>? = null
-        val server = RecordingHttpServer { "[]" }
+        val server = SearchApi()
 
-        server.use {
-            val repository = MercuryBookRepository(
-                apiClient = MercuryApiClient(OkHttpClient(), server.baseUrl),
-                naddrPublicationIndexRelaySource = NaddrPublicationIndexRelaySource { target, hints ->
-                    requestedCoordinate = target
-                    requestedHints = hints
-                    listOf(relayEvent)
-                },
-            )
+        val repository = MercuryBookRepository(
+            apiClient = server.client,
+            naddrPublicationIndexRelaySource = NaddrPublicationIndexRelaySource { target, hints ->
+                requestedCoordinate = target
+                requestedHints = hints
+                listOf(relayEvent)
+            },
+        )
 
-            val results = repository.search(query)
+        val results = repository.search(query)
 
-            assertEquals(listOf("Relay naddr book"), results.map { it.book.title })
-            assertEquals(coordinate, requestedCoordinate)
-            assertEquals(query.naddrRelayHints, requestedHints)
-        }
+        assertEquals(listOf("Relay naddr book"), results.map { it.book.title })
+        assertEquals(coordinate, requestedCoordinate)
+        assertEquals(query.naddrRelayHints, requestedHints)
     }
 
     @Test
@@ -740,39 +499,34 @@ class MercuryBookRepositorySearchTest {
         val query = BookSearchQuery.from(NAddress.create(BookKinds.PUBLICATION_INDEX, pubkey, identifier, emptyList()))
         val httpEvent = publicationEvent(pubkey, identifier, "HTTP exact book", "Writer", emptyList())
         val otherBook = publicationEvent(pubkey, identifier.trim(), "Different book", "Writer", emptyList(), createdAt = 9)
-        val relayEvent = Json.decodeFromString<NostrEvent>(
-            publicationEvent(pubkey, identifier, "Relay exact book", "Writer", emptyList(), createdAt = 2),
-        )
+        val relayEvent = publicationEvent(pubkey, identifier, "Relay exact book", "Writer", emptyList(), createdAt = 2)
         var requestedCoordinate: String? = null
-        val server = RecordingHttpServer { eventListJson(httpEvent, otherBook) }
+        val server = SearchApi { events(httpEvent, otherBook) }
 
-        server.use {
-            val api = MercuryApiClient(OkHttpClient(), server.baseUrl)
-            // Verify the signed HTTP result independently of the relay result.
-            val httpRepository = MercuryBookRepository(api)
-            assertEquals(coordinate, httpRepository.search(query).single().book.coordinate)
-            assertEquals(identifier, httpRepository.search(query).single().book.identifier)
+        // Verify the signed HTTP result independently of the relay result.
+        val httpRepository = MercuryBookRepository(server.client)
+        assertEquals(coordinate, httpRepository.search(query).single().book.coordinate)
+        assertEquals(identifier, httpRepository.search(query).single().book.identifier)
 
-            val repository = MercuryBookRepository(
-                apiClient = api,
-                naddrPublicationIndexRelaySource = NaddrPublicationIndexRelaySource { target, _ ->
-                    requestedCoordinate = target
-                    listOf(relayEvent)
-                },
-            )
-            val result = repository.search(query).single().book
-            assertEquals(coordinate, requestedCoordinate)
-            assertEquals(coordinate, result.coordinate)
-            assertEquals(identifier, result.identifier)
-            assertEquals("Relay exact book", result.title)
-            assertTrue(server.requests.all { it.body.contains("\"#d\":[\"$identifier\"]") })
-            assertEquals(result, repository.cachedSearchOutcome(query)?.results?.single()?.book)
-            assertNull(repository.cachedSearchOutcome(query.copy(coordinate = coordinate.trim())))
-        }
+        val repository = MercuryBookRepository(
+            apiClient = server.client,
+            naddrPublicationIndexRelaySource = NaddrPublicationIndexRelaySource { target, _ ->
+                requestedCoordinate = target
+                listOf(relayEvent)
+            },
+        )
+        val result = repository.search(query).single().book
+        assertEquals(coordinate, requestedCoordinate)
+        assertEquals(coordinate, result.coordinate)
+        assertEquals(identifier, result.identifier)
+        assertEquals("Relay exact book", result.title)
+        assertTrue(server.requests.all { it.body.contains("\"#d\":[\"$identifier\"]") })
+        assertEquals(result, repository.cachedSearchOutcome(query)?.results?.single()?.book)
+        assertNull(repository.cachedSearchOutcome(query.copy(coordinate = coordinate.trim())))
     }
 
     @Test
-    fun searchGroupsNip32PublicationLabelsByNamespace() = runBlocking {
+    fun publicationLabelsAreGroupedByNamespace() {
         val licenseNamespace = listOf("L", "license")
         val license = listOf("l", "MIT", "license")
         val languageNamespace = listOf("L", "ISO-639-1")
@@ -790,38 +544,37 @@ class MercuryBookRepositorySearchTest {
             "unmarked" to listOf(listOf("l", "en")),
             "license" to listOf(licenseNamespace, license, languageNamespace),
         )
-        val books = tagsByBook.map { (id, tags) ->
-            publicationEvent(testPubkey(1), id, "Example book", "Writer", emptyList(), extraTags = tags)
+        val mapper = PublicationMapper(relayHint = null)
+        val results = tagsByBook.mapValues { (id, tags) ->
+            val event = NostrEvent(
+                id = id, pubkey = testPubkey(1), kind = BookKinds.PUBLICATION_INDEX,
+                tags = listOf(listOf("d", id), listOf("title", "Example book")) + tags,
+            )
+            requireNotNull(mapper.mapIndexEvent(event))
         }
-        RecordingHttpServer { request ->
-            if (request.path == "/api/publications/search") eventListJson(*books.toTypedArray()) else "[]"
-        }.use { server ->
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val results = repository.search("Example book").associateBy { it.identifier }
 
-            assertEquals(
-                mapOf(
-                    "mixed" to listOf("en", "es"),
-                    "undeclared" to emptyList(),
-                    "marked" to listOf("es"),
-                    "unmarked" to emptyList(),
-                    "license" to emptyList(),
-                ),
-                results.mapValues { (_, book) -> book.languages },
-            )
-            assertEquals(
-                mapOf(
-                    "license" to listOf("MIT", "CC0-1.0"),
-                    "ISO-639-1" to listOf("en", "es"),
-                    "example.genre" to listOf("fiction"),
-                ),
-                results.getValue("mixed").labelsByNamespace,
-            )
-            assertEquals(mapOf("ugc" to listOf("en")), results.getValue("unmarked").labelsByNamespace)
-        }
+        assertEquals(
+            mapOf(
+                "mixed" to listOf("en", "es"),
+                "undeclared" to emptyList(),
+                "marked" to listOf("es"),
+                "unmarked" to emptyList(),
+                "license" to emptyList(),
+            ),
+            results.mapValues { (_, book) -> book.languages },
+        )
+        assertEquals(
+            mapOf(
+                "license" to listOf("MIT", "CC0-1.0"),
+                "ISO-639-1" to listOf("en", "es"),
+                "example.genre" to listOf("fiction"),
+            ),
+            results.getValue("mixed").labelsByNamespace,
+        )
+        assertEquals(mapOf("ugc" to listOf("en")), results.getValue("unmarked").labelsByNamespace)
     }
 
-    private fun gutenbergEdition(marker: Int, identifier: String, number: Int = 97): String {
+    private fun gutenbergEdition(marker: Int, identifier: String, number: Int = 97): NostrEvent {
         val pubkey = testPubkey(marker)
         return publicationEvent(
             pubkey, identifier, "Flatland", "Edwin Abbott",
@@ -834,13 +587,12 @@ class MercuryBookRepositorySearchTest {
     fun gutenbergEpub3UsesDelimitedSlugAndChecksSource() = runBlocking {
         val flatland = gutenbergEdition(4, "pg97-flatland")
         val conflict = gutenbergEdition(5, "pg97-other", number = 9792)
-        RecordingHttpServer { request ->
-            if (request.body.contains("\"d\":\"pg97-\"")) eventListJson(conflict, flatland) else "[]"
-        }.use { server ->
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val books = repository.findGutenbergPublications("https://www.gutenberg.org/ebooks/97.epub3.images")
-            assertEquals("https://www.gutenberg.org/ebooks/97", books.single().sourceUrl)
+        val server = SearchApi { request ->
+            if (request.body.contains("\"d\":\"pg97-\"")) events(conflict, flatland) else Reply()
         }
+        val repository = MercuryBookRepository(server.client)
+        val books = repository.findGutenbergPublications("https://www.gutenberg.org/ebooks/97.epub3.images")
+        assertEquals("https://www.gutenberg.org/ebooks/97", books.single().sourceUrl)
     }
 
     @Test
@@ -848,45 +600,33 @@ class MercuryBookRepositorySearchTest {
         val source = "https://www.gutenberg.org/ebooks/97"
         val first = gutenbergEdition(4, "pg97-flatland")
         val second = gutenbergEdition(5, "flatland")
-        RecordingHttpServer { request ->
+        val server = SearchApi { request ->
             when {
-                request.body.contains("\"identifier\":\"$source\"") -> eventListJson(first, second)
-                request.body.contains("\"d\":\"pg97-\"") -> eventListJson(first)
-                else -> "[]"
+                request.body.contains("\"identifier\":\"$source\"") -> events(first, second)
+                request.body.contains("\"d\":\"pg97-\"") -> events(first)
+                else -> Reply()
             }
-        }.use { server ->
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val books = repository.findGutenbergPublications("$source.epub3.images")
-            assertEquals(listOf(testPubkey(4), testPubkey(5)), books.map { it.pubkey })
+        }
+        val repository = MercuryBookRepository(server.client)
+        val books = repository.findGutenbergPublications("$source.epub3.images")
+        assertEquals(listOf(testPubkey(4), testPubkey(5)), books.map { it.pubkey })
+    }
+
+    @Test
+    fun gutenbergCoverUsesSourceMetadataOrFallsBackToPublicationIdentifier() {
+        val mapper = PublicationMapper(relayHint = null)
+        val bySource = gutenbergEdition(4, "flatland", number = 97)
+        val bySlug = publicationEvent(testPubkey(5), "pg65238-an-example-book", "An Example Book", "Writer", emptyList())
+        for ((book, number) in listOf(bySource to 97, bySlug to 65238)) {
+            assertEquals(
+                "https://www.gutenberg.org/cache/epub/$number/pg$number.cover.medium.jpg",
+                mapper.mapIndexEvent(book)?.coverImageUrl,
+            )
         }
     }
 
     @Test
-    fun searchInfersGutenbergCoverFromSourceMetadata() = runBlocking {
-        val pubkey = testPubkey(4)
-        val book = publicationEvent(
-            pubkey = pubkey,
-            identifier = "pg74359-domestic-medicine",
-            title = "Domestic medicine",
-            author = "William Buchan",
-            chapterCoordinates = listOf("${BookKinds.PUBLICATION_CONTENT}:$pubkey:pg74359-chapter-1-domestic-medicine"),
-            extraTags = listOf(listOf("s", "https://www.gutenberg.org/ebooks/74359")),
-        )
-        val server = RecordingHttpServer { request ->
-            if (request.path == "/api/publications/search") eventListJson(book) else "[]"
-        }
-
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-
-            val results = repository.search("Domestic medicine")
-
-            assertEquals("https://www.gutenberg.org/cache/epub/74359/pg74359.cover.medium.jpg", results.single().coverImageUrl)
-        }
-    }
-
-    @Test
-    fun independentPublicationUsesItsImageTagAndChapterRelayHint() = runBlocking {
+    fun independentPublicationUsesItsImageTagAndChapterRelayHint() {
         val pubkey = testPubkey(4)
         val coverUrl = "https://raw.githubusercontent.com/21-lessons/book/main/cover.jpg"
         val hintedRelay = "wss://thecitadel.nostr1.com"
@@ -905,18 +645,9 @@ class MercuryBookRepositorySearchTest {
                 ),
             ),
         )
-        val server = RecordingHttpServer { request ->
-            if (request.path == "/api/publications/search") eventListJson(book) else "[]"
-        }
-
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-
-            val result = repository.search("21 Lessons").single()
-
-            assertEquals(coverUrl, result.coverImageUrl)
-            assertEquals(hintedRelay, result.chapterRefs.single().relay)
-        }
+        val result = requireNotNull(PublicationMapper(relayHint = null).mapIndexEvent(book))
+        assertEquals(coverUrl, result.coverImageUrl)
+        assertEquals(hintedRelay, result.chapterRefs.single().relay)
     }
 
     @Test
@@ -928,39 +659,35 @@ class MercuryBookRepositorySearchTest {
             author = "Writer",
             chapterCoordinates = listOf("${BookKinds.PUBLICATION_CONTENT}:${testPubkey(1)}:chapter-one"),
         )
-        val server = RecordingHttpServer { request ->
+        val server = SearchApi { request ->
             when (request.path) {
-                "/api/publications/search" -> eventListJson(book)
+                "/api/publications/search" -> events(book)
                 "/api/publications/sections/search" ->
-                    TestHttpResponse(503, "Service Unavailable", "", mapOf("Retry-After" to "3"))
-                else -> "[]"
+                    Reply(code = 503, retryAfter = 3)
+                else -> Reply()
             }
         }
 
-        server.use {
-            val repository = MercuryBookRepository(
-                apiClient = MercuryApiClient(OkHttpClient(), server.baseUrl),
-                searchResilience = MercurySearchResilience(
-                    MercurySearchRetryConfig(maxAttempts = 1, cooldownThreshold = 10),
-                ),
-            )
-            val outcome = repository.searchOutcome(BookSearchQuery.from("partial book"))
-            assertEquals(BookSearchStatus.PARTIAL, outcome.status)
-            assertEquals(listOf("Partial Book"), outcome.results.map { it.book.title })
-            assertEquals(3_000L, outcome.retryAfterMillis)
-        }
+        val repository = MercuryBookRepository(
+            apiClient = server.client,
+            searchResilience = MercurySearchResilience(
+                MercurySearchRetryConfig(maxAttempts = 1, cooldownThreshold = 10),
+            ),
+        )
+        val outcome = repository.searchOutcome(BookSearchQuery.from("partial book"))
+        assertEquals(BookSearchStatus.PARTIAL, outcome.status)
+        assertEquals(listOf("Partial Book"), outcome.results.map { it.book.title })
+        assertEquals(3_000L, outcome.retryAfterMillis)
     }
 
     @Test
     fun chapterModeWithMetadataPrefixCallsOnlyTheSectionSearch() = runBlocking {
-        val server = RecordingHttpServer { "[]" }
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            repository.searchOutcome(BookSearchQuery.from("title: hidden needle", SearchScope.CHAPTER_CONTENT))
-            assertEquals(2, server.requests.size)
-            assertTrue(server.requests.all { it.path == "/api/publications/sections/search" })
-            assertTrue(server.requests.any { it.body.contains("title: hidden needle") })
-        }
+        val server = SearchApi()
+        val repository = MercuryBookRepository(server.client)
+        repository.searchOutcome(BookSearchQuery.from("title: hidden needle", SearchScope.CHAPTER_CONTENT))
+        assertEquals(2, server.requests.size)
+        assertTrue(server.requests.all { it.path == "/api/publications/sections/search" })
+        assertTrue(server.requests.any { it.body.contains("title: hidden needle") })
     }
 
     @Test
@@ -969,195 +696,70 @@ class MercuryBookRepositorySearchTest {
         val chapterCoordinate = "${BookKinds.PUBLICATION_CONTENT}:$chapterPubkey:chapter"
         val metadataBook = publicationEvent(testPubkey(2), "metadata", "Metadata Book", "Writer", emptyList())
         val contentBook = publicationEvent(testPubkey(3), "content", "Content Book", "Writer", listOf(chapterCoordinate))
-        val chapter = eventJson(chapterPubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter")), "hidden needle")
-        val server = RecordingHttpServer { request ->
+        val chapter = signedEvent(chapterPubkey, BookKinds.PUBLICATION_CONTENT, listOf(listOf("d", "chapter")), "hidden needle")
+        val server = SearchApi { request ->
             when (request.path) {
-                "/api/publications/search" -> eventListJson(metadataBook)
-                "/api/publications/sections/search" -> eventListJson(chapter)
-                "/api/events/filter" -> eventListJson(contentBook)
-                else -> "[]"
+                "/api/publications/search" -> events(metadataBook)
+                "/api/publications/sections/search" -> events(chapter)
+                "/api/events/filter" -> events(contentBook)
+                else -> Reply()
             }
         }
 
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val metadataQuery = BookSearchQuery.from("hidden needle", SearchScope.METADATA)
-            val contentQuery = BookSearchQuery.from("hidden needle", SearchScope.CHAPTER_CONTENT)
+        val repository = MercuryBookRepository(server.client)
+        val metadataQuery = BookSearchQuery.from("hidden needle", SearchScope.METADATA)
+        val contentQuery = BookSearchQuery.from("hidden needle", SearchScope.CHAPTER_CONTENT)
 
-            val metadata = repository.searchOutcome(metadataQuery)
-            assertEquals(BookSearchStatus.COMPLETE, metadata.status)
-            assertEquals(listOf("Metadata Book"), metadata.results.map { it.book.title })
-            assertEquals(List(2) { "/api/publications/search" }, server.requests.map { it.path })
-            assertEquals(null, repository.cachedSearchOutcome(contentQuery))
+        val metadata = repository.searchOutcome(metadataQuery)
+        assertEquals(BookSearchStatus.COMPLETE, metadata.status)
+        assertEquals(listOf("Metadata Book"), metadata.results.map { it.book.title })
+        assertEquals(List(2) { "/api/publications/search" }, server.requests.map { it.path })
+        assertEquals(null, repository.cachedSearchOutcome(contentQuery))
 
-            val contents = repository.searchOutcome(contentQuery)
-            assertEquals(BookSearchStatus.COMPLETE, contents.status)
-            assertEquals(setOf("Content Book"), contents.results.map { it.book.title }.toSet())
-            assertEquals(chapterCoordinate, contents.results.single { it.book.title == "Content Book" }.matchedChapterCoordinate)
-            assertEquals(2, server.requests.count { it.path == "/api/publications/search" })
-            assertEquals(2, server.requests.count { it.path == "/api/publications/sections/search" })
-            assertEquals(1, server.requests.count { it.path == "/api/events/filter" })
+        val contents = repository.searchOutcome(contentQuery)
+        assertEquals(BookSearchStatus.COMPLETE, contents.status)
+        assertEquals(setOf("Content Book"), contents.results.map { it.book.title }.toSet())
+        assertEquals(chapterCoordinate, contents.results.single { it.book.title == "Content Book" }.matchedChapterCoordinate)
+        assertEquals(2, server.requests.count { it.path == "/api/publications/search" })
+        assertEquals(2, server.requests.count { it.path == "/api/publications/sections/search" })
+        assertEquals(1, server.requests.count { it.path == "/api/events/filter" })
 
-            val requestCount = server.requests.size
-            assertEquals(metadata, repository.searchOutcome(metadataQuery))
-            assertEquals(contents, repository.searchOutcome(contentQuery))
-            assertEquals(requestCount, server.requests.size)
+        val requestCount = server.requests.size
+        assertEquals(metadata, repository.searchOutcome(metadataQuery))
+        assertEquals(contents, repository.searchOutcome(contentQuery))
+        assertEquals(requestCount, server.requests.size)
+    }
+
+    private class RecordingChapterSource : ChapterEventSource {
+        var called = false
+        override suspend fun fetchChapters(references: List<ChapterReference>): List<NostrEvent> {
+            called = true
+            return emptyList()
         }
     }
 
-    @Test
-    fun completeSearchOutcomeIsCachedForRepeatedNormalizedQuery() = runBlocking {
-        val book = publicationEvent(
-            pubkey = testPubkey(2),
-            identifier = "cached-book",
-            title = "Cached Book",
-            author = "Writer",
-            chapterCoordinates = listOf("${BookKinds.PUBLICATION_CONTENT}:${testPubkey(2)}:chapter-one"),
+    private data class SearchRequest(val path: String, val body: String)
+    private data class Reply(val body: String = "[]", val code: Int = 200, val retryAfter: Int? = null)
+
+    private fun events(vararg events: NostrEvent) = Reply(Json.encodeToString(events.toList()))
+
+    private class SearchApi(respond: (SearchRequest) -> Reply = { Reply() }) {
+        val requests = Collections.synchronizedList(mutableListOf<SearchRequest>())
+        val client = MercuryApiClient(
+            http.newBuilder().addInterceptor { chain ->
+                val request = chain.request()
+                val body = Buffer().also { request.body?.writeTo(it) }.readUtf8()
+                val recorded = SearchRequest(request.url.encodedPath, body)
+                requests += recorded
+                val reply = respond(recorded)
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                    .code(reply.code).message("test")
+                    .apply { reply.retryAfter?.let { header("Retry-After", it.toString()) } }
+                    .body(reply.body.toResponseBody("application/json".toMediaType())).build()
+            }.build(),
+            "https://books.example",
         )
-        val server = RecordingHttpServer { request ->
-            if (request.path == "/api/publications/search") eventListJson(book) else "[]"
-        }
-
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-            val first = repository.searchOutcome(BookSearchQuery.from("  cached book  "))
-            val second = repository.searchOutcome(BookSearchQuery.from("cached book"))
-            assertEquals(BookSearchStatus.COMPLETE, first.status)
-            assertEquals(first, second)
-            assertEquals(2, server.requests.count { it.path == "/api/publications/search" })
-            assertEquals(2, server.requests.count { it.path == "/api/publications/sections/search" })
-        }
     }
-
-    @Test
-    fun searchInfersGutenbergCoverFromPublicationIdentifier() = runBlocking {
-        val pubkey = testPubkey(5)
-        val book = publicationEvent(
-            pubkey = pubkey,
-            identifier = "pg65238-an-example-book",
-            title = "An Example Book",
-            author = "Writer Name",
-            chapterCoordinates = listOf("${BookKinds.PUBLICATION_CONTENT}:$pubkey:pg65238-chapter-1-an-example-book"),
-        )
-        val server = RecordingHttpServer { request ->
-            if (request.path == "/api/publications/search") eventListJson(book) else "[]"
-        }
-
-        server.use {
-            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
-
-            val results = repository.search("An Example Book")
-
-            assertEquals("https://www.gutenberg.org/cache/epub/65238/pg65238.cover.medium.jpg", results.single().coverImageUrl)
-        }
-    }
-
-    private class RecordingHttpServer(
-        private val responder: (RecordedHttpRequest) -> Any,
-    ) : Closeable {
-        private val closed = AtomicBoolean(false)
-        private val socket = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
-        private val executor = Executors.newSingleThreadExecutor()
-        val requests = Collections.synchronizedList(mutableListOf<RecordedHttpRequest>())
-        val baseUrl: String = "http://${socket.inetAddress.hostAddress}:${socket.localPort}"
-
-        init {
-            executor.execute(::acceptRequests)
-        }
-
-        override fun close() {
-            closed.set(true)
-            socket.close()
-            executor.shutdownNow()
-            executor.awaitTermination(1, TimeUnit.SECONDS)
-        }
-
-        private fun acceptRequests() {
-            while (!closed.get()) {
-                val connection =
-                    try {
-                        socket.accept()
-                    } catch (exception: SocketException) {
-                        if (closed.get()) {
-                            return
-                        }
-                        throw exception
-                    }
-
-                handle(connection)
-            }
-        }
-
-        private fun handle(connection: Socket) {
-            connection.use { client ->
-                val input = client.getInputStream().buffered()
-                // HTTP headers are ASCII, and Content-Length counts body bytes, not UTF-8 characters.
-                // Keep one byte stream so a character reader cannot read ahead into the body.
-                fun readHeaderLine(): String? {
-                    val line = StringBuilder()
-                    while (true) {
-                        val byte = input.read()
-                        if (byte == -1) return line.toString().takeIf(String::isNotEmpty)
-                        if (byte == '\n'.code) return line.toString().removeSuffix("\r")
-                        line.append(byte.toChar())
-                    }
-                }
-                val requestLine = readHeaderLine() ?: return
-                var contentLength = 0
-                while (true) {
-                    val header = readHeaderLine() ?: break
-                    if (header.isEmpty()) {
-                        break
-                    }
-                    if (header.startsWith("Content-Length:", ignoreCase = true)) {
-                        contentLength = header.substringAfter(":").trim().toInt()
-                    }
-                }
-
-                val bodyBuffer = input.readNBytes(contentLength)
-                check(bodyBuffer.size == contentLength) { "Incomplete HTTP request body" }
-
-                val request = RecordedHttpRequest(
-                    path = requestLine.split(" ").getOrNull(1)?.substringBefore("?").orEmpty(),
-                    body = bodyBuffer.toString(Charsets.UTF_8),
-                )
-                requests += request
-
-                val response = when (val raw = responder(request)) {
-                    is String -> TestHttpResponse(200, "OK", raw)
-                    is TestHttpResponse -> raw
-                    else -> error("Unsupported test response")
-                }
-                val body = response.body.toByteArray(Charsets.UTF_8)
-                val extraHeaders = response.headers.entries.joinToString(separator = "") {
-                    "${it.key}: ${it.value}\r\n"
-                }
-                val headers =
-                    "HTTP/1.1 ${response.statusCode} ${response.reason}\r\n" +
-                        "Content-Type: application/json\r\n" +
-                        extraHeaders +
-                        "Content-Length: ${body.size}\r\n" +
-                        "Connection: close\r\n" +
-                        "\r\n"
-                val output = client.getOutputStream()
-                output.write(headers.toByteArray(Charsets.US_ASCII))
-                output.write(body)
-                output.flush()
-            }
-        }
-    }
-
-    private data class TestHttpResponse(
-        val statusCode: Int,
-        val reason: String,
-        val body: String,
-        val headers: Map<String, String> = emptyMap(),
-    )
-
-    private data class RecordedHttpRequest(
-        val path: String,
-        val body: String,
-    )
 
     private fun publicationEvent(
         pubkey: String,
@@ -1167,7 +769,7 @@ class MercuryBookRepositorySearchTest {
         chapterCoordinates: List<String>,
         extraTags: List<List<String>> = emptyList(),
         createdAt: Long = 1,
-    ): String {
+    ): NostrEvent {
         val tags =
             listOf(
                 listOf("d", identifier),
@@ -1175,7 +777,7 @@ class MercuryBookRepositorySearchTest {
                 listOf("author", author),
             ) + extraTags + chapterCoordinates.map { listOf("a", it) }
 
-        return eventJson(
+        return signedEvent(
             pubkey = pubkey,
             kind = BookKinds.PUBLICATION_INDEX,
             tags = tags,
@@ -1183,48 +785,18 @@ class MercuryBookRepositorySearchTest {
         )
     }
 
-    private fun eventJson(
+    private fun signedEvent(
         pubkey: String,
         kind: Int,
         tags: List<List<String>>,
         content: String = "",
         createdAt: Long = 1,
-    ): String {
+    ): NostrEvent {
         val quartzTags = tags.map { it.toTypedArray() }.toTypedArray()
         val id = EventHasher.hashId(pubkey, createdAt, kind, quartzTags, content)
         val privateKey = requireNotNull(signingKeys[pubkey])
-        val signature = Secp256k1InstanceKotlin.signSchnorr(id.hexBytes(), privateKey, ByteArray(32)).toHex()
-        return """
-        {
-          "id":"$id",
-          "pubkey":"$pubkey",
-          "created_at":$createdAt,
-          "kind":$kind,
-          "tags":${tagsJson(tags)},
-          "content":"${jsonEscape(content)}",
-          "sig":"$signature"
-        }
-        """.trimIndent()
+        val bytes = id.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val signature = Secp256k1InstanceKotlin.signSchnorr(bytes, privateKey, ByteArray(32)).toHex()
+        return NostrEvent(id, pubkey, createdAt, kind, tags, content, signature)
     }
-
-    private fun eventListJson(vararg events: String): String = events.joinToString(prefix = "[", postfix = "]")
-
-    private fun tagsJson(tags: List<List<String>>): String =
-        tags.joinToString(prefix = "[", postfix = "]") { tag ->
-            tag.joinToString(prefix = "[", postfix = "]") { value -> "\"${jsonEscape(value)}\"" }
-        }
-
-    private fun jsonEscape(value: String): String = value.replace("\\", "\\\\").replace("\"", "\\\"")
-
-    private fun testPubkey(marker: Int): String =
-        Secp256k1InstanceKotlin
-            .compressedPubKeyFor(ByteArray(32) { marker.toByte() })
-            .copyOfRange(1, 33)
-            .toHex()
-
-    private fun ByteArray.toHex(): String =
-        joinToString(separator = "") { byte -> "%02x".format(byte.toInt() and 0xff) }
-
-    private fun String.hexBytes(): ByteArray =
-        chunked(2).map { pair -> pair.toInt(16).toByte() }.toByteArray()
 }

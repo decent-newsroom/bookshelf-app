@@ -17,125 +17,94 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
-import java.nio.file.Files
 
 class OfflineBookCacheTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+    private val root get() = temporaryFolder.root
+
     @Test
     fun contentSearchUsesAvailableCachedChapters() = runBlocking {
-        val root = Files.createTempDirectory("reader-cache-search").toFile()
-        try {
-            val cache = OfflineBookCache(root)
-            val original = bookDetail()
-            val book = original.copy(chapters = original.chapters.map { it.copy(content = "A hidden Needle in the text") })
-            cache.save(book)
-            assertEquals(setOf(book.summary.coordinate), cache.findContentMatches(listOf(book.summary.coordinate, "missing"), "needle"))
-            assertTrue(cache.findContentMatches(listOf(book.summary.coordinate), "absent phrase").isEmpty())
-            assertTrue(cache.findContentMatches(listOf(book.summary.coordinate), " ").isEmpty())
-            cache.clear()
-            assertTrue(cache.findContentMatches(listOf(book.summary.coordinate), "needle").isEmpty())
-        } finally {
-            root.deleteRecursively()
-        }
+        val cache = OfflineBookCache(root)
+        val original = bookDetail()
+        val book = original.copy(chapters = original.chapters.map { it.copy(content = "A hidden Needle in the text") })
+        cache.save(book)
+        assertEquals(setOf(book.summary.coordinate), cache.findContentMatches(listOf(book.summary.coordinate, "missing"), "needle"))
+        assertTrue(cache.findContentMatches(listOf(book.summary.coordinate), "absent phrase").isEmpty())
+        assertTrue(cache.findContentMatches(listOf(book.summary.coordinate), " ").isEmpty())
+        cache.clear()
+        assertTrue(cache.findContentMatches(listOf(book.summary.coordinate), "needle").isEmpty())
     }
+
     @Test
     fun audiobookMetadataRoundTripsInDetachedAndSavedSnapshots() = runBlocking {
-        val root = Files.createTempDirectory("audiobook-reader-snapshot").toFile()
-        try {
-            val book = nestedBook()
-            val audio = AudiobookTrack("https://archive.org/audio.mp3", "audio/mpeg", 798, "Kristen McQuillin")
-            val audiobook = book.copy(
-                summary = book.summary.copy(type = "audiobook", audioDurationSeconds = 10_731),
-                chapters = book.chapters.map { it.copy(content = null, renderedHtml = null, audio = audio) },
-            )
-            val cache = OfflineBookCache(root)
-            cache.save(audiobook)
+        val book = nestedBook()
+        val audio = AudiobookTrack("https://archive.org/audio.mp3", "audio/mpeg", 798, "Kristen McQuillin")
+        val audiobook = book.copy(
+            summary = book.summary.copy(type = "audiobook", audioDurationSeconds = 10_731),
+            chapters = book.chapters.map { it.copy(content = null, renderedHtml = null, audio = audio) },
+        )
+        val cache = OfflineBookCache(root)
+        cache.save(audiobook)
 
-            val detached = OfflineBookCache.encodeDetail(audiobook)
-            val loadedFromCache = requireNotNull(cache.load(audiobook.summary.coordinate))
-            val loadedFromManifest = requireNotNull(OfflineBookCache.decodeDetail(detached, audiobook.summary.coordinate))
-            assertEquals(loadedFromCache, loadedFromManifest)
-            assertEquals(audiobook.outline, loadedFromManifest.outline)
-            assertEquals(10_731L, loadedFromManifest.summary.audioDurationSeconds)
-            assertEquals(audio, loadedFromManifest.chapters.single().audio)
-            assertNull(loadedFromManifest.chapters.single().sourceEvent)
-            assertNull(OfflineBookCache.decodeDetail(detached, "different-coordinate"))
+        val detached = OfflineBookCache.encodeDetail(audiobook)
+        val loadedFromCache = requireNotNull(cache.load(audiobook.summary.coordinate))
+        val loadedFromManifest = requireNotNull(OfflineBookCache.decodeDetail(detached, audiobook.summary.coordinate))
+        assertEquals(loadedFromCache, loadedFromManifest)
+        assertEquals(audiobook.outline, loadedFromManifest.outline)
+        assertEquals(10_731L, loadedFromManifest.summary.audioDurationSeconds)
+        assertEquals(audio, loadedFromManifest.chapters.single().audio)
+        assertNull(loadedFromManifest.chapters.single().sourceEvent)
+        assertNull(OfflineBookCache.decodeDetail(detached, "different-coordinate"))
 
-            val legacy = audiobook.copy(
-                summary = audiobook.summary.copy(audioDurationSeconds = null),
-                chapters = audiobook.chapters.map { it.copy(audio = null) },
-            )
-            cache.save(legacy)
-            val loadedLegacy = requireNotNull(cache.load(legacy.summary.coordinate))
-            assertTrue(loadedLegacy.summary.isAudiobook)
-            assertNull(loadedLegacy.summary.audioDurationSeconds)
-            assertNull(loadedLegacy.chapters.single().audio)
-        } finally {
-            root.deleteRecursively()
-        }
+        val legacy = audiobook.copy(
+            summary = audiobook.summary.copy(audioDurationSeconds = null),
+            chapters = audiobook.chapters.map { it.copy(audio = null) },
+        )
+        cache.save(legacy)
+        val loadedLegacy = requireNotNull(cache.load(legacy.summary.coordinate))
+        assertTrue(loadedLegacy.summary.isAudiobook)
+        assertNull(loadedLegacy.summary.audioDurationSeconds)
+        assertNull(loadedLegacy.chapters.single().audio)
     }
 
     @Test
-    fun legacyFiveHundredSectionPrefixRemainsReadableWithoutClaimingBookEnd() = runBlocking {
-        val root = Files.createTempDirectory("reader-cache-legacy-cap").toFile()
-        try {
-            val cache = OfflineBookCache(root)
-            val book = bookWithSections(500)
+    fun legacySnapshotsTreatOnlyTheOldFiveHundredSectionLimitAsPossiblyTruncated() = runBlocking {
+        val cache = OfflineBookCache(root)
+        for (count in listOf(499, 500)) {
+            val book = bookWithSections(count)
             cache.store(book)
             removeKnownStreamFlag(root)
-
             val loaded = requireNotNull(cache.load(book.summary.coordinate))
-            assertEquals(500, loaded.chapters.size)
+            assertEquals(count, loaded.chapters.size)
             assertEquals("<p>cached</p>", loaded.chapters.first().renderedHtml)
-            assertTrue(loaded.truncated)
-            assertTrue(loaded.summary.sectionStreamKnown.not())
-
-            cache.store(book)
-            val refreshed = requireNotNull(cache.load(book.summary.coordinate))
-            assertTrue(refreshed.summary.sectionStreamKnown)
-            assertTrue(refreshed.truncated.not())
-        } finally {
-            root.deleteRecursively()
+            assertEquals(count == 500, loaded.truncated)
+            assertEquals(count < 500, loaded.summary.sectionStreamKnown)
         }
-    }
 
-    @Test
-    fun legacyShortBookKeepsKnownStreamCompatibility() = runBlocking {
-        val root = Files.createTempDirectory("reader-cache-legacy-short").toFile()
-        try {
-            val cache = OfflineBookCache(root)
-            val book = bookWithSections(499)
-            cache.store(book)
-            removeKnownStreamFlag(root)
-
-            val loaded = requireNotNull(cache.load(book.summary.coordinate))
-            assertTrue(loaded.summary.sectionStreamKnown)
-            assertTrue(loaded.truncated.not())
-            assertEquals(499, loaded.chapters.size)
-        } finally {
-            root.deleteRecursively()
-        }
+        val complete = bookWithSections(500)
+        cache.store(complete)
+        val refreshed = requireNotNull(cache.load(complete.summary.coordinate))
+        assertTrue(refreshed.summary.sectionStreamKnown)
+        assertTrue(!refreshed.truncated)
     }
 
     @Test
     fun roundTripOmitsSourceEventAndPreservesRenderedReaderContent() = runBlocking {
-        val root = Files.createTempDirectory("reader-cache").toFile()
-        try {
-            val book = bookDetail()
-            val cache = OfflineBookCache(root)
+        val book = bookDetail()
+        val cache = OfflineBookCache(root)
 
-            cache.store(book)
+        cache.store(book)
 
-            val loaded = cache.load(book.summary.coordinate)
-            assertEquals(book.summary, loaded?.summary)
-            assertEquals(book.chapters.size, loaded?.chapters?.size)
-            assertEquals("<p>cached</p>", loaded?.chapters?.single()?.renderedHtml)
-            assertNull(loaded?.chapters?.single()?.sourceEvent)
-            assertEquals(1, cache.stats().entryCount)
-        } finally {
-            root.deleteRecursively()
-        }
+        val loaded = cache.load(book.summary.coordinate)
+        assertEquals(book.summary, loaded?.summary)
+        assertEquals(book.chapters.size, loaded?.chapters?.size)
+        assertEquals("<p>cached</p>", loaded?.chapters?.single()?.renderedHtml)
+        assertNull(loaded?.chapters?.single()?.sourceEvent)
+        assertEquals(1, cache.stats().entryCount)
     }
 
     @Test
@@ -160,182 +129,154 @@ class OfflineBookCacheTest {
 
     @Test
     fun corruptDataIsAnUnreadableCacheMiss() = runBlocking {
-        val root = Files.createTempDirectory("reader-cache-corrupt").toFile()
-        try {
-            val cache = OfflineBookCache(root)
-            val coordinate = bookDetail().summary.coordinate
-            cache.store(bookDetail())
-            val entry = root.resolve("bookshelf/reader-cache-v1").listFiles()!!.single()
-            entry.writeText("not json")
-            assertNull(cache.load(coordinate))
-        } finally {
-            root.deleteRecursively()
-        }
+        val cache = OfflineBookCache(root)
+        val coordinate = bookDetail().summary.coordinate
+        cache.store(bookDetail())
+        val entry = root.resolve("bookshelf/reader-cache-v1").listFiles()!!.single()
+        entry.writeText("not json")
+        assertNull(cache.load(coordinate))
     }
 
     @Test
     fun temporarySnapshotsExpireAfterOneWeekButSavedSnapshotsRemain() = runBlocking {
-        val root = Files.createTempDirectory("reader-cache-expiry").toFile()
-        try {
-            var now = System.currentTimeMillis()
-            val savedCoordinates = mutableSetOf<String>()
-            val cache = OfflineBookCache(root, savedCoordinates = { savedCoordinates.toSet() }, nowMillis = { now })
-            val template = bookDetail()
-            val temporary = template.copy(summary = template.summary.copy(coordinate = "temporary"))
-            val saved = template.copy(summary = template.summary.copy(coordinate = "saved"))
-            cache.save(temporary)
-            cache.save(saved)
-            savedCoordinates.add(saved.summary.coordinate)
+        var now = System.currentTimeMillis()
+        val savedCoordinates = mutableSetOf<String>()
+        val cache = OfflineBookCache(root, savedCoordinates = { savedCoordinates.toSet() }, nowMillis = { now })
+        val template = bookDetail()
+        val temporary = template.copy(summary = template.summary.copy(coordinate = "temporary"))
+        val saved = template.copy(summary = template.summary.copy(coordinate = "saved"))
+        cache.save(temporary)
+        cache.save(saved)
+        savedCoordinates.add(saved.summary.coordinate)
 
-            now += OfflineBookCache.TEMPORARY_TTL_MILLIS - 1_000
-            assertTrue(cache.load(temporary.summary.coordinate) != null)
-            now += 2_000
-            assertTrue(cache.load(temporary.summary.coordinate) != null) // Access extends the lifetime.
-            now += OfflineBookCache.TEMPORARY_TTL_MILLIS + 1_000
-            assertNull(cache.load(temporary.summary.coordinate))
-            assertTrue(cache.load(saved.summary.coordinate) != null)
-            assertEquals(1, cache.stats().entryCount)
-        } finally { root.deleteRecursively() }
+        now += OfflineBookCache.TEMPORARY_TTL_MILLIS - 1_000
+        assertTrue(cache.load(temporary.summary.coordinate) != null)
+        now += 2_000
+        assertTrue(cache.load(temporary.summary.coordinate) != null) // Access extends the lifetime.
+        now += OfflineBookCache.TEMPORARY_TTL_MILLIS + 1_000
+        assertNull(cache.load(temporary.summary.coordinate))
+        assertTrue(cache.load(saved.summary.coordinate) != null)
+        assertEquals(1, cache.stats().entryCount)
     }
 
     @Test
     fun changingAllowanceAppliesOnSaveAndZeroDisablesByteEviction() = runBlocking {
-        val root = Files.createTempDirectory("reader-cache-allowance").toFile()
-        try {
-            val template = bookDetail()
-            val first = template.copy(summary = template.summary.copy(coordinate = "first"))
-            val second = template.copy(summary = template.summary.copy(coordinate = "second"))
-            val size = OfflineBookCache.encodeDetail(first).size.toLong()
-            val cache = OfflineBookCache(root, maxTotalBytes = 0)
-            cache.save(first)
-            cache.save(second)
-            assertEquals(2, cache.stats().entryCount)
-            cache.setStorageAllowanceBytes(size)
-            cache.save(second)
-            assertNull(cache.load(first.summary.coordinate))
-            assertTrue(cache.load(second.summary.coordinate) != null)
-            cache.setStorageAllowanceBytes(0)
-            cache.save(first)
-            assertEquals(2, cache.stats().entryCount)
-        } finally { root.deleteRecursively() }
+        val template = bookDetail()
+        val first = template.copy(summary = template.summary.copy(coordinate = "first"))
+        val second = template.copy(summary = template.summary.copy(coordinate = "second"))
+        val size = OfflineBookCache.encodeDetail(first).size.toLong()
+        val cache = OfflineBookCache(root, maxTotalBytes = 0)
+        cache.save(first)
+        cache.save(second)
+        assertEquals(2, cache.stats().entryCount)
+        cache.setStorageAllowanceBytes(size)
+        cache.save(second)
+        assertNull(cache.load(first.summary.coordinate))
+        assertTrue(cache.load(second.summary.coordinate) != null)
+        cache.setStorageAllowanceBytes(0)
+        cache.save(first)
+        assertEquals(2, cache.stats().entryCount)
     }
 
     @Test
     fun totalByteBudgetEvictsOldSnapshotsAndKeepsOversizeBook() = runBlocking {
-        val root = Files.createTempDirectory("reader-cache-budget").toFile()
-        try {
-            val template = bookDetail()
-            val books = (1..3).map { index ->
-                template.copy(summary = template.summary.copy(coordinate = "${template.summary.coordinate}-$index"))
-            }
-            val sizes = books.map { OfflineBookCache.encodeDetail(it).size.toLong() }
-            val cache = OfflineBookCache(root, maxTotalBytes = sizes[0] + sizes[1])
-            cache.save(books[0])
-            root.resolve("bookshelf/reader-cache-v1").listFiles()!!.single().setLastModified(System.currentTimeMillis() - 10_000)
-            cache.save(books[1])
-            cache.save(books[2])
-            assertNull(cache.load(books[0].summary.coordinate))
-            assertTrue(cache.load(books[1].summary.coordinate) != null)
-            assertTrue(cache.load(books[2].summary.coordinate) != null)
-            assertTrue(cache.stats().sizeBytes <= sizes[0] + sizes[1])
+        val template = bookDetail()
+        val books = (1..3).map { index ->
+            template.copy(summary = template.summary.copy(coordinate = "${template.summary.coordinate}-$index"))
+        }
+        val sizes = books.map { OfflineBookCache.encodeDetail(it).size.toLong() }
+        val cache = OfflineBookCache(root, maxTotalBytes = sizes[0] + sizes[1])
+        cache.save(books[0])
+        root.resolve("bookshelf/reader-cache-v1").listFiles()!!.single().setLastModified(System.currentTimeMillis() - 10_000)
+        cache.save(books[1])
+        cache.save(books[2])
+        assertNull(cache.load(books[0].summary.coordinate))
+        assertTrue(cache.load(books[1].summary.coordinate) != null)
+        assertTrue(cache.load(books[2].summary.coordinate) != null)
+        assertTrue(cache.stats().sizeBytes <= sizes[0] + sizes[1])
 
-            val tooLarge = books[2].copy(chapters = books[2].chapters.map {
-                it.copy(content = "x".repeat((sizes.maxOrNull()!! + 1).toInt()))
-            })
-            cache.save(tooLarge)
-            assertEquals(tooLarge.chapters.single().content,
-                requireNotNull(cache.load(books[2].summary.coordinate)).chapters.single().content)
-        } finally { root.deleteRecursively() }
+        val tooLarge = books[2].copy(chapters = books[2].chapters.map {
+            it.copy(content = "x".repeat((sizes.maxOrNull()!! + 1).toInt()))
+        })
+        cache.save(tooLarge)
+        assertEquals(tooLarge.chapters.single().content,
+            requireNotNull(cache.load(books[2].summary.coordinate)).chapters.single().content)
     }
 
     @Test
     fun removeAndClearAreIndependentAndAtomicTemporaryFilesDoNotCount() = runBlocking {
-        val root = Files.createTempDirectory("reader-cache-clear").toFile()
-        try {
-            val cache = OfflineBookCache(root)
-            val book = bookDetail()
-            cache.store(book)
-            val directory = root.resolve("bookshelf/reader-cache-v1")
-            File(directory, "unrelated.tmp").writeText("temporary")
-            assertEquals(1, cache.stats().entryCount)
-            cache.remove(book.summary.coordinate)
-            assertNull(cache.load(book.summary.coordinate))
-            cache.store(book)
-            cache.clear()
-            assertEquals(0, cache.stats().entryCount)
-            assertTrue(directory.listFiles().orEmpty().isEmpty())
-        } finally {
-            root.deleteRecursively()
-        }
+        val cache = OfflineBookCache(root)
+        val book = bookDetail()
+        cache.store(book)
+        val directory = root.resolve("bookshelf/reader-cache-v1")
+        File(directory, "unrelated.tmp").writeText("temporary")
+        assertEquals(1, cache.stats().entryCount)
+        cache.remove(book.summary.coordinate)
+        assertNull(cache.load(book.summary.coordinate))
+        cache.store(book)
+        cache.clear()
+        assertEquals(0, cache.stats().entryCount)
+        assertTrue(directory.listFiles().orEmpty().isEmpty())
     }
 
     @Test
     fun nestedSnapshotPreservesDivisionAndLeafOccurrenceWithoutSignedSource() = runBlocking {
-        val root = Files.createTempDirectory("nested-reader-cache").toFile()
-        try {
-            val cache = OfflineBookCache(root)
-            val book = nestedBook()
-            cache.save(book)
-            val loaded = requireNotNull(cache.load(book.summary.coordinate))
-            assertEquals(book.outline, loaded.outline)
-            assertEquals(book.chapters.single().occurrenceKey, loaded.chapters.single().occurrenceKey)
-            assertNull(loaded.chapters.single().sourceEvent)
-        } finally { root.deleteRecursively() }
+        val cache = OfflineBookCache(root)
+        val book = nestedBook()
+        cache.save(book)
+        val loaded = requireNotNull(cache.load(book.summary.coordinate))
+        assertEquals(book.outline, loaded.outline)
+        assertEquals(book.chapters.single().occurrenceKey, loaded.chapters.single().occurrenceKey)
+        assertNull(loaded.chapters.single().sourceEvent)
     }
 
     @Test
     fun largeNestedSnapshotPreservesDeferredLeavesAndLoadedBatches() = runBlocking {
-        val root = Files.createTempDirectory("large-nested-reader-cache").toFile()
-        try {
-            val template = nestedBook()
-            val division = template.outline.first()
-            val original = template.chapters.single()
-            val chapters = (0 until 1_200).map { index ->
-                val identifier = "scene-$index"
-                val ref = original.reference.copy(
-                    coordinate = "30041:${original.reference.pubkey}:$identifier", identifier = identifier,
-                )
-                val loaded = index in 0 until 50 || index in 1_150 until 1_200
-                original.copy(reference = ref, position = index + 1,
-                    occurrenceKey = publicationOccurrenceKey(division.occurrenceKey, ref.coordinate),
-                    available = loaded, isDeferred = !loaded,
-                    content = if (loaded) "source" else null,
-                    renderedHtml = if (loaded) "<p>cached</p>" else null)
-            }
-            val outline = listOf(division) + chapters.mapIndexed { index, chapter ->
-                PublicationOutlineNode(chapter.occurrenceKey, parentKey = division.occurrenceKey,
-                    reference = PublicationChildReference.fromChapter(chapter.reference), depth = 1,
-                    title = chapter.title, chapterIndex = index,
-                    resolution = if (chapter.available) OutlineResolution.RESOLVED else OutlineResolution.UNAVAILABLE)
-            }
-            val book = template.copy(
-                summary = template.summary.copy(chapterRefs = chapters.map { it.reference }, chapterCount = chapters.size),
-                chapters = chapters, availableChapterCount = 100, missingChapterCount = 1_100,
-                truncated = false, outline = outline,
+        val template = nestedBook()
+        val division = template.outline.first()
+        val original = template.chapters.single()
+        val chapters = (0 until 1_200).map { index ->
+            val identifier = "scene-$index"
+            val ref = original.reference.copy(
+                coordinate = "30041:${original.reference.pubkey}:$identifier", identifier = identifier,
             )
-            val cache = OfflineBookCache(root)
-            cache.save(book)
-            val loaded = requireNotNull(cache.load(book.summary.coordinate))
-            assertEquals(1_200, loaded.chapters.size)
-            assertTrue(loaded.chapters[500].isDeferred)
-            assertTrue(loaded.chapters[1_199].available)
-            assertEquals(100, loaded.availableChapterCount)
-            assertEquals(1_100, loaded.missingChapterCount)
-            assertEquals(book.outline, loaded.outline)
-        } finally { root.deleteRecursively() }
+            val loaded = index in 0 until 50 || index in 1_150 until 1_200
+            original.copy(reference = ref, position = index + 1,
+                occurrenceKey = publicationOccurrenceKey(division.occurrenceKey, ref.coordinate),
+                available = loaded, isDeferred = !loaded,
+                content = if (loaded) "source" else null,
+                renderedHtml = if (loaded) "<p>cached</p>" else null)
+        }
+        val outline = listOf(division) + chapters.mapIndexed { index, chapter ->
+            PublicationOutlineNode(chapter.occurrenceKey, parentKey = division.occurrenceKey,
+                reference = PublicationChildReference.fromChapter(chapter.reference), depth = 1,
+                title = chapter.title, chapterIndex = index,
+                resolution = if (chapter.available) OutlineResolution.RESOLVED else OutlineResolution.UNAVAILABLE)
+        }
+        val book = template.copy(
+            summary = template.summary.copy(chapterRefs = chapters.map { it.reference }, chapterCount = chapters.size),
+            chapters = chapters, availableChapterCount = 100, missingChapterCount = 1_100,
+            truncated = false, outline = outline,
+        )
+        val cache = OfflineBookCache(root)
+        cache.save(book)
+        val loaded = requireNotNull(cache.load(book.summary.coordinate))
+        assertEquals(1_200, loaded.chapters.size)
+        assertTrue(loaded.chapters[500].isDeferred)
+        assertTrue(loaded.chapters[1_199].available)
+        assertEquals(100, loaded.availableChapterCount)
+        assertEquals(1_100, loaded.missingChapterCount)
+        assertEquals(book.outline, loaded.outline)
     }
 
     @Test
     fun rejectsSnapshotWithInvalidParentPath() = runBlocking {
-        val root = Files.createTempDirectory("nested-reader-invalid").toFile()
-        try {
-            val cache = OfflineBookCache(root)
-            val book = nestedBook()
-            cache.save(book)
-            val entry = root.resolve("bookshelf/reader-cache-v1").listFiles()!!.single()
-            entry.writeText(entry.readText().replace(book.outline.first().occurrenceKey, "invalid-parent"))
-            assertNull(cache.load(book.summary.coordinate))
-        } finally { root.deleteRecursively() }
+        val cache = OfflineBookCache(root)
+        val book = nestedBook()
+        cache.save(book)
+        val entry = root.resolve("bookshelf/reader-cache-v1").listFiles()!!.single()
+        entry.writeText(entry.readText().replace(book.outline.first().occurrenceKey, "invalid-parent"))
+        assertNull(cache.load(book.summary.coordinate))
     }
 
     @Test
@@ -438,15 +379,12 @@ class OfflineBookCacheTest {
 
     @Test
     fun rejectsSnapshotClaimingKnownOrderForUnavailableDivision() = runBlocking {
-        val root = Files.createTempDirectory("nested-reader-false-total").toFile()
-        try {
-            val cache = OfflineBookCache(root)
-            val book = nestedBook()
-            cache.save(book)
-            val entry = root.resolve("bookshelf/reader-cache-v1").listFiles()!!.single()
-            entry.writeText(entry.readText().replace("\"resolution\":\"RESOLVED\"", "\"resolution\":\"UNAVAILABLE\""))
-            assertNull(cache.load(book.summary.coordinate))
-        } finally { root.deleteRecursively() }
+        val cache = OfflineBookCache(root)
+        val book = nestedBook()
+        cache.save(book)
+        val entry = root.resolve("bookshelf/reader-cache-v1").listFiles()!!.single()
+        entry.writeText(entry.readText().replace("\"resolution\":\"RESOLVED\"", "\"resolution\":\"UNAVAILABLE\""))
+        assertNull(cache.load(book.summary.coordinate))
     }
 
     @Test

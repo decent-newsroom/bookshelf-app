@@ -3,7 +3,9 @@ package eu.decentnewsroom.bookshelf.ui.reading
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import eu.decentnewsroom.bookshelf.data.nostr.NostrSignerSession
+import eu.decentnewsroom.bookshelf.data.reading.ReadingOwner
 import eu.decentnewsroom.bookshelf.data.reading.ReadingStateRepository
+import eu.decentnewsroom.bookshelf.domain.BookSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -12,10 +14,16 @@ import kotlinx.coroutines.launch
 internal class ReadingActionsViewModel(
     private val repository: ReadingStateRepository,
     private val signer: StateFlow<NostrSignerSession?>,
+    val owner: StateFlow<ReadingOwner>,
     private val onMessage: (String) -> Unit,
 ) : ViewModel() {
     val state = repository.state
     val signRequest = repository.signRequest
+
+    fun isCurrent(session: NostrSignerSession?): Boolean =
+        signer.value == session && owner.value.matches(session) && repository.activeAccountPubkey == session?.pubkey
+
+    suspend fun resolveBook(coordinate: String): BookSummary? = repository.resolveBook(coordinate)
 
     fun setForeground(active: Boolean) = repository.setForeground(active)
     fun syncReading() = readingAction { repository.sync(manual = true) }
@@ -26,7 +34,7 @@ internal class ReadingActionsViewModel(
         val session = signer.value
         viewModelScope.launch {
             try {
-                check(signer.value == session && repository.activeAccountPubkey == session?.pubkey) {
+                check(isCurrent(session)) {
                     "Reading account is changing. Try again."
                 }
                 action()

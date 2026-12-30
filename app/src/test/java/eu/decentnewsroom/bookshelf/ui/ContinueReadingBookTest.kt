@@ -1,8 +1,7 @@
 package eu.decentnewsroom.bookshelf.ui
 
 import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
-import eu.decentnewsroom.bookshelf.domain.BookKinds
-import eu.decentnewsroom.bookshelf.domain.BookSummary
+import eu.decentnewsroom.bookshelf.testBook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -25,11 +24,6 @@ class ContinueReadingBookTest {
 
         assertEquals(newer, result?.book)
         assertEquals(2, result?.progress?.currentChapterIndex)
-    }
-
-    @Test
-    fun doesNotShowAContinueReadingEntryWithoutSavedProgress() {
-        assertNull(mostRecentlyOpenedSavedBook(listOf(bookSummary("saved", "1")), emptyMap()))
     }
 
     @Test
@@ -62,8 +56,9 @@ class ContinueReadingBookTest {
     }
 
     @Test
-    fun allFinishedBooksLeaveNoContinueReadingEntry() {
+    fun noProgressOrAllFinishedLeavesNoContinueReadingEntry() {
         val finished = bookSummary("finished", "2")
+        assertNull(mostRecentlyOpenedSavedBook(listOf(finished), emptyMap()))
         assertNull(mostRecentlyOpenedSavedBook(
             savedBooks = listOf(finished),
             readingProgress = mapOf(finished.coordinate to ReadingProgress(finished.coordinate, 4, 5, 40)),
@@ -71,27 +66,7 @@ class ContinueReadingBookTest {
         ))
     }
 
-    private fun bookSummary(identifier: String, keyDigit: String): BookSummary {
-        val pubkey = keyDigit.repeat(64)
-        return BookSummary(
-            id = keyDigit.repeat(64),
-            coordinate = "${BookKinds.PUBLICATION_INDEX}:$pubkey:$identifier",
-            pubkey = pubkey,
-            identifier = identifier,
-            title = identifier,
-            summary = null,
-            authors = emptyList(),
-            coverImageUrl = null,
-            sourceUrl = null,
-            language = null,
-            releaseDate = null,
-            version = null,
-            type = "book",
-            topics = emptyList(),
-            relay = null,
-            createdAt = 0,
-            chapterCount = 5,
-            chapterRefs = emptyList(),
-        )
-    }
+    private fun bookSummary(identifier: String, keyDigit: String) =
+        testBook(id = keyDigit.repeat(64), pubkey = keyDigit.repeat(64), identifier = identifier)
+            .copy(title = identifier, chapterCount = 5)
 }

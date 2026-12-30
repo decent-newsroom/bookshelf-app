@@ -9,18 +9,20 @@ import eu.decentnewsroom.bookshelf.ui.BookshelfApp
 import eu.decentnewsroom.bookshelf.ui.theme.applyBookshelfEdgeToEdge
 
 class MainActivity : ComponentActivity() {
-    private val host by lazy { AppGraph.createHost(this, applicationContext) }
+    private val host by lazy { AppGraph.createHost(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppGraph.initialize(applicationContext)
-        applyBookshelfEdgeToEdge(AppGraph.readerSettings.readerPreferences.value.theme)
+        val readerUi = AppGraph.readerResources()
+        val tabs = AppGraph.tabFactory(applicationContext)
+        applyBookshelfEdgeToEdge(readerUi.preferences.readerPreferences.value.theme)
         when (intent.action) {
             Intent.ACTION_VIEW -> host.openBookLink(intent.dataString, initial = true)
             AudiobookPlayback.OPEN_PLAYER_ACTION -> if (savedInstanceState == null) host.reopenActiveAudiobook()
         }
         setContent {
-            BookshelfApp(host)
+            BookshelfApp(host, readerUi, tabs)
         }
     }
 

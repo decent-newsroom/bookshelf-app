@@ -20,7 +20,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import eu.decentnewsroom.bookshelf.R
-import eu.decentnewsroom.bookshelf.ui.books.LocalBookReadingPresentations
+import eu.decentnewsroom.bookshelf.ui.LocalBookReadingPresentations
 
 /** Read-only illustration. Parent scrolling/paging remains the gesture owner. */
 @Composable
@@ -47,7 +47,7 @@ internal fun TutorialExampleFrame(example: TutorialExample) {
                 Modifier.fillMaxWidth()
                     .focusProperties { canFocus = false },
             ) {
-                CompositionLocalProvider(LocalBookReadingPresentations provides emptyMap()) {
+                CompositionLocalProvider(LocalBookReadingPresentations provides null) {
                     TutorialExampleContent(example)
                 }
                 // This topmost sibling owns the hit path instead of the pictured controls.

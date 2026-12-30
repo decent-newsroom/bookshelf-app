@@ -5,7 +5,7 @@ import eu.decentnewsroom.bookshelf.data.reading.TrackedBook
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.domain.BookDetail
-import eu.decentnewsroom.bookshelf.domain.ChapterReference
+import eu.decentnewsroom.bookshelf.fourChapterBook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -15,7 +15,7 @@ import org.junit.Test
 class BookReadingPresentationTest {
     @Test
     fun openedOnlyRecordDoesNotShowStartedBadge() {
-        val result = resolveBookReadingPresentation(progress(), tracked = null, finished = null, book = summary())
+        val result = resolveBookReadingPresentation(progress(), tracked = null, finished = null, book = fourChapterBook)
         assertFalse(result.hasStarted)
         assertNull(result.fraction)
         assertEquals("", result.accessibleLabel)
@@ -24,7 +24,7 @@ class BookReadingPresentationTest {
     @Test
     fun positiveLegacyLocationStartsAtApproximatePosition() {
         val result = resolveBookReadingPresentation(
-            progress(index = 1, offset = 0, hasStarted = false), null, null, summary(),
+            progress(index = 1, offset = 0, started = false), null, null, fourChapterBook,
         )
         assertTrue(result.hasStarted)
         assertEquals(0.25f, result.fraction!!, 0.0001f)
@@ -33,7 +33,7 @@ class BookReadingPresentationTest {
 
     @Test
     fun positiveOffsetWithinFirstChapterIsStartedButHasNoInventedPercentage() {
-        val result = resolveBookReadingPresentation(progress(index = 0, offset = 36, hasStarted = true), null, null, summary())
+        val result = resolveBookReadingPresentation(progress(index = 0, offset = 36, started = true), null, null, fourChapterBook)
         assertTrue(result.hasStarted)
         assertEquals(0f, result.fraction!!, 0.0001f)
     }
@@ -45,22 +45,22 @@ class BookReadingPresentationTest {
             started = true,
             end = true,
             complete = true,
-            fingerprint = readingPublicationFingerprint(summary()),
+            fingerprint = readingPublicationFingerprint(fourChapterBook),
             contentFingerprint = "verified-content",
         )
-        val result = resolveBookReadingPresentation(valid, null, null, summary())
+        val result = resolveBookReadingPresentation(valid, null, null, fourChapterBook)
         assertTrue(result.isComplete)
         assertEquals(100, result.percentage)
         assertEquals("100% read; end of book reached", result.accessibleLabel)
 
-        val stale = resolveBookReadingPresentation(valid.copy(publicationFingerprint = "stale"), null, null, summary())
+        val stale = resolveBookReadingPresentation(valid.copy(publicationFingerprint = "stale"), null, null, fourChapterBook)
         assertFalse(stale.isComplete)
         assertEquals(75, stale.percentage)
     }
 
     @Test
     fun truncatedOrUnknownOrderCanShowStartedWithoutWholeBookFraction() {
-        val unknown = summary().copy(sectionStreamKnown = false)
+        val unknown = fourChapterBook.copy(sectionStreamKnown = false)
         val result = resolveBookReadingPresentation(progress(index = 2, started = true), null, null, unknown)
         assertTrue(result.hasStarted)
         assertNull(result.fraction)
@@ -69,9 +69,10 @@ class BookReadingPresentationTest {
 
     @Test
     fun trackedProgressIsApproximateAndNeverCompletesByRounding() {
-        val result = resolveBookReadingPresentation(null, tracked(position = 3, total = 4), null, summary())
+        val result = resolveBookReadingPresentation(null, tracked(position = 3, total = 4), null, fourChapterBook)
         assertEquals(0.75f, result.fraction!!, 0.0001f)
         assertEquals(75, result.percentage)
+        assertFalse(result.isComplete)
         assertEquals(BookReadingProgressSource.Tracked, result.source)
         assertEquals(3, result.sectionPosition)
         assertEquals(4, result.sectionCount)
@@ -86,49 +87,31 @@ class BookReadingPresentationTest {
     @Test
     fun finishedWinsUnlessAnActiveTrackingCycleOrExplicitRereadExists() {
         val history = finished(finishedAtSeconds = 100)
-        val complete = resolveBookReadingPresentation(progress(index = 1, started = true), null, history, summary())
+        val complete = resolveBookReadingPresentation(progress(index = 1, started = true), null, history, fourChapterBook)
         assertTrue(complete.isMarkedFinished)
         assertEquals(100, complete.percentage)
 
-        val trackedRead = resolveBookReadingPresentation(progress(index = 1, started = true), tracked(), history, summary())
+        val trackedRead = resolveBookReadingPresentation(progress(index = 1, started = true), tracked(), history, fourChapterBook)
         assertFalse(trackedRead.isMarkedFinished)
         assertEquals(25, trackedRead.percentage)
 
         val reread = resolveBookReadingPresentation(
-            progress(index = 1, started = true, cycle = 101_000), null, history, summary(),
+            progress(index = 1, started = true, cycle = 101_000), null, history, fourChapterBook,
         )
         assertFalse(reread.isMarkedFinished)
         assertEquals(25, reread.percentage)
     }
 
     @Test
-    fun lastOpenedTimestampCannotEstablishRereading() {
+    fun rereadingRequiresActivityAfterTheFinishedSecondRegardlessOfLastOpenTime() {
         val record = progress(index = 1, started = true).copy(updatedAtMillis = 999_000)
-        val result = resolveBookReadingPresentation(record, null, finished(finishedAtSeconds = 100), summary())
-        assertTrue(result.isMarkedFinished)
-    }
-
-    @Test
-    fun genuineReadingActivityAfterFinishCanEstablishRereading() {
-        val result = resolveBookReadingPresentation(
-            progress(index = 1, started = true).copy(lastReadingActivityMillis = 101_000),
-            null,
-            finished(finishedAtSeconds = 100),
-            summary(),
+        fun status(activity: Long) = resolveBookReadingPresentation(
+            record.copy(lastReadingActivityMillis = activity), null, finished(100), fourChapterBook,
         )
-        assertFalse(result.isMarkedFinished)
-        assertEquals(25, result.percentage)
-    }
-
-    @Test
-    fun millisecondActivityWithinFinishedTimestampSecondDoesNotCountAsLater() {
-        val result = resolveBookReadingPresentation(
-            progress(index = 1, started = true).copy(lastReadingActivityMillis = 100_999),
-            null,
-            finished(finishedAtSeconds = 100),
-            summary(),
-        )
-        assertTrue(result.isMarkedFinished)
+        assertTrue(status(0).isMarkedFinished)
+        assertTrue(status(100_999).isMarkedFinished)
+        assertFalse(status(101_000).isMarkedFinished)
+        assertEquals(25, status(101_000).percentage)
     }
 
     @Test
@@ -138,26 +121,26 @@ class BookReadingPresentationTest {
             started = true,
             end = true,
             complete = true,
-            fingerprint = readingPublicationFingerprint(summary()),
+            fingerprint = readingPublicationFingerprint(fourChapterBook),
             contentFingerprint = "verified-content",
         ).copy(lastReadingActivityMillis = 101_000)
-        val result = resolveBookReadingPresentation(completed, null, finished(finishedAtSeconds = 100), summary())
+        val result = resolveBookReadingPresentation(completed, null, finished(finishedAtSeconds = 100), fourChapterBook)
         assertTrue(result.isMarkedFinished)
     }
 
     @Test
     fun incompleteLocalContentKeepsUnknownLocalPositionDespiteSyncedProgress() {
         val incomplete = progress(index = 1, started = true, complete = false).copy(contentFingerprint = "partial")
-        val result = resolveBookReadingPresentation(incomplete, tracked(position = 2, total = 4), null, summary())
+        val result = resolveBookReadingPresentation(incomplete, tracked(position = 2, total = 4), null, fourChapterBook)
         assertNull(result.fraction)
 
-        val localOnly = resolveBookReadingPresentation(incomplete, null, null, summary())
+        val localOnly = resolveBookReadingPresentation(incomplete, null, null, fourChapterBook)
         assertNull(localOnly.fraction)
     }
 
     @Test
     fun trackedPositionRequiresKnownOrderWhenSummaryIsProvided() {
-        val unknown = summary().copy(sectionStreamKnown = false)
+        val unknown = fourChapterBook.copy(sectionStreamKnown = false)
         val result = resolveBookReadingPresentation(null, tracked(position = 2, total = 4), null, unknown)
         assertNull(result.fraction)
         assertTrue(result.hasStarted)
@@ -167,8 +150,8 @@ class BookReadingPresentationTest {
 
     @Test
     fun trackedPositionFromAnotherEditionMustResolveItsEventId() {
-        val oldEdition = summary().copy(id = "old-edition")
-        val currentEdition = summary().copy(id = "current-edition")
+        val oldEdition = fourChapterBook.copy(id = "old-edition")
+        val currentEdition = fourChapterBook.copy(id = "current-edition")
         val resolved = resolveBookReadingPresentation(
             null,
             tracked(position = 0, total = 4, sectionId = "event-2", book = oldEdition),
@@ -201,7 +184,6 @@ class BookReadingPresentationTest {
         index: Int = 0,
         offset: Int = 0,
         started: Boolean = false,
-        hasStarted: Boolean = started,
         end: Boolean = false,
         complete: Boolean = true,
         fullCount: Int = 4,
@@ -214,7 +196,7 @@ class BookReadingPresentationTest {
         chapterCount = 4,
         updatedAtMillis = 500_000,
         chapterScrollOffsetPx = offset,
-        hasStarted = hasStarted,
+        hasStarted = started,
         reachedEnd = end,
         fullChapterCount = fullCount,
         completeContent = complete,
@@ -237,18 +219,6 @@ class BookReadingPresentationTest {
     private fun finished(finishedAtSeconds: Long) = FinishedBook(
         bookCoordinate = "book", finishedAt = finishedAtSeconds,
     )
-
-    private fun summary(): BookSummary {
-        val refs = (0 until 4).map { index ->
-            ChapterReference("chapter-$index", "author", "chapter-$index", null, "event-$index")
-        }
-        return BookSummary(
-            id = "publication", coordinate = "book", pubkey = "author", identifier = "id",
-            title = "Book", summary = null, authors = emptyList(), coverImageUrl = null,
-            sourceUrl = null, language = null, releaseDate = null, version = null, type = "book",
-            topics = emptyList(), relay = null, createdAt = 0, chapterCount = 4, chapterRefs = refs,
-        )
-    }
 
     @Test
     fun repeatedActivityObservationDoesNotChangeTimestampsOrCycle() {
@@ -301,46 +271,24 @@ class BookReadingPresentationTest {
     }
 
     @Test
-    fun normalizationUsesCoordinatesAndAvoidsStaleIndexOnReorderedEdition() {
-        val current = detail(summary(), idPrefix = "current")
-        val resolved = resolveReaderChapterIndex(
-            progress(index = 1, started = true).copy(chapterCoordinate = "chapter-2", publicationFingerprint = "old"),
-            current,
-            4,
-            readingPublicationFingerprint(current.summary),
-        )
-        assertEquals(2, resolved)
-
-        val missingCoordinate = resolveReaderChapterIndex(
-            progress(index = 3, started = true).copy(chapterCoordinate = "removed", publicationFingerprint = "old"),
-            current,
-            4,
-            readingPublicationFingerprint(current.summary),
-        )
-        assertEquals(0, missingCoordinate)
-    }
-
-    @Test
-    fun normalizationPreservesPixelsOnlyForTheSameAvailableChapter() {
-        val reordered = detail(summary(), idPrefix = "new-order")
+    fun reorderedEditionRestoresPixelsOnlyForTheSameAvailableChapter() {
+        val current = detail(fourChapterBook, idPrefix = "new-order")
         val saved = progress(index = 1, offset = 47, started = true)
-            .copy(chapterCoordinate = "chapter-2")
-        val index = resolveReaderChapterIndex(
-            saved,
-            reordered,
-            4,
-            readingPublicationFingerprint(reordered.summary),
+            .copy(chapterCoordinate = "chapter-2", publicationFingerprint = "old")
+        fun resolve(record: ReadingProgress) = resolveReaderChapterIndex(
+            record, current, 4, readingPublicationFingerprint(current.summary),
         )
-        assertEquals(47, normalizedReaderScrollOffsetForBook(saved, reordered, index))
+        val index = resolve(saved)
+        assertEquals(2, index)
+        assertEquals(47, normalizedReaderScrollOffsetForBook(saved, current, index))
 
         val removed = saved.copy(chapterCoordinate = "removed")
-        assertEquals(0, normalizedReaderScrollOffsetForBook(removed, reordered, 0))
+        assertEquals(0, resolve(removed))
+        assertEquals(0, normalizedReaderScrollOffsetForBook(removed, current, 0))
 
-        val unavailable = reordered.copy(
-            chapters = reordered.chapters.map { chapter ->
-                if (chapter.reference.coordinate == "chapter-2") chapter.copy(available = false) else chapter
-            },
-        )
+        val unavailable = current.copy(chapters = current.chapters.map { chapter ->
+            if (chapter.reference.coordinate == "chapter-2") chapter.copy(available = false) else chapter
+        })
         assertEquals(0, normalizedReaderScrollOffsetForBook(saved, unavailable, index))
     }
 
@@ -361,12 +309,12 @@ class BookReadingPresentationTest {
             started = true,
             end = true,
             complete = true,
-            fingerprint = readingPublicationFingerprint(summary()),
+            fingerprint = readingPublicationFingerprint(fourChapterBook),
             contentFingerprint = "verified-content",
             cycle = 101_000,
         ).copy(lastReadingActivityMillis = 101_000)
         val finishHistory = finished(finishedAtSeconds = 100)
-        assertFalse(resolveBookReadingPresentation(completedCycle, null, finishHistory, summary()).isMarkedFinished)
+        assertFalse(resolveBookReadingPresentation(completedCycle, null, finishHistory, fourChapterBook).isMarkedFinished)
 
         val afterFinish = readingCycleCompletedProgress(completedCycle)
         assertEquals(0L, afterFinish.readingCycleStartedAtMillis)
@@ -375,12 +323,12 @@ class BookReadingPresentationTest {
         assertEquals(completedCycle.chapterScrollOffsetPx, afterFinish.chapterScrollOffsetPx)
         assertEquals(completedCycle.reachedEnd, afterFinish.reachedEnd)
         assertEquals(completedCycle.updatedAtMillis, afterFinish.updatedAtMillis)
-        assertTrue(resolveBookReadingPresentation(afterFinish, null, finishHistory, summary()).isMarkedFinished)
+        assertTrue(resolveBookReadingPresentation(afterFinish, null, finishHistory, fourChapterBook).isMarkedFinished)
     }
 
     @Test
     fun loadedChapterIdsFingerprintContentWhenSummaryRefsOmitEventIds() {
-        val noEventIds = summary().copy(chapterRefs = summary().chapterRefs.map { it.copy(eventId = null) })
+        val noEventIds = fourChapterBook.copy(chapterRefs = fourChapterBook.chapterRefs.map { it.copy(eventId = null) })
         val first = detail(noEventIds, idPrefix = "first")
         val revised = detail(noEventIds, idPrefix = "revised")
         assertTrue(readingPublicationFingerprint(first.summary) == readingPublicationFingerprint(revised.summary))

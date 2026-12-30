@@ -59,6 +59,18 @@ fun resolveBookReadingPresentation(
     tracked: TrackedBook?,
     finished: FinishedBook?,
     book: BookSummary? = null,
+): BookReadingPresentation = resolveBookReadingPresentation(
+    progress, tracked, finished, book,
+    currentFingerprint = if (progress?.publicationFingerprint != null && book != null) readingPublicationFingerprint(book) else null,
+)
+
+/** The reader already has this fingerprint for endpoint validation. Reuse it across scroll events. */
+internal fun resolveBookReadingPresentation(
+    progress: ReadingProgress?,
+    tracked: TrackedBook?,
+    finished: FinishedBook?,
+    book: BookSummary?,
+    currentFingerprint: String?,
 ): BookReadingPresentation {
     val legacyLocalStart = progress != null &&
         (progress.currentChapterIndex > 0 || progress.chapterScrollOffsetPx > 0)
@@ -70,8 +82,8 @@ fun resolveBookReadingPresentation(
     val postFinishReadingActivity = progress?.lastReadingActivityMillis?.let {
         isLocalTimeAfterNostrSeconds(it, finishedAtSeconds)
     } == true
-    val currentFingerprint = book?.let(::readingPublicationFingerprint)
-    val fingerprintMatches = book == null || progress?.publicationFingerprint == currentFingerprint
+    val fingerprintMatches = book == null ||
+        (currentFingerprint != null && progress?.publicationFingerprint == currentFingerprint)
     val validLocalEndpoint = progress?.reachedEnd == true && progress.completeContent &&
         progress.contentFingerprint != null && progress.fullChapterCount > 0 && fingerprintMatches &&
         (book == null || isSummaryCompleteOrder(book))

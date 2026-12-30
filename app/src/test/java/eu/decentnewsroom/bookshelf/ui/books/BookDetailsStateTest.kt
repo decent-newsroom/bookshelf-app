@@ -2,11 +2,11 @@ package eu.decentnewsroom.bookshelf.ui.books
 
 import eu.decentnewsroom.bookshelf.data.nostr.NostrSignerSession
 import eu.decentnewsroom.bookshelf.data.nostr.RatingEventDraft
-import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.ui.BookDetailsState
 import eu.decentnewsroom.bookshelf.ui.PendingRatingSignRequest
 import eu.decentnewsroom.bookshelf.ui.RatingComposerState
 import eu.decentnewsroom.bookshelf.ui.RatingSummaryUi
+import eu.decentnewsroom.bookshelf.testBook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,12 +14,7 @@ import org.junit.Assert.assertSame
 import org.junit.Test
 
 class BookDetailsStateTest {
-    private val book = BookSummary(
-        id = "first", coordinate = "30040:author:book", pubkey = "author", identifier = "book",
-        title = "Book", summary = null, authors = emptyList(), coverImageUrl = null, sourceUrl = null,
-        language = null, releaseDate = null, version = null, type = "book", topics = emptyList(),
-        relay = null, createdAt = 1, chapterCount = 0, chapterRefs = emptyList(),
-    )
+    private val book = testBook(id = "first")
     private val signer = NostrSignerSession("reviewer", "signer")
     private val pending = PendingRatingSignRequest(
         "request", signer, "payload", RatingEventDraft(signer.pubkey, book.coordinate, 0.8, createdAt = 1),

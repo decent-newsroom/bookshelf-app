@@ -27,19 +27,21 @@ Shared controls and contextual tooltips live in `ui/components` and `ui/onboardi
 
 ### Feature lifetimes
 
-`BookshelfHost` connects actions such as opening a chapter match, saving an imported Nostr edition and returning to a shelf. `BookshelfApp` hosts theme, navigation, permissions, the signer and snackbars. `BrowseRoute`, `ReaderRoute`, `SettingsRoute` and `BookSheets` collect the state used by their screens. Shared cover badges are derived from device progress, account-matched history and known summaries.
+`BookshelfHost` connects actions such as opening a chapter match, saving an imported Nostr edition and returning to a shelf. `BookshelfApp` hosts theme, navigation, permissions, the signer and snackbars. `BrowseRoute`, `ReaderRoute`, `SettingsRoute` and `BookSheets` collect the state used by their screens. The host keeps only the nine feature models used across screens. The activity supplies reader resources directly and a shared tab factory creates My Books and Settings on first visit. See [ADR 0111](decisions/0111-route-scoped-reading-and-settings.md).
+
+Home and My Books derive saved positions for Continue Reading and sorting. Other covers resolve progress against the edition they display. The reader observes the open book's position and reuses the publication fingerprint across scroll events. A draft query change stays in Search. A progress update in the reader leaves library badges alone.
 
 | Owner | Lifetime and cancellation |
 | --- | --- |
 | `ShellViewModel` | Retains the destination and current link resolution. Navigation cancels pending lookups. |
-| `HomeViewModel`, `SearchViewModel` | Home keeps independent catalog and community jobs. Search keeps its draft and results but cancels active submissions on exit. |
-| `MyBooksViewModel` | Holds view options, content matches and import state. Confirmed imports and removals survive rotation. The route owns the Android picker and the lifetime of an edition chooser. |
+| `HomeViewModel`, `SearchViewModel` | Home keeps independent catalog and community jobs. Search retains its draft and results. Exiting cancels an active submission. Reconnection clears the offline notice and leaves retries to the user. |
+| `MyBooksViewModel` | Holds view options and content matches. `EpubShelf` serializes writes and row refreshes. Confirmed imports and removals survive rotation. The route owns the Android picker and the lifetime of an edition chooser. |
 | `BookDetailsViewModel` | Keys display requests by edition and shares the review editor with the reader. Review delivery runs independently of display jobs. |
-| `ReaderViewModel`, `ReadingProgressCoordinator` | Own Nostr content and position observations for a single opening ID. `EpubReaderSession` owns local document navigation. Layout, scrolling and selection stay in Compose. |
+| `ReaderViewModel`, `ReadingProgressCoordinator` | Own Nostr content and position observations for a single opening ID. Only a displayed reader can retain that ID for a final position flush. `EpubReaderSession` owns local document navigation. Layout, scrolling and selection stay in Compose. |
 | `AccountViewModel`, `ReadingActionsViewModel`, `LabelViewModel`, `HighlightViewModel` | Manage directory, explicit reading actions, label recovery and highlight publication separately. Foreground changes originate in the activity. |
-| `SettingsViewModel` | Created on first visit. Uses injected stores and the existing retry dispatchers. |
+| `SettingsViewModel` | `SettingsStorage` collects statistics and clears selected caches. `SettingsPublications` observes queue revisions and calls the existing dispatchers for manual actions. |
 
-The process session observer switches the reading repository and personal label store before exposing their owner. Rendering filters account data against that owner and the active signer. Only the account feature applies local relay changes. A typed request key identifies each foreground signing operation. Drafts remain with their producer. A late result must match both the active request and its signer session.
+`ReadingOwner` distinguishes a handoff from a ready guest or signed-in session. The process observer switches the reading repository and personal label store before exposing their owner. Rendering filters account data against that owner and the active signer. Only the account feature applies local relay changes. A typed request key identifies each foreground signing operation. Drafts remain with their producer. A late result must match both the active request and its signer session.
 
 ## Local EPUB imports and reading
 

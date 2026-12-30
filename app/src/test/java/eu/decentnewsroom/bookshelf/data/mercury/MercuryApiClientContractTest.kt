@@ -120,7 +120,29 @@ class MercuryApiClientContractTest {
         }
     }
 
+    @Test fun searchUsesLegacyOnlyAfterPrimaryFailure() = runBlocking {
+        suspend fun search(status: Int) = endpointPaths(status) { api ->
+            api.searchPublications(MercuryPublicationSearch(title = "Example"))
+        }
+        val primary = "/books/api/publications/search"
+        assertEquals(listOf(primary), search(200))
+        assertEquals(listOf(primary, "/legacy/api/publications/search"), search(503))
+    }
+
     @Test fun primary503CannotBeMaskedByLegacy404() = runBlocking {
+        val paths = endpointPaths(primaryStatus = 503, legacyStatus = 404) { api ->
+            try { api.recommendPublications("a".repeat(64)); fail("Expected primary 503") }
+            catch (failure: MercuryApiException) { assertEquals(503, failure.statusCode) }
+        }
+        assertEquals(listOf("/books/api/publications/recommendations"), paths)
+    }
+
+    // A client interceptor would short-circuit the endpoint fallback interceptor under test.
+    private suspend fun endpointPaths(
+        primaryStatus: Int,
+        legacyStatus: Int = 200,
+        call: suspend (MercuryApiClient) -> Unit,
+    ): List<String> {
         val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
         val paths = Collections.synchronizedList(mutableListOf<String>())
         val worker = thread(isDaemon = true) {
@@ -137,18 +159,16 @@ class MercuryApiClientContractTest {
                     }
                     repeat(length) { reader.read() }
                     paths += path
-                    val status = if (path.startsWith("/books/")) 503 else 404
-                    socket.getOutputStream().write(("HTTP/1.1 $status Test\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").toByteArray())
+                    val status = if (path.startsWith("/books/")) primaryStatus else legacyStatus
+                    socket.getOutputStream().write(("HTTP/1.1 $status Test\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]").toByteArray())
                     socket.getOutputStream().flush()
                 }
             } catch (_: java.io.IOException) { /* Closing the fixture terminates accept. */ }
         }
         try {
             val base = "http://127.0.0.1:${server.localPort}"
-            val api = MercuryApiClient(OkHttpClient(), "$base/books", listOf("$base/legacy"))
-            try { api.recommendPublications("a".repeat(64)); fail("Expected primary 503") }
-            catch (failure: MercuryApiException) { assertEquals(503, failure.statusCode) }
-            assertEquals(listOf("/books/api/publications/recommendations"), paths)
+            call(MercuryApiClient(OkHttpClient(), "$base/books", listOf("$base/legacy")))
+            return paths.toList()
         } finally {
             server.close()
             worker.join(5_000)

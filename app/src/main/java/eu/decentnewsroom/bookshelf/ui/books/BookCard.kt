@@ -28,6 +28,7 @@ import coil3.compose.AsyncImage
 import java.io.File
 import eu.decentnewsroom.bookshelf.data.mercury.TrustedCoverImagePolicy
 import eu.decentnewsroom.bookshelf.domain.BookSummary
+import eu.decentnewsroom.bookshelf.ui.rememberCoverPresentation
 import eu.decentnewsroom.bookshelf.data.reader.BookReadingPresentation
 
 @Composable
@@ -131,7 +132,7 @@ fun BookCover(
     modifier: Modifier = Modifier.size(width = 56.dp, height = 76.dp),
     containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
     monogramColor: Color = MaterialTheme.colorScheme.primary,
-    readingPresentation: BookReadingPresentation? = LocalBookReadingPresentations.current[book.coordinate],
+    readingPresentation: BookReadingPresentation? = rememberCoverPresentation(book),
     badgeBackgroundColor: Color = MaterialTheme.colorScheme.surface,
     badgeProgressColor: Color = MaterialTheme.colorScheme.primary,
     badgeCheckColor: Color = MaterialTheme.colorScheme.onPrimary,

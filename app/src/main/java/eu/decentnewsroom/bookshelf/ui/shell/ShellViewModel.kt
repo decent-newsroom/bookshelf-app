@@ -38,7 +38,7 @@ internal data class ShellState(
 internal class ShellViewModel(
     private val saved: SavedStateHandle,
     private val search: PublicationSearch,
-    private val online: StateFlow<Boolean>,
+    val online: StateFlow<Boolean>,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     private val downloadedSummary: suspend (String) -> BookSummary?,
 ) : ViewModel(scope) {

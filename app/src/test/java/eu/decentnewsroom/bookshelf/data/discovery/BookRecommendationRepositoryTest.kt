@@ -6,6 +6,7 @@ import eu.decentnewsroom.bookshelf.data.mercury.MercurySearchRetryConfig
 import eu.decentnewsroom.bookshelf.domain.BookKinds
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.domain.PublicationChildReference
+import eu.decentnewsroom.bookshelf.testBook
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -76,11 +77,14 @@ class BookRecommendationRepositoryTest {
         assertTrue(fresh.servedFromCache)
         assertFalse(fresh.isStale)
         assertEquals(remaining, fresh.books)
+        online = false
+        val offlineFresh = repository.recommendations(seed)
+        assertEquals(BookRecommendationStatus.OFFLINE, offlineFresh.status)
+        assertEquals(listOf(child) + remaining, offlineFresh.books)
         now = 86_400_000L
         val cachedStale = repository.cachedRecommendations(updatedSeed)!!
         assertTrue(cachedStale.isStale)
         assertEquals(remaining, cachedStale.books)
-        online = false
         val offline = repository.recommendations(updatedSeed)
         assertEquals(BookRecommendationStatus.OFFLINE, offline.status)
         assertEquals(remaining, offline.books)
@@ -112,6 +116,8 @@ class BookRecommendationRepositoryTest {
         )
         repository(true).recommendations(seed)
 
+        assertEquals(listOf(newerChild) + remaining, repository(false).recommendations(seed).books)
+        assertEquals(1, calls)
         val fresh = repository(true).recommendations(updatedSeed)
         assertTrue(fresh.servedFromCache)
         assertFalse(fresh.isStale)
@@ -212,21 +218,6 @@ class BookRecommendationRepositoryTest {
         assertEquals(2, calls)
     }
 
-    @Test fun offlineRetainsStaleResultsWithoutRemoteWork() = runBlocking {
-        var online = true
-        var now = 0L
-        var calls = 0
-        val repository = BookRecommendationRepository("primary", { _, _, _ -> calls++; listOf(book(2)) }, { online }, { now })
-        repository.recommendations(book(1))
-        online = false
-        assertEquals(listOf(book(2)), repository.recommendations(book(1)).books)
-        assertEquals(BookRecommendationStatus.OFFLINE, repository.recommendations(book(1)).status)
-        now = 86_400_000L
-        assertTrue(repository.cachedRecommendations(book(1))!!.isStale)
-        assertEquals(listOf(book(2)), repository.recommendations(book(1)).books)
-        assertEquals(1, calls)
-    }
-
     @Test fun cacheKeysCanonicalizeExclusionsAndBoundCapacity() = runBlocking {
         var calls = 0
         val repository = repository { _, _, _ -> calls++; emptyList() }
@@ -312,29 +303,6 @@ class BookRecommendationRepositoryTest {
         repository.recommendations(book(2))
         assertEquals(3, calls)
     }
-    @Test fun persistedResultsSurviveRestartAndStaleFailuresKeepRank() = runBlocking {
-        val root = temporaryFolder.newFolder()
-        var now = 1L
-        var calls = 0
-        fun repository(online: Boolean) = BookRecommendationRepository(
-            "primary", { _, _, _ ->
-                calls++
-                if (calls > 1) throw MercuryApiException("unavailable", statusCode = 500)
-                listOf(book(3), book(2))
-            }, { online }, { now }, persistentCache = BookRecommendationCache(root),
-        )
-        repository(true).recommendations(book(1))
-        val restarted = repository(false)
-        assertEquals(listOf(book(3), book(2)), restarted.recommendations(book(1)).books)
-        assertEquals(1, calls)
-        now += 86_400_000L
-        val stale = repository(true).recommendations(book(1))
-        assertEquals(BookRecommendationStatus.UNAVAILABLE, stale.status)
-        assertTrue(stale.isStale)
-        assertTrue(stale.servedFromCache)
-        assertEquals(listOf(book(3), book(2)), stale.books)
-        assertEquals(2, calls)
-    }
 
     @Test fun freshPersistedEmptyResultAvoidsFetchButExpiresAfterADay() = runBlocking {
         val root = temporaryFolder.newFolder()
@@ -410,10 +378,6 @@ class BookRecommendationRepositoryTest {
         kind = BookKinds.PUBLICATION_INDEX, coordinate = book.coordinate,
         pubkey = book.pubkey, identifier = book.identifier, eventId = book.id,
     )
-    private fun book(number: Int) = BookSummary(
-        id = id(number), coordinate = "30040:${id(99)}:book-$number", pubkey = id(99),
-        identifier = "book-$number", title = "Book $number", summary = null, authors = emptyList(),
-        coverImageUrl = null, sourceUrl = null, language = null, releaseDate = null, version = null,
-        type = "book", topics = emptyList(), relay = null, createdAt = 1L, chapterCount = 0, chapterRefs = emptyList(),
-    )
+    private fun book(number: Int) = testBook(id = id(number), pubkey = id(99), identifier = "book-$number")
+        .copy(title = "Book $number")
 }

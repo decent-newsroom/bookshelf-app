@@ -2,22 +2,17 @@ package eu.decentnewsroom.bookshelf.ui.reader
 
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.domain.BookDetail
-import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.domain.ChapterReference
+import eu.decentnewsroom.bookshelf.testBook
 import org.junit.Assert.*
 import org.junit.Test
 
 class ReaderUiStateTest {
     private val reference = ChapterReference("30041:author:part", "author", "part", null, null)
-    private val summary = BookSummary(
-        id = "index-a", coordinate = "30040:author:book", pubkey = "author", identifier = "book",
-        title = "Book", summary = null, authors = emptyList(), coverImageUrl = null, sourceUrl = null,
-        language = null, releaseDate = null, version = null, type = "book", topics = emptyList(),
-        relay = null, createdAt = 1, chapterCount = 1, chapterRefs = listOf(reference),
-    )
+    private val summary = testBook(id = "index-a", chapterRefs = listOf(reference))
     private val chapter = BookChapter(reference, 0, true, "Chapter", null, "Text", "part-a", 1)
     private val book = BookDetail(summary, listOf(chapter), 1, 0, false)
-    private val active = ReaderUiState("first", selectedBook = book)
+    private val active = ReaderUiState.Reading("first", book)
     private val newRevision = book.copy(chapters = listOf(chapter.copy(id = "part-b", content = "New text")))
 
     @Test fun closeReleasesContentAndAllowsOnlyTheLastReaderToFlush() {
@@ -28,17 +23,44 @@ class ReaderUiStateTest {
         assertFalse(closed.isLoadingChapterBatch)
         assertSame(closed, closed.afterRevisionCheck("first", book, newRevision))
 
-        val opening = ReaderUiState("second", loadingBook = summary)
+        val opening = ReaderUiState.Opening("second", summary)
         assertTrue(opening.isOpening("second"))
         assertFalse(opening.isOpening("first"))
-        assertFalse(opening.closed().isOpening("second"))
         assertFalse(opening.acceptsProgress("first"))
         assertFalse(opening.acceptsProgress("second"))
-        assertNull(opening.closed().loadingBook)
-        val reopened = ReaderUiState("second", selectedBook = book)
+        val reopened = ReaderUiState.Reading("second", book)
         assertFalse(reopened.isOpening("second"))
         assertFalse(reopened.acceptsProgress("first"))
         assertSame(reopened, reopened.afterRevisionCheck("first", book, newRevision))
+    }
+
+    @Test fun canceledOrFailedOpeningCannotFlushOrAcceptLateReaderWork() {
+        val opening = ReaderUiState.Opening("pending", summary)
+        assertTrue(opening.isLoadingBook)
+        for (closed in listOf(opening.interrupted(), opening.closed())) {
+            assertTrue(closed is ReaderUiState.Closed)
+            assertFalse(closed.isOpening("pending"))
+            assertFalse(closed.acceptsProgress("pending"))
+            assertFalse(closed.acceptsProgress(""))
+            assertNull(closed.loadingBook)
+            assertSame(closed, closed.positioned("pending", book))
+            assertSame(closed, closed.afterRevisionCheck("pending", book, newRevision))
+        }
+    }
+
+    @Test fun interruptionPreservesTheResumeTargetUntilThisOpeningIsPositioned() {
+        val restoring = ReaderUiState.Reading("restored", book, readerInitialChapterIndex = 0, operation = ReaderOperation.Batch)
+        val interrupted = restoring.interrupted()
+        assertSame(book, interrupted.selectedBook)
+        assertTrue(interrupted.acceptsProgress("restored"))
+        assertFalse(interrupted.isLoadingChapterBatch)
+        assertEquals(0, interrupted.readerInitialChapterIndex)
+        assertSame(interrupted, interrupted.positioned("first", book))
+        val otherBook = book.copy(summary = summary.copy(coordinate = "30040:author:other"))
+        assertSame(interrupted, interrupted.positioned("restored", otherBook))
+        val positioned = interrupted.positioned("restored", book)
+        assertNull(positioned.readerInitialChapterIndex)
+        assertSame(book, positioned.selectedBook)
     }
 
     @Test fun changedChapterRevisionRequiresConfirmationAndPausesPrefetch() {
@@ -46,6 +68,7 @@ class ReaderUiStateTest {
         assertSame(book, next.selectedBook)
         assertSame(book, next.pendingBookUpdate?.original)
         assertEquals("first", next.pendingBookUpdate?.session)
+        assertSame(next, next.interrupted())
         assertFalse(next.canApplyBackground("first", book))
         assertNull(next.closed().pendingBookUpdate)
     }

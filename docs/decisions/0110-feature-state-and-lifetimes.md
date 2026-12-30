@@ -1,6 +1,6 @@
 # ADR 0110 — Feature state and operation lifetimes
 
-Accepted for Android. Owner build, test and device verification pending.
+Accepted for Android. The owner reported a passing build and tests for `426d705`. Device verification is pending. Extended by [ADR 0111](0111-route-scoped-reading-and-settings.md).
 
 ## Context
 

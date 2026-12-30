@@ -42,7 +42,7 @@ import eu.decentnewsroom.bookshelf.ui.ContinueReadingBook
 import eu.decentnewsroom.bookshelf.ui.components.LoadingInline
 import eu.decentnewsroom.bookshelf.ui.books.BookCover
 import eu.decentnewsroom.bookshelf.ui.books.BookCarousel
-import eu.decentnewsroom.bookshelf.ui.books.LocalBookReadingPresentations
+import eu.decentnewsroom.bookshelf.ui.rememberCoverPresentation
 import eu.decentnewsroom.bookshelf.ui.books.chapterReadingProgressLabel
 import eu.decentnewsroom.bookshelf.ui.books.resolveUiReadingPresentation
 
@@ -153,7 +153,7 @@ fun ContinueReadingCard(
 ) {
     val book = continueReading.book
     val progress = continueReading.progress
-    val presentation = resolveUiReadingPresentation(progress, book, LocalBookReadingPresentations.current[book.coordinate])
+    val presentation = resolveUiReadingPresentation(progress, book, rememberCoverPresentation(book))
     val fraction = presentation.fraction
     val progressLabel = chapterReadingProgressLabel(progress, presentation)
     Card(modifier.combinedClickable(onClick = onOpen, onLongClick = onLongPress), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {

@@ -9,15 +9,8 @@ class ReaderModelsTest {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
     @Test
-    fun defaultsPreserveExistingReaderAppearanceAndAddReadableOptions() {
-        val preferences = ReaderPreferences()
-        assertEquals(ReaderFont.Serif, preferences.fontFamily)
-        assertEquals(ParagraphAlignment.Left, preferences.paragraphAlignment)
-        assertEquals(ReaderTheme.Sepia, preferences.theme)
-    }
-
-    @Test
     fun oldSavedPreferencesMigrateWithNewDefaults() {
+        assertEquals(ReaderTheme.Sepia, json.decodeFromString<ReaderPreferences>("{}").theme)
         val preferences = json.decodeFromString<ReaderPreferences>(
             """{"fontSizeSp":20.0,"lineHeightMultiplier":1.7,"theme":"Paper"}""",
         )
@@ -59,6 +52,14 @@ class ReaderModelsTest {
         assertEquals(0, first.currentChapterIndex)
         assertEquals(false, first.reachedEnd)
         assertEquals(first, observed(first, 20))
+    }
+
+    @Test
+    fun savedPositionClampsToAvailableChapters() {
+        assertEquals(0, normalizedReaderChapterIndex(-1, 4))
+        assertEquals(1, normalizedReaderChapterIndex(1, 4))
+        assertEquals(3, normalizedReaderChapterIndex(99, 4))
+        assertEquals(0, normalizedReaderChapterIndex(0, 0))
     }
 
     @Test

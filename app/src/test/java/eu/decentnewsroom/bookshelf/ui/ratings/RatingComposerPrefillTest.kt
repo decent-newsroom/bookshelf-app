@@ -1,7 +1,7 @@
 package eu.decentnewsroom.bookshelf.ui.ratings
 
 import eu.decentnewsroom.bookshelf.data.ratings.BookRating
-import eu.decentnewsroom.bookshelf.domain.BookSummary
+import eu.decentnewsroom.bookshelf.testBook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,13 +12,7 @@ class RatingComposerPrefillTest {
     private val publisher = "a".repeat(64)
     private val reviewer = "b".repeat(64)
     private val coordinate = "30040:$publisher:book"
-    private val book = BookSummary(
-        id = "c".repeat(64), coordinate = coordinate, pubkey = publisher,
-        identifier = "book", title = "A book", summary = null, authors = emptyList(),
-        coverImageUrl = null, sourceUrl = null, language = null, releaseDate = null,
-        version = null, type = "book", topics = emptyList(), relay = null,
-        createdAt = 1, chapterCount = 0, chapterRefs = emptyList(),
-    )
+    private val book = testBook(id = "c".repeat(64), pubkey = publisher).copy(title = "A book")
 
     @Test
     fun ownReviewPreservesFractionalRatingAndOriginalRevisionTarget() {
@@ -65,9 +59,13 @@ class RatingComposerPrefillTest {
     }
 
     @Test
-    fun missingMalformedOrMismatchedRevisionTargetsStartANewReview() {
-        listOf(null, "not-a-book-target", "books:30040:$publisher:another-book").forEach { dTag ->
-            val composer = ratingComposerForBook(book, reviewer, listOf(rating(dTag = dTag)))
+    fun unrelatedOrInvalidReviewsLeaveANewComposerEmpty() {
+        val rejected = listOf(
+            rating(author = "d".repeat(64)), rating(dTag = null), rating(dTag = "not-a-book-target"),
+            rating(dTag = "books:30040:$publisher:another-book"),
+        )
+        for (review in rejected) {
+            val composer = ratingComposerForBook(book, reviewer, listOf(review))
 
             assertNull(composer.editingEventId)
             assertNull(composer.editingDTag)
@@ -78,16 +76,6 @@ class RatingComposerPrefillTest {
             assertEquals("", composer.opinion)
             assertFalse(composer.requiresSignIn)
         }
-    }
-
-    @Test
-    fun unrelatedReviewsLeaveANewComposerEmpty() {
-        val composer = ratingComposerForBook(book, reviewer,
-            listOf(rating(author = "d".repeat(64))))
-
-        assertNull(composer.editingEventId)
-        assertNull(composer.selectedStars)
-        assertEquals("", composer.opinion)
     }
 
     @Test

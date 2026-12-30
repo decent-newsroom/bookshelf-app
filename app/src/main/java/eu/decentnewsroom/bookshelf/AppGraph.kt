@@ -48,12 +48,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+import eu.decentnewsroom.bookshelf.data.reading.ReadingOwner
 import eu.decentnewsroom.bookshelf.data.reading.ReadingStateRepository
+import eu.decentnewsroom.bookshelf.data.reading.readingOwners
 import eu.decentnewsroom.bookshelf.data.reading.ReadingStateStore
 import eu.decentnewsroom.bookshelf.data.reading.ReadingTransport
 import eu.decentnewsroom.bookshelf.data.nostr.AndroidExternalSigner
@@ -82,9 +85,8 @@ object AppGraph {
             .pingInterval(30, TimeUnit.SECONDS)
             .build()
 
-    // Null represents the guest. Keep account overlays hidden while both stores change owners.
-    private val readyOwner = MutableStateFlow<String?>("")
-    internal val readingOwner = readyOwner.asStateFlow()
+    internal lateinit var readingOwner: StateFlow<ReadingOwner>
+        private set
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var discoverySettingsStore: eu.decentnewsroom.bookshelf.data.discovery.DiscoverySettingsStore? = null
@@ -396,14 +398,9 @@ object AppGraph {
                 initialSession = relaySync.activeSession.value,
             )
             readingStateStore = readingRepository
-            applicationScope.launch {
-                relaySync.activeSession.collect { session ->
-                    readyOwner.value = ""
-                    readingRepository.setSession(session)
-                    personalLabels.setOwner(session?.pubkey)
-                    readyOwner.value = session?.pubkey
-                }
-            }
+            readingOwner = readingOwners(
+                relaySync.activeSession, readingRepository::setSession, personalLabels::setOwner,
+            ).stateIn(applicationScope, SharingStarted.Eagerly, ReadingOwner.Switching)
             applicationScope.launch {
                 connectivity.online.collect { readingRepository.connectivityChanged() }
             }
@@ -415,9 +412,10 @@ object AppGraph {
                 localRelayUrl = { localRelaySettings.relayUrl.value }, isOnline = { connectivity.isOnline },
                 canPublish = { owner ->
                     val labels = personalLabels.state.value
-                    readingOwner.value?.equals(owner, ignoreCase = true) == true &&
-                        labels.owner.equals(owner, ignoreCase = true) && labels.allowsPublication(
-                            relaySync.activeSession.value?.pubkey,
+                    val session = relaySync.activeSession.value
+                    readingOwner.value.matches(session) && labels.owner.equals(owner, ignoreCase = true) &&
+                        labels.allowsPublication(
+                            session?.pubkey,
                             readingState.activeAccountPubkey,
                             readingState.state.value.preferences.publishLabels,
                         )

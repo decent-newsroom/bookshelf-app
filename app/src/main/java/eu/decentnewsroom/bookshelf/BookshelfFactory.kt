@@ -1,11 +1,14 @@
 package eu.decentnewsroom.bookshelf
 
 import android.content.Context
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import eu.decentnewsroom.bookshelf.ui.ReaderResources
 import eu.decentnewsroom.bookshelf.ui.account.AccountViewModel
 import eu.decentnewsroom.bookshelf.ui.account.LabelViewModel
 import eu.decentnewsroom.bookshelf.ui.books.BookDetailsViewModel
@@ -16,88 +19,82 @@ import eu.decentnewsroom.bookshelf.ui.reader.ReaderMedia
 import eu.decentnewsroom.bookshelf.ui.reader.ReaderViewModel
 import eu.decentnewsroom.bookshelf.ui.reading.ReadingActionsViewModel
 import eu.decentnewsroom.bookshelf.ui.search.SearchViewModel
+import eu.decentnewsroom.bookshelf.ui.settings.SettingsPublications
+import eu.decentnewsroom.bookshelf.ui.settings.SettingsStorage
 import eu.decentnewsroom.bookshelf.ui.settings.SettingsViewModel
 import eu.decentnewsroom.bookshelf.ui.shell.BookshelfHost
 import eu.decentnewsroom.bookshelf.ui.shell.ShellViewModel
 
-/** Activity-scoped features share process stores. Only Settings is constructed on first visit. */
-internal fun AppGraph.createHost(owner: ViewModelStoreOwner, appContext: Context): BookshelfHost {
+private inline fun <reified T : ViewModel> ViewModelStoreOwner.retained(
+    noinline create: CreationExtras.() -> T,
+): T = ViewModelProvider(this, viewModelFactory { initializer<T>(create) })[T::class.java]
+
+/** Only features involved in cross-screen actions need to be ready before the first intent. */
+internal fun AppGraph.createHost(owner: ViewModelStoreOwner): BookshelfHost {
     val online = connectivity.online
     val signer = relaySync.activeSession
-    val shell = ViewModelProvider(owner, viewModelFactory {
-        initializer {
-            ShellViewModel(createSavedStateHandle(), mercuryBooks, online) { audiobookDownloads.snapshot(it)?.summary }
-        }
-    })[ShellViewModel::class.java]
-    val features = ViewModelProvider(owner, viewModelFactory {
-        initializer {
+    val shell = owner.retained {
+        ShellViewModel(createSavedStateHandle(), mercuryBooks, online) { audiobookDownloads.snapshot(it)?.summary }
+    }
+    return BookshelfHost(
+        shell = shell,
+        account = owner.retained {
             AccountViewModel(relaySync, localRelaySettings, localBookshelf, nostrProfiles, mercuryBooks, readerContent)
-        }
-        initializer {
+        },
+        labels = owner.retained {
             LabelViewModel(
                 signer, readingOwner, personalLabels, labelOutbox, labelDispatcher,
                 personalLabelRelayClient::fetchPersonalLabelHistory, readingState, connectivity, shell::message,
             )
-        }
-        initializer { ReadingActionsViewModel(readingState, signer, shell::message) }
-        initializer { SearchViewModel(mercuryBooks, online) }
-        initializer {
+        },
+        reading = owner.retained { ReadingActionsViewModel(readingState, signer, readingOwner, shell::message) },
+        search = owner.retained { SearchViewModel(mercuryBooks, online) },
+        home = owner.retained {
             HomeViewModel(
                 discoverySettings, curatedShelves, communityShelves, nostrProfiles, connectivity, shell::removeCommunity,
             )
-        }
-        initializer {
+        },
+        details = owner.retained {
             BookDetailsViewModel(
                 nostrProfiles, bookRecommendations, bookRatings, reviewOutbox, reviewOutboxDispatcher,
                 relaySync, connectivity, shell::message,
             )
-        }
-        initializer {
+        },
+        highlights = owner.retained {
             HighlightViewModel(highlights, highlightOutbox, highlightDispatcher, signer, online, shell::message)
-        }
-        initializer {
+        },
+        reader = owner.retained {
             ReaderViewModel(
                 mercuryBooks, readerContent, localBookshelf, readerSettings, readingState, audiobookDownloads,
                 audiobookPlayback, connectivity, signer, shell::message, shell::openFailed,
             )
-        }
-        initializer {
-            MyBooksViewModel(
-                appContext, createSavedStateHandle(), epubRepository, epubReadingStore,
-                offlineBookCache, mercuryBooks, nostrProfiles,
-            )
-        }
-    })
-    val settingsFactory = viewModelFactory {
-        initializer {
-            SettingsViewModel(
-                epubCache, defaultRelays, readerSettings, discoverySettings, chapterSourceSettings,
-                localRelaySettings, relaySync, connectivity, localBookshelf, chapterHtmlCache,
-                offlineBookCache, bookRecommendations, bookRatings, highlightOutbox, highlightDispatcher,
-                reviewOutbox, reviewOutboxDispatcher, readingState, audiobookDownloads,
-            )
-        }
-    }
-    return BookshelfHost(
-        shell = shell,
-        account = features[AccountViewModel::class.java],
-        labels = features[LabelViewModel::class.java],
-        reading = features[ReadingActionsViewModel::class.java],
-        search = features[SearchViewModel::class.java],
-        home = features[HomeViewModel::class.java],
-        details = features[BookDetailsViewModel::class.java],
-        highlights = features[HighlightViewModel::class.java],
-        reader = features[ReaderViewModel::class.java],
-        myBooks = features[MyBooksViewModel::class.java],
-        settingsFactory = settingsFactory,
-        preferences = readerSettings,
-        onboarding = onboardingTips,
-        media = ReaderMedia(chapterImageLoader, { connectivity.isOnline }, audiobookPlayback::pause),
-        epubRepository = epubRepository,
-        epubCache = epubCache,
-        epubReadingStore = epubReadingStore,
-        online = online,
-        readingOwner = readingOwner,
-        resolveReading = readingState::resolveBook,
+        },
     )
 }
+
+/** Compose requests each tab's retained model on its first visit. */
+internal fun AppGraph.tabFactory(appContext: Context): ViewModelProvider.Factory = viewModelFactory {
+    initializer {
+        MyBooksViewModel(
+            appContext, createSavedStateHandle(), epubRepository, epubReadingStore,
+            offlineBookCache, mercuryBooks, nostrProfiles,
+        )
+    }
+    initializer {
+        SettingsViewModel(
+            defaultRelays, readerSettings, discoverySettings, chapterSourceSettings,
+            localRelaySettings, relaySync, connectivity.online, localBookshelf.savedBooks, readingState,
+            SettingsStorage(epubCache, chapterHtmlCache, offlineBookCache, bookRecommendations, bookRatings, audiobookDownloads),
+            SettingsPublications(highlightOutbox, highlightDispatcher, reviewOutbox, reviewOutboxDispatcher),
+        )
+    }
+}
+
+internal fun AppGraph.readerResources() = ReaderResources(
+    preferences = readerSettings,
+    onboarding = onboardingTips,
+    media = ReaderMedia(chapterImageLoader, { connectivity.isOnline }, audiobookPlayback::pause),
+    epubRepository = epubRepository,
+    epubCache = epubCache,
+    epubReadingStore = epubReadingStore,
+)

@@ -46,13 +46,11 @@ class ReaderNavigationTest {
         val navigation = ReaderNavigation(detail().copy(outline = emptyList()))
         assertEquals(1, navigation.listItemForChapter(0))
         assertEquals(2, navigation.listItemForChapter(1))
-        assertNull(navigation.entryAt(0))
-        assertNull(navigation.chapterAt(3))
-    }
-
-    @Test fun headingChangesPublishEvenWhenRetainedChapterPositionIsUnchanged() {
-        val previous = ReaderObservation(0, 42, false, false, readerEntryKey = "first")
-        assertTrue(readerShouldPublishPosition(previous, previous.copy(readerEntryKey = "act"), false))
+        assertNull(navigation.trackingChapterAt(0, false))
+        assertEquals(0, navigation.trackingChapterAt(1, false))
+        assertEquals(1, navigation.trackingChapterAt(2, false))
+        assertNull(navigation.trackingChapterAt(3, false))
+        assertEquals(1, navigation.trackingChapterAt(3, true))
     }
 
     @Test fun detachedLayoutFlushesTheLastPositionWithoutInventingAnEndpoint() {
@@ -68,6 +66,7 @@ class ReaderNavigationTest {
         val heading = tracker.observation(
             ReaderLayoutSnapshot(3, 10, true, true, 600), chapter, initial, true, true, true,
         )!!
+        assertTrue(readerShouldPublishPosition(chapter, heading, false))
         assertEquals("act", heading.readerEntryKey)
         assertEquals(10, heading.readerEntryScrollOffsetPx)
         assertEquals(97, heading.scrollOffsetPx)
@@ -100,7 +99,6 @@ class ReaderNavigationTest {
         assertEquals(listOf("part", "first", "act"), visible(setOf("part")))
         assertEquals(listOf("part", "first", "act", "second"), visible(setOf("part", "act")))
         assertEquals(listOf("part"), visible(setOf("act")))
-        assertNotEquals(navigation.listItemForEntry("first"), navigation.listItemForEntry("second"))
     }
 
     @Test fun contentsOpensActiveAncestorsAndKeepsUserExpansion() {

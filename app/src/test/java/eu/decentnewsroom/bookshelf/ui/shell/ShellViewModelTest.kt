@@ -8,6 +8,7 @@ import eu.decentnewsroom.bookshelf.data.mercury.PublicationSearch
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPublicationId
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.ui.BookshelfTab
+import eu.decentnewsroom.bookshelf.testBook
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -31,12 +32,7 @@ class ShellViewModelTest {
     private val library = Destination.Tab(BookshelfTab.MyBooks)
     private val audio = Destination.Tab(BookshelfTab.Audiobooks)
     private val pubkey = "a".repeat(64)
-    private val book = BookSummary(
-        id = "b", coordinate = "30040:$pubkey:item", pubkey = pubkey, identifier = "item",
-        title = "Book", summary = null, authors = emptyList(), coverImageUrl = null, sourceUrl = null,
-        language = null, releaseDate = null, version = null, type = "book", topics = emptyList(),
-        relay = null, createdAt = 1, chapterCount = 0, chapterRefs = emptyList(),
-    )
+    private val book = testBook(id = "b", pubkey = pubkey, identifier = "item")
     private val id = ReaderPublicationId.Nostr(book.coordinate)
     private var remoteCalls = 0
     private var cacheCalls = 0

@@ -12,73 +12,90 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import eu.decentnewsroom.bookshelf.data.reader.ReaderPreferences
+import eu.decentnewsroom.bookshelf.data.epub.EpubDerivativeCache
+import eu.decentnewsroom.bookshelf.data.epub.EpubReadingStore
+import eu.decentnewsroom.bookshelf.data.epub.EpubRepository
+import eu.decentnewsroom.bookshelf.data.onboarding.OnboardingTipStore
+import eu.decentnewsroom.bookshelf.data.reader.ReaderSettingsStore
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPublicationId
 import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
-import eu.decentnewsroom.bookshelf.data.reading.ReadingState
 import eu.decentnewsroom.bookshelf.domain.BookDetail
 import eu.decentnewsroom.bookshelf.ui.audiobook.AudiobookScreen
 import eu.decentnewsroom.bookshelf.ui.books.BookOpeningScreen
 import eu.decentnewsroom.bookshelf.ui.reader.LocalEpubReader
+import eu.decentnewsroom.bookshelf.ui.reader.ReaderMedia
 import eu.decentnewsroom.bookshelf.ui.reader.ReaderScreen
+import eu.decentnewsroom.bookshelf.ui.reader.ReaderUiState
 import eu.decentnewsroom.bookshelf.ui.shell.BookshelfHost
 import eu.decentnewsroom.bookshelf.ui.shell.Destination
 import eu.decentnewsroom.bookshelf.ui.theme.readerColors
+
+/** Reader-only adapters. None of the navigation or signing actions need access to local EPUB files. */
+internal class ReaderResources(
+    val preferences: ReaderSettingsStore,
+    val onboarding: OnboardingTipStore,
+    val media: ReaderMedia,
+    val epubRepository: EpubRepository,
+    val epubCache: EpubDerivativeCache,
+    val epubReadingStore: EpubReadingStore,
+)
 
 @Composable
 internal fun ReaderRoute(
     host: BookshelfHost,
     destination: Destination.Reader,
-    preferences: ReaderPreferences,
-    activeReading: ReadingState,
+    resources: ReaderResources,
     startAudioDownload: (BookDetail) -> Unit,
 ) {
+    val preferences by resources.preferences.readerPreferences.collectAsStateWithLifecycle()
     val publication = destination.publication
     if (publication is ReaderPublicationId.LocalEpub) {
         key(publication) {
             LocalEpubReader(
                 bookId = publication,
-                repository = host.epubRepository,
-                cache = host.epubCache,
-                store = host.epubReadingStore,
+                repository = resources.epubRepository,
+                cache = resources.epubCache,
+                store = resources.epubReadingStore,
                 preferences = preferences,
                 selectedTab = destination.tab,
                 onBack = host::back,
                 onTabSelected = host::selectTab,
-                onFontSize = host.preferences::setFontSizeSp,
-                onLineHeight = host.preferences::setLineHeightMultiplier,
-                onTheme = host.preferences::setTheme,
-                onAlignment = host.preferences::setParagraphAlignment,
-                onFont = host.preferences::setFontFamily,
+                onFontSize = resources.preferences::setFontSizeSp,
+                onLineHeight = resources.preferences::setLineHeightMultiplier,
+                onTheme = resources.preferences::setTheme,
+                onAlignment = resources.preferences::setParagraphAlignment,
+                onFont = resources.preferences::setFontFamily,
             )
         }
         return
     }
 
-    val reader by host.reader.uiState.collectAsStateWithLifecycle()
+    val current by host.reader.uiState.collectAsStateWithLifecycle()
+    val reader = when (val state = current) {
+        is ReaderUiState.Closed -> return
+        is ReaderUiState.Opening -> return BookOpeningScreen(state.loadingBook)
+        is ReaderUiState.Reading -> state
+    }
     val sessionId = reader.readerOpenRequestId
     val selectedBook = reader.selectedBook
-    val account by host.account.uiState.collectAsStateWithLifecycle()
-    val online by host.online.collectAsStateWithLifecycle()
-    val audioDownloads by host.reader.audiobookDownloadState.collectAsStateWithLifecycle()
-    val highlights by host.highlights.uiState.collectAsStateWithLifecycle()
-    val reviews by host.details.uiState.collectAsStateWithLifecycle()
-    val progress by host.preferences.progress.collectAsStateWithLifecycle()
-    val seenTips by host.onboarding.seenTips.collectAsStateWithLifecycle()
-    when {
-        selectedBook != null && selectedBook.summary.isAudiobook -> key(sessionId) {
-            val coordinate = selectedBook.summary.coordinate
+    val coordinate = selectedBook.summary.coordinate
+    val isSaved by host.account.uiState.collectSelected { coordinate in it.savedCoordinates }
+    val online by host.shell.online.collectAsStateWithLifecycle()
+    key(sessionId) {
+        if (selectedBook.summary.isAudiobook) {
+            val download by host.reader.audiobookDownloadState.collectSelected { it[coordinate] }
             AudiobookScreen(
                 detail = selectedBook,
                 colors = preferences.theme.readerColors,
-                isSaved = coordinate in account.savedCoordinates,
+                isSaved = isSaved,
                 initialChapterIndex = reader.readerInitialChapterIndex,
                 playback = host.reader.audiobookPlayback,
-                download = audioDownloads[coordinate],
+                download = download,
                 isDownloaded = host.reader::isAudiobookChapterDownloaded,
                 isOnline = online,
                 isRefreshingPlaylist = reader.isRefreshingAudiobook,
@@ -93,19 +110,22 @@ internal fun ReaderRoute(
                 onRefreshPlaylist = host.reader::refreshAudiobookPlaylist,
                 onRetryChapters = host.reader::retryAudiobookChapters,
             )
-        }
-
-        selectedBook != null -> key(sessionId) {
+        } else {
+            val signedIn by host.account.uiState.collectSelected { it.signerSession != null }
+            val highlights by host.highlights.uiState.collectAsStateWithLifecycle()
+            val reviews by host.details.uiState.collectAsStateWithLifecycle()
+            val bookHighlights = remember(highlights.highlights, coordinate) {
+                highlights.highlights.filter { it.bookCoordinate == coordinate }
+            }
+            val progress by resources.preferences.progress.collectSelected { it[coordinate] }
+            val seenTips by resources.onboarding.seenTips.collectAsStateWithLifecycle()
             ReaderScreen(
-                media = host.media,
+                media = resources.media,
                 detail = selectedBook,
-                isSaved = account.savedCoordinates.contains(selectedBook.summary.coordinate),
+                isSaved = isSaved,
                 preferences = preferences,
-                progress = progress[selectedBook.summary.coordinate]
-                    ?: ReadingProgress.initial(
-                        bookCoordinate = selectedBook.summary.coordinate,
-                        chapterCount = selectedBook.chapters.size,
-                    ),
+                progress = progress
+                    ?: ReadingProgress.initial(coordinate, selectedBook.chapters.size),
                 selectedTab = destination.tab,
                 onBack = host::back,
                 onTabSelected = host::selectTab,
@@ -120,11 +140,11 @@ internal fun ReaderRoute(
                 onReaderObservation = { book, observation, persist ->
                     host.reader.observeReaderProgress(sessionId, book, observation, persist)
                 },
-                onFontSizeChanged = host.preferences::setFontSizeSp,
-                onLineHeightChanged = host.preferences::setLineHeightMultiplier,
-                onThemeChanged = host.preferences::setTheme,
-                onParagraphAlignmentChanged = host.preferences::setParagraphAlignment,
-                highlights = highlights.highlights.filter { it.bookCoordinate == selectedBook.summary.coordinate },
+                onFontSizeChanged = resources.preferences::setFontSizeSp,
+                onLineHeightChanged = resources.preferences::setLineHeightMultiplier,
+                onThemeChanged = resources.preferences::setTheme,
+                onParagraphAlignmentChanged = resources.preferences::setParagraphAlignment,
+                highlights = bookHighlights,
                 highlightDelivery = highlights.highlightDelivery,
                 highlightComposer = highlights.highlightComposer,
                 onSaveHighlight = { chapter, text, start, end ->
@@ -136,15 +156,15 @@ internal fun ReaderRoute(
                 onSubmitHighlight = host.highlights::submitHighlight,
                 onDismissHighlightComposer = host.highlights::dismissHighlightComposer,
                 seenTips = seenTips,
-                onTipSeen = host.onboarding::markSeen,
+                onTipSeen = resources.onboarding::markSeen,
                 initialChapterIndex = reader.readerInitialChapterIndex,
                 onInitialPositioned = { book, index, offset ->
                     host.reader.readerInitiallyPositioned(sessionId, book, index, offset)
                 },
-                readingState = activeReading,
-                isSignedIn = account.signerSession != null,
-                inlineReviewComposer = reviews.ratingComposer?.takeIf { reviews.inlineRatingComposer && it.book.coordinate == selectedBook.summary.coordinate },
-                inlineReviewStatus = reviews.latestReviewDelivery?.takeIf { reviews.inlineReviewCoordinate == selectedBook.summary.coordinate },
+                readingState = host.activeReading(),
+                isSignedIn = signedIn,
+                inlineReviewComposer = reviews.ratingComposer?.takeIf { reviews.inlineRatingComposer && it.book.coordinate == coordinate },
+                inlineReviewStatus = reviews.latestReviewDelivery?.takeIf { reviews.inlineReviewCoordinate == coordinate },
                 onTrackReading = host.reader::trackReading,
                 onResetTracking = host.reader::resetReading,
                 onStopTracking = host.reader::stopReading,
@@ -157,11 +177,8 @@ internal fun ReaderRoute(
                 onDiscardInlineReview = host.details::dismissRatingComposer,
             )
         }
-        else -> BookOpeningScreen(reader.loadingBook)
     }
-    reader.pendingBookUpdate?.takeIf {
-        it.session == sessionId && reader.selectedBook === it.original
-    }?.let { offer ->
+    reader.pendingBookUpdate?.let { offer ->
         AlertDialog(
             onDismissRequest = host.reader::dismissBookUpdate,
             title = { Text("Book update available") },

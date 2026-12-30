@@ -14,6 +14,7 @@ import eu.decentnewsroom.bookshelf.data.nostr.PublishReport
 import eu.decentnewsroom.bookshelf.domain.BookKinds
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.domain.NostrEvent
+import eu.decentnewsroom.bookshelf.testBook
 import java.lang.reflect.Proxy
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
@@ -54,13 +55,7 @@ class AccountViewModelTest {
     private var delayPublication = false
     private lateinit var delayedPublish: Continuation<PublishReport>
     private var authFailed = 0
-    private val book = BookSummary(
-        id = "b".repeat(64), coordinate = "30040:${account.pubkey}:book", pubkey = account.pubkey,
-        identifier = "book", title = "Book", summary = null, authors = emptyList(),
-        coverImageUrl = null, sourceUrl = null, language = null, releaseDate = null, version = null,
-        type = "book", topics = emptyList(), relay = null, createdAt = 1, chapterCount = 0,
-        chapterRefs = emptyList(),
-    )
+    private val book = testBook(id = "b".repeat(64), pubkey = account.pubkey)
 
     @Suppress("UNCHECKED_CAST")
     private val relay = Proxy.newProxyInstance(

@@ -11,8 +11,11 @@ class BookSearchModelsTest {
     fun validatesTextSectionAndStructuredFieldBoundaries() {
         assertNull(BookSearchQuery("x".repeat(160)).validationMessage())
         assertNotNull(BookSearchQuery("x".repeat(161)).validationMessage())
-        assertNotNull(BookSearchQuery("abc", SearchScope.CHAPTER_CONTENT).validationMessage())
-        assertNull(BookSearchQuery("abcd", SearchScope.CHAPTER_CONTENT).validationMessage())
+        fun chapter(length: Int) = BookSearchQuery.from("x".repeat(length), SearchScope.CHAPTER_CONTENT).validationMessage()
+        assertNotNull(chapter(3))
+        assertNull(chapter(4))
+        assertNull(chapter(160))
+        assertNotNull(chapter(161))
         assertNull(BookSearchQuery("x".repeat(512), SearchScope.IDENTIFIER).validationMessage())
         assertNotNull(BookSearchQuery("x".repeat(513), SearchScope.IDENTIFIER).validationMessage())
         assertNull(BookSearchQuery(language = "x".repeat(32)).validationMessage())
@@ -69,14 +72,6 @@ class BookSearchModelsTest {
     }
 
     @Test
-    fun chapterModeValidatesTextLengthBeforeSearch() {
-        assertNotNull(BookSearchQuery.from("abc", SearchScope.CHAPTER_CONTENT).validationMessage())
-        assertNull(BookSearchQuery.from("abcd", SearchScope.CHAPTER_CONTENT).validationMessage())
-        assertNull(BookSearchQuery.from("x".repeat(160), SearchScope.CHAPTER_CONTENT).validationMessage())
-        assertNotNull(BookSearchQuery.from("x".repeat(161), SearchScope.CHAPTER_CONTENT).validationMessage())
-    }
-
-    @Test
     fun chapterModePreservesExplicitExactReferences() {
         val id = "a".repeat(64)
         assertEquals(id, BookSearchQuery.from(id, SearchScope.CHAPTER_CONTENT).eventId)
@@ -103,22 +98,10 @@ class BookSearchModelsTest {
     }
 
     @Test
-    fun decodesPublicationNaddrIntoAnExactRelaySearchTarget() {
-        val query = BookSearchQuery.from(CuratedShelfCatalog.shelves.first().publicationNaddrs.first())
-
-        assertEquals("", query.text)
-        assertEquals(
-            "30040:3e1ad0f3a5d3c12245db7788546c43ade3d97c6e046c594f6017cd6cd4164690:pg27780-treasure-island",
-            query.coordinate,
-        )
-        assertNotNull(query.naddrRelayHints)
-    }
-
-    @Test
-    fun decodesPublicationNaddrWithNostrUriPrefixIntoAnExactRelaySearchTarget() {
+    fun publicationNaddrWithOrWithoutNostrPrefixResolvesToTheSameExactTarget() {
         val naddr = CuratedShelfCatalog.shelves.first().publicationNaddrs.first()
-        val query = BookSearchQuery.from("nostr:$naddr")
-
+        val query = BookSearchQuery.from(naddr)
+        assertEquals(query, BookSearchQuery.from("nostr:$naddr"))
         assertEquals("", query.text)
         assertEquals(
             "30040:3e1ad0f3a5d3c12245db7788546c43ade3d97c6e046c594f6017cd6cd4164690:pg27780-treasure-island",

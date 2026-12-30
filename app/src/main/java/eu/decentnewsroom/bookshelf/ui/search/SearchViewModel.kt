@@ -2,6 +2,7 @@ package eu.decentnewsroom.bookshelf.ui.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import eu.decentnewsroom.bookshelf.data.mercury.BookSearchOutcome
 import eu.decentnewsroom.bookshelf.data.mercury.BookSearchResult
 import eu.decentnewsroom.bookshelf.data.mercury.PublicationSearch
 import kotlinx.coroutines.CancellationException
@@ -18,14 +19,38 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** Previous matches stay usable while editing a draft, loading its replacement or handling an interruption. */
+internal sealed interface SearchSubmission {
+    val results: List<BookSearchResult>
+
+    data class Idle(override val results: List<BookSearchResult> = emptyList()) : SearchSubmission
+    data class Loading(override val results: List<BookSearchResult>) : SearchSubmission
+    data class Invalid(val reason: String) : SearchSubmission {
+        override val results = emptyList<BookSearchResult>()
+    }
+    data class Returned(val outcome: BookSearchOutcome) : SearchSubmission {
+        override val results get() = outcome.results
+    }
+    data class Offline(override val results: List<BookSearchResult>) : SearchSubmission
+    data class Failed(override val results: List<BookSearchResult>) : SearchSubmission
+}
+
 internal data class SearchUiState(
     val query: String = "",
     val searchBookContents: Boolean = false,
     val preferAudiobooks: Boolean = false,
-    val isSearching: Boolean = false,
-    val searchResults: List<BookSearchResult> = emptyList(),
-    val searchMessage: String? = null,
-)
+    val submission: SearchSubmission = SearchSubmission.Idle(),
+) {
+    val searchResults get() = submission.results
+    val isSearching get() = submission is SearchSubmission.Loading
+    val searchMessage: String? get() = when (val current = submission) {
+        is SearchSubmission.Idle, is SearchSubmission.Loading -> null
+        is SearchSubmission.Invalid -> current.reason
+        is SearchSubmission.Returned -> searchOutcomeMessage(current.outcome)
+        is SearchSubmission.Offline -> "Offline. Search needs internet; available results are from this session."
+        is SearchSubmission.Failed -> "Search is unavailable. Try again."
+    }
+}
 
 /** The activity retains drafts and results. Navigation cancels only the in-flight submission. */
 internal class SearchViewModel(
@@ -41,24 +66,34 @@ internal class SearchViewModel(
     init {
         viewModelScope.launch {
             online.drop(1).collect { available ->
-                if (!available) {
-                    cancelSearchWork()
-                    state.update { it.copy(searchMessage = OFFLINE_MESSAGE) }
+                if (!available) cancelRequest()
+                state.update {
+                    when {
+                        !available && it.submission !is SearchSubmission.Invalid ->
+                            it.copy(submission = SearchSubmission.Offline(it.searchResults))
+                        available && it.submission is SearchSubmission.Offline ->
+                            it.copy(submission = SearchSubmission.Idle(it.searchResults))
+                        else -> it
+                    }
                 }
             }
         }
     }
 
-    fun cancelSearchWork() {
+    private fun cancelRequest() {
         generation++
         request?.cancel()
         request = null
-        state.update { it.copy(isSearching = false) }
+    }
+
+    fun cancelSearchWork() {
+        cancelRequest()
+        state.update { if (it.isSearching) it.copy(submission = SearchSubmission.Idle(it.searchResults)) else it }
     }
 
     fun updateQuery(query: String) {
-        cancelSearchWork()
-        state.update { it.copy(query = query, searchMessage = null) }
+        cancelRequest()
+        state.update { it.copy(query = query, submission = SearchSubmission.Idle(it.searchResults)) }
     }
 
     fun setSearchBookContents(searchContents: Boolean) {
@@ -70,8 +105,8 @@ internal class SearchViewModel(
     }
 
     fun submitSearch() {
-        cancelSearchWork()
-        val submission = generation
+        cancelRequest()
+        val attempt = generation
         // Toggle changes while waiting must not reorder or relabel an already submitted query.
         val draft = state.value
         val parsed = parseSearchInput(draft.query, draft.searchBookContents)
@@ -80,35 +115,31 @@ internal class SearchViewModel(
             ?: if (query.eventId == null && query.coordinate == null && query.language == null && query.normalizedText.length < 2)
                 "Enter at least two characters to search." else null
         if (validation != null) {
-            state.update { it.copy(searchMessage = validation, searchResults = emptyList()) }
+            state.update { it.copy(submission = SearchSubmission.Invalid(validation)) }
             return
         }
 
-        state.update { it.copy(isSearching = true, searchMessage = null) }
+        state.update { it.copy(submission = SearchSubmission.Loading(it.searchResults)) }
         request = viewModelScope.launch {
             try {
                 val remote = online.value
                 val outcome = if (remote) repository.searchOutcome(query) else repository.cachedSearchOutcome(query)
                 currentCoroutineContext().ensureActive()
-                if (submission != generation) return@launch
-                state.update {
-                    it.copy(
-                        isSearching = false,
-                        searchResults = outcome?.results.orEmpty().withPreferredAudiobooks(draft.preferAudiobooks),
-                        searchMessage = if (remote && outcome != null) searchOutcomeMessage(outcome) else OFFLINE_MESSAGE,
-                    )
+                if (attempt != generation) return@launch
+                val results = outcome?.results.orEmpty().withPreferredAudiobooks(draft.preferAudiobooks)
+                // A cache read may finish after connectivity returns. Only another explicit submit goes online.
+                val submission = when {
+                    !online.value -> SearchSubmission.Offline(results)
+                    !remote || outcome == null -> SearchSubmission.Idle(results)
+                    else -> SearchSubmission.Returned(outcome.copy(results = results))
                 }
+                state.update { it.copy(submission = submission) }
             } catch (cancelled: CancellationException) {
+                if (attempt == generation) state.update { it.copy(submission = SearchSubmission.Idle(it.searchResults)) }
                 throw cancelled
             } catch (_: Exception) {
-                if (submission == generation) state.update {
-                    it.copy(isSearching = false, searchMessage = "Search is unavailable. Try again.")
-                }
+                if (attempt == generation) state.update { it.copy(submission = SearchSubmission.Failed(it.searchResults)) }
             }
         }
-    }
-
-    private companion object {
-        const val OFFLINE_MESSAGE = "Offline. Search needs internet; available results are from this session."
     }
 }

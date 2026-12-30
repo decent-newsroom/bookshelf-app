@@ -11,6 +11,7 @@ import eu.decentnewsroom.bookshelf.ui.reader.readerNeedsTrackedFallback
 import eu.decentnewsroom.bookshelf.ui.reader.resolveTrackedReaderChapterIndex
 import eu.decentnewsroom.bookshelf.ui.reader.readerStartPosition
 import eu.decentnewsroom.bookshelf.ui.reader.resolveChapterIndex
+import eu.decentnewsroom.bookshelf.testBook
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -93,27 +94,8 @@ class ReaderOpenTargetTest {
 
     private fun ref(name: String) = ChapterReference("30041:pubkey:$name", "pubkey", name, null, null)
 
-    private fun summary(id: String, refs: List<ChapterReference>) = BookSummary(
-        id = id,
-        coordinate = "30040:pubkey:book",
-        pubkey = "pubkey",
-        identifier = "book",
-        title = "Book",
-        summary = null,
-        authors = emptyList(),
-        coverImageUrl = null,
-        sourceUrl = null,
-        language = null,
-        releaseDate = null,
-        version = null,
-        type = "book",
-        topics = emptyList(),
-        relay = null,
-        createdAt = 1,
-        chapterCount = refs.size,
-        chapterRefs = refs,
-        sectionStreamKnown = true,
-    )
+    private fun summary(id: String, refs: List<ChapterReference>) =
+        testBook(id = id, pubkey = "pubkey", chapterRefs = refs)
 
     private fun bookDetail(id: String, chapters: List<BookChapter>, fullRefs: List<ChapterReference> = chapters.map { it.reference }) =
         BookDetail(

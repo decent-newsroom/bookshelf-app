@@ -235,8 +235,7 @@ private fun SettingsIndex(state: SettingsUiState, account: AccountSettingsState,
     item { IndexRow(Icons.Outlined.Search, "Discovery Sources", "${state.chapterSources.size} chapter relays") { navigate(SettingsSection.Sources) } }
     item { IndexRow(Icons.Outlined.Router, "Nostr Relays", "${state.defaultRelays.size} defaults · ${if (state.localRelayUrl == null) 0 else 1} local") { navigate(SettingsSection.Relays) } }
     item {
-        val cachedBytes = state.epubCacheBytes + state.chapterCacheStats.sizeBytes + state.ratingCacheStats.sizeBytes +
-            state.offlineBookCacheStats.sizeBytes + state.recommendationCacheStats.sizeBytes + state.audiobookDownloadStats.sizeBytes
+        val cachedBytes = state.storage.totalBytes
         IndexRow(Icons.Outlined.Storage, "Storage & Offline", "${cachedBytes.formatBytes()} cached") { navigate(SettingsSection.Storage) }
     }
     item { IndexRow(Icons.Outlined.Lightbulb, stringResource(R.string.tutorial_title), stringResource(R.string.tutorial_index_summary)) { navigate(SettingsSection.Tutorials) } }
@@ -599,7 +598,7 @@ private fun StorageSettings(state: SettingsUiState, actions: SettingsActions, re
                 label = { Text("Storage allowance (MiB)") }, singleLine = true)
             Text("Enter 0 for unlimited. Older offline books may be removed when new content is saved. A single book can exceed the allowance.", style = MaterialTheme.typography.bodySmall)
             SecondaryButton(onClick = { value?.let(actions.setOfflineBookAllowanceMb) },
-                enabled = value != null && value >= 0 && value <= Long.MAX_VALUE / (1024 * 1024)) { Text("Save allowance") }
+                enabled = value != null && allowanceBytesFor(value) != null) { Text("Save allowance") }
         }
     }
     sectionTitle("Disposable caches")
@@ -621,13 +620,14 @@ private fun CacheClearActions(state: SettingsUiState, actions: SettingsActions) 
         CacheSelection.entries.forEach { cache ->
             val bit = 1 shl cache.ordinal
             val checked = selectedMask and bit != 0
+            val storage = state.storage
             val stats = when (cache) {
-                CacheSelection.Epub -> state.epubCacheBytes.formatBytes()
-                CacheSelection.Chapters -> "${state.chapterCacheStats.entryCount} files · ${state.chapterCacheStats.sizeBytes.formatBytes()}"
-                CacheSelection.Ratings -> "${state.ratingCacheStats.entryCount} events · ${state.ratingCacheStats.sizeBytes.formatBytes()}"
-                CacheSelection.Recommendations -> "${state.recommendationCacheStats.entryCount} lists · ${state.recommendationCacheStats.sizeBytes.formatBytes()}"
-                CacheSelection.OfflineBooks -> "${state.offlineBookCacheStats.entryCount} books · ${state.offlineBookCacheStats.sizeBytes.formatBytes()}"
-                CacheSelection.Audiobooks -> "${state.audiobookDownloadStats.entryCount} audiobooks · ${state.audiobookDownloadStats.sizeBytes.formatBytes()}"
+                CacheSelection.Epub -> storage.epubCacheBytes.formatBytes()
+                CacheSelection.Chapters -> "${storage.chapterCacheStats.entryCount} files · ${storage.chapterCacheStats.sizeBytes.formatBytes()}"
+                CacheSelection.Ratings -> "${storage.ratingCacheStats.entryCount} events · ${storage.ratingCacheStats.sizeBytes.formatBytes()}"
+                CacheSelection.Recommendations -> "${storage.recommendationCacheStats.entryCount} lists · ${storage.recommendationCacheStats.sizeBytes.formatBytes()}"
+                CacheSelection.OfflineBooks -> "${storage.offlineBookCacheStats.entryCount} books · ${storage.offlineBookCacheStats.sizeBytes.formatBytes()}"
+                CacheSelection.Audiobooks -> "${storage.audiobookDownloadStats.entryCount} audiobooks · ${storage.audiobookDownloadStats.sizeBytes.formatBytes()}"
             }
             CacheSelectionRow(
                 cache = cache,

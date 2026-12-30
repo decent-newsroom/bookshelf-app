@@ -17,20 +17,21 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
-import java.nio.file.Files
 import java.lang.reflect.Proxy
 
 class HighlightOutboxTest {
+    @get:Rule val temporary = TemporaryFolder()
+    private val file get() = File(temporary.root, "highlight-outbox-v1.json")
     private val createdAt = 1_700_000_000L
     private val privateKey = ByteArray(32) { 7 }
     private val pubkey = Secp256k1InstanceKotlin.compressedPubKeyFor(privateKey).copyOfRange(1, 33).toHex()
 
     @Test
     fun persistsBothSignedEventsAndThePrivateHighlightAssociation() = runBlocking {
-        val directory = Files.createTempDirectory("highlight-outbox-test").toFile()
-        val file = File(directory, "highlight-outbox-v1.json")
         val chapter = chapter()
         val highlight = highlight(chapter)
 
@@ -45,7 +46,6 @@ class HighlightOutboxTest {
 
     @Test
     fun rejectsAHighlightWhoseTagsDoNotLinkToTheExactChapter() = runBlocking {
-        val directory = Files.createTempDirectory("highlight-outbox-test").toFile()
         val chapter = chapter()
         val unlinked = signed(
             kind = 9802,
@@ -53,15 +53,14 @@ class HighlightOutboxTest {
             content = "Quoted passage",
         )
 
-        val failure = runCatching { HighlightOutbox(File(directory, "outbox.json")).enqueue(unlinked, chapter) }.exceptionOrNull()
+        val failure = runCatching { HighlightOutbox(file).enqueue(unlinked, chapter) }.exceptionOrNull()
 
         assertTrue(failure is IllegalArgumentException)
     }
 
     @Test
     fun corruptQueueIsSurfacedWithoutReplacingTheFile() = runBlocking {
-        val directory = Files.createTempDirectory("highlight-outbox-test").toFile()
-        val file = File(directory, "highlight-outbox-v1.json").apply { writeText("not json") }
+        file.writeText("not json")
 
         val failure = runCatching { HighlightOutbox(file).entries() }.exceptionOrNull()
 
@@ -87,7 +86,6 @@ class HighlightOutboxTest {
 
     @Test
     fun publishedHighlightRemainsPendingForOtherRelaysAndRetryKeepsSignedIds() = runBlocking {
-        val file = File(Files.createTempDirectory("highlight-outbox-test").toFile(), "outbox.json")
         val outbox = HighlightOutbox(file)
         val chapter = chapter()
         val highlight = highlight(chapter)
@@ -126,7 +124,6 @@ class HighlightOutboxTest {
 
     @Test
     fun resolvedRemoteRouteMovedToLocalDoesNotRemainPendingForever() = runBlocking {
-        val file = File(Files.createTempDirectory("highlight-outbox-test").toFile(), "outbox.json")
         val outbox = HighlightOutbox(file)
         val chapter = chapter()
         val highlight = highlight(chapter)
@@ -155,7 +152,6 @@ class HighlightOutboxTest {
 
     @Test
     fun completionNotificationAllowsObserversToReadTheDurablyClearedPendingCount() = runBlocking {
-        val file = File(Files.createTempDirectory("highlight-outbox-test").toFile(), "outbox.json")
         val outbox = HighlightOutbox(file)
         val chapter = chapter()
         val highlight = highlight(chapter)
@@ -181,7 +177,6 @@ class HighlightOutboxTest {
 
     @Test
     fun userCompletionPersistsWithoutRoutesAndStopsRetriesOfTheSameSignedPair() = runBlocking {
-        val file = File(Files.createTempDirectory("highlight-outbox-test").toFile(), "outbox.json")
         val outbox = HighlightOutbox(file) { 123L }
         val chapter = chapter()
         val highlight = highlight(chapter)
@@ -205,7 +200,6 @@ class HighlightOutboxTest {
 
     @Test
     fun userCompletionClearsPairErrorsAndCannotBeUndoneByStaleUpdates() = runBlocking {
-        val file = File(Files.createTempDirectory("highlight-outbox-test").toFile(), "outbox.json")
         val outbox = HighlightOutbox(file)
         val chapter = chapter()
         val highlight = highlight(chapter)
@@ -234,7 +228,6 @@ class HighlightOutboxTest {
 
     @Test
     fun clearPendingWaitsForActiveDeliveryAndRetiresItsFailure() = runBlocking {
-        val file = File(Files.createTempDirectory("highlight-outbox-test").toFile(), "outbox.json")
         val outbox = HighlightOutbox(file)
         val chapter = chapter()
         outbox.enqueue(highlight(chapter), chapter)

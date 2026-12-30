@@ -7,10 +7,12 @@ import eu.decentnewsroom.bookshelf.data.mercury.BookSearchStatus
 import eu.decentnewsroom.bookshelf.data.mercury.MatchProvenance
 import eu.decentnewsroom.bookshelf.data.mercury.PublicationSearch
 import eu.decentnewsroom.bookshelf.data.mercury.SearchScope
-import eu.decentnewsroom.bookshelf.domain.BookSummary
+import eu.decentnewsroom.bookshelf.testBook
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,6 +31,7 @@ class SearchViewModelTest {
     private val submitted = mutableListOf<BookSearchQuery>()
     private val responses = mutableListOf<Continuation<BookSearchOutcome>>()
     private val cacheReads = mutableListOf<BookSearchQuery>()
+    private var cacheResult: suspend () -> BookSearchOutcome? = { outcome("cached") }
     private val search = SearchViewModel(object : PublicationSearch {
         // Deliberately allow an old request to return after cancellation.
         override suspend fun searchOutcome(query: BookSearchQuery): BookSearchOutcome {
@@ -35,9 +39,9 @@ class SearchViewModelTest {
             return suspendCoroutine { responses += it }
         }
 
-        override suspend fun cachedSearchOutcome(query: BookSearchQuery): BookSearchOutcome {
+        override suspend fun cachedSearchOutcome(query: BookSearchQuery): BookSearchOutcome? {
             cacheReads += query
-            return outcome("cached")
+            return cacheResult()
         }
     }, online, scope)
 
@@ -79,7 +83,62 @@ class SearchViewModelTest {
         assertEquals("remote", submitted.single().text)
         assertEquals("offline", cacheReads.single().text)
         assertEquals("cached", search.uiState.value.searchResults.single().book.title)
+        assertTrue(search.uiState.value.submission is SearchSubmission.Offline)
         assertTrue(search.uiState.value.searchMessage.orEmpty().startsWith("Offline"))
+
+        online.value = true
+        assertNull(search.uiState.value.searchMessage)
+        assertEquals("cached", search.uiState.value.searchResults.single().book.title)
+        assertEquals(1, submitted.size)
+        search.submitSearch()
+        assertTrue(search.uiState.value.submission is SearchSubmission.Loading)
+        assertEquals("offline", submitted.last().text)
+        responses.last().resume(outcome("fresh"))
+        assertEquals("fresh", search.uiState.value.searchResults.single().book.title)
+        assertTrue(search.uiState.value.submission is SearchSubmission.Returned)
+    }
+
+    @Test fun reconnectDuringCacheLookupKeepsTheHitWithoutAnOfflineNoticeOrRemoteRequest() {
+        lateinit var cached: Continuation<BookSearchOutcome?>
+        cacheResult = { suspendCoroutine { cached = it } }
+        online.value = false
+        submit("moon")
+        online.value = true
+        cached.resume(outcome("cached"))
+        assertEquals("cached", search.uiState.value.searchResults.single().book.title)
+        assertFalse(search.uiState.value.isSearching)
+        assertNull(search.uiState.value.searchMessage)
+        assertTrue(submitted.isEmpty())
+    }
+
+    @Test fun cacheMissIsOfflineAndReconnectionDoesNotEraseValidation() {
+        online.value = false
+        cacheResult = { null }
+        submit("missing")
+        assertTrue(search.uiState.value.submission is SearchSubmission.Offline)
+        assertTrue(search.uiState.value.searchResults.isEmpty())
+        submit("x")
+        online.value = true
+        assertTrue(search.uiState.value.submission is SearchSubmission.Invalid)
+        assertEquals(1, cacheReads.size)
+        assertTrue(submitted.isEmpty())
+    }
+
+    @Test fun partialResponseFailureAndCancellationKeepTheLastMatchesWithoutStuckLoading() {
+        submit("moon")
+        responses.last().resume(outcome("partial").copy(status = BookSearchStatus.PARTIAL))
+        assertTrue(search.uiState.value.submission is SearchSubmission.Returned)
+        assertTrue(search.uiState.value.searchMessage.orEmpty().contains("Some search results"))
+        search.submitSearch()
+        assertNull(search.uiState.value.searchMessage)
+        responses.last().resumeWithException(IllegalStateException("unavailable"))
+        assertTrue(search.uiState.value.submission is SearchSubmission.Failed)
+        assertEquals("partial", search.uiState.value.searchResults.single().book.title)
+        search.submitSearch()
+        responses.last().resumeWithException(CancellationException("interrupted"))
+        assertTrue(search.uiState.value.submission is SearchSubmission.Idle)
+        assertEquals("partial", search.uiState.value.searchResults.single().book.title)
+        assertNull(search.uiState.value.searchMessage)
     }
 
     @Test fun invalidInputClearsResultsWithoutAnotherRequest() {
@@ -100,12 +159,8 @@ class SearchViewModelTest {
     private fun outcome(vararg titles: String) = BookSearchOutcome(
         titles.map { title ->
             BookSearchResult(
-                BookSummary(
-                    id = title, coordinate = title, pubkey = "author", identifier = title, title = title,
-                    summary = null, authors = emptyList(), coverImageUrl = null, sourceUrl = null,
-                    language = null, releaseDate = null, version = null,
-                    type = if (title == "audio") "audiobook" else "book",
-                    topics = emptyList(), relay = null, createdAt = 0, chapterCount = 0, chapterRefs = emptyList(),
+                testBook(id = title, identifier = title).copy(
+                    title = title, type = if (title == "audio") "audiobook" else "book",
                 ),
                 setOf(MatchProvenance.METADATA),
             )

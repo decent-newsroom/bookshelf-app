@@ -1,29 +1,19 @@
 package eu.decentnewsroom.bookshelf.ui.shell
 
-import androidx.lifecycle.ViewModelProvider
 import eu.decentnewsroom.bookshelf.data.discovery.CommunityShelf
-import eu.decentnewsroom.bookshelf.data.epub.EpubDerivativeCache
-import eu.decentnewsroom.bookshelf.data.epub.EpubReadingStore
-import eu.decentnewsroom.bookshelf.data.epub.EpubRepository
 import eu.decentnewsroom.bookshelf.data.mercury.BookSearchResult
-import eu.decentnewsroom.bookshelf.data.onboarding.OnboardingTipStore
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPublicationId
-import eu.decentnewsroom.bookshelf.data.reader.ReaderSettingsStore
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.ui.BookshelfTab
 import eu.decentnewsroom.bookshelf.ui.account.AccountViewModel
-import eu.decentnewsroom.bookshelf.ui.activeReadingState
 import eu.decentnewsroom.bookshelf.ui.account.LabelViewModel
 import eu.decentnewsroom.bookshelf.ui.books.BookDetailsViewModel
 import eu.decentnewsroom.bookshelf.ui.highlights.HighlightViewModel
 import eu.decentnewsroom.bookshelf.ui.home.HomeViewModel
-import eu.decentnewsroom.bookshelf.ui.library.MyBooksViewModel
-import eu.decentnewsroom.bookshelf.ui.reader.ReaderMedia
 import eu.decentnewsroom.bookshelf.ui.reader.ReaderOpenTarget
 import eu.decentnewsroom.bookshelf.ui.reader.ReaderViewModel
 import eu.decentnewsroom.bookshelf.ui.reading.ReadingActionsViewModel
 import eu.decentnewsroom.bookshelf.ui.search.SearchViewModel
-import kotlinx.coroutines.flow.StateFlow
 
 /** Connects actions that cross feature boundaries. No Activity, coroutine scope or copy of feature state. */
 internal class BookshelfHost(
@@ -36,17 +26,6 @@ internal class BookshelfHost(
     val details: BookDetailsViewModel,
     val highlights: HighlightViewModel,
     val reader: ReaderViewModel,
-    val myBooks: MyBooksViewModel,
-    val settingsFactory: ViewModelProvider.Factory,
-    val preferences: ReaderSettingsStore,
-    val onboarding: OnboardingTipStore,
-    val media: ReaderMedia,
-    val epubRepository: EpubRepository,
-    val epubCache: EpubDerivativeCache,
-    val epubReadingStore: EpubReadingStore,
-    val online: StateFlow<Boolean>,
-    val readingOwner: StateFlow<String?>,
-    private val resolveReading: suspend (String) -> BookSummary?,
 ) {
     private val destination get() = shell.uiState.value.destination
 
@@ -134,12 +113,13 @@ internal class BookshelfHost(
 
     fun openReadingCoordinate(coordinate: String) {
         val session = account.uiState.value.signerSession
+        if (!reading.isCurrent(session)) return
         shell.resolve(onResolved = { book ->
-            if (session == account.uiState.value.signerSession && readingOwner.value == session?.pubkey) {
+            if (reading.isCurrent(session)) {
                 if (book.canOpen) openBook(book) else showBookDetails(book)
             }
         }) {
-            resolveReading(coordinate) ?: throw LookupFailure("Book details are unavailable. Connect and try again.")
+            reading.resolveBook(coordinate) ?: throw LookupFailure("Book details are unavailable. Connect and try again.")
         }
     }
 
@@ -149,7 +129,7 @@ internal class BookshelfHost(
         val shelves = home.uiState.value
         val reviews = details.uiState.value
         val session = reader.uiState.value
-        val history = activeReadingState(reading.state.value, readingOwner.value, account.uiState.value.signerSession?.pubkey)
+        val history = reading.owner.value.visibleState(account.uiState.value.signerSession, reading.state.value)
         val known = account.uiState.value.savedBooks + shelves.curatedShelves.flatMap { it.books } +
             shelves.communityShelves.flatMap { it.books } + shelves.communityDetailBooks +
             search.uiState.value.searchResults.map { it.book } + history.tracked.mapNotNull { it.book } +

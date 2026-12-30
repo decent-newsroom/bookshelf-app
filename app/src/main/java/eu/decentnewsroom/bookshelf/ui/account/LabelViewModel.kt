@@ -13,6 +13,7 @@ import eu.decentnewsroom.bookshelf.data.labels.LabelPublicationWaitException
 import eu.decentnewsroom.bookshelf.data.labels.importedLabelAssignment
 import eu.decentnewsroom.bookshelf.data.nostr.NostrSignerSession
 import eu.decentnewsroom.bookshelf.data.nostr.PersonalLabelHistory
+import eu.decentnewsroom.bookshelf.data.reading.ReadingOwner
 import eu.decentnewsroom.bookshelf.data.reading.ReadingStateRepository
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.ui.PendingLabelSignRequest
@@ -32,7 +33,7 @@ import kotlinx.coroutines.launch
 /** Account changes and import recovery precede publication, even without an open library screen. */
 internal class LabelViewModel(
     private val signer: StateFlow<NostrSignerSession?>,
-    private val readyOwner: StateFlow<String?>,
+    private val readyOwner: StateFlow<ReadingOwner>,
     private val personalLabels: PersonalLabelStore,
     private val labelOutbox: LabelOutbox,
     private val labelDispatcher: LabelOutboxDispatcher,
@@ -58,7 +59,6 @@ internal class LabelViewModel(
             combine(signer, readyOwner, connectivity.online) { session, owner, online ->
                 Triple(session, owner, online)
             }.collect { (session, owner, online) ->
-                val current = session?.pubkey
                 labelImportGeneration++
                 labelImportJob?.cancel()
                 labelImportJob = null
@@ -67,8 +67,8 @@ internal class LabelViewModel(
                 labelDeliveryJob?.cancel()
                 labelPreparationJob?.cancel()
                 labelPreparationJob = null
-                if (pending.value?.session != session || current != owner) pending.value = null
-                if (current != null && current == owner && session == signer.value && online == connectivity.isOnline) {
+                if (pending.value?.session != session || !owner.matches(session)) pending.value = null
+                if (session != null && owner.matches(session) && session == signer.value && online == connectivity.isOnline) {
                     refreshPersonalLabels()
                 }
             }
@@ -111,7 +111,7 @@ internal class LabelViewModel(
         val session = signer.value ?: return
         val owner = session.pubkey.lowercase()
         val labels = personalLabels.state.value
-        if (readyOwner.value != session.pubkey || labels.owner != owner || labels.error != null || labelImportJob?.isActive == true) return
+        if (!readyOwner.value.matches(session) || labels.owner != owner || labels.error != null || labelImportJob?.isActive == true) return
         val startedRevision = labels.revision
         val generation = ++labelImportGeneration
         labelImporting = true
@@ -178,7 +178,7 @@ internal class LabelViewModel(
     }
 
     private fun canPublishLabels(session: NostrSignerSession): Boolean =
-        readyOwner.value == session.pubkey && signer.value == session &&
+        readyOwner.value.matches(session) && signer.value == session &&
             !labelImporting && labelRecoveryOwner == session.pubkey.lowercase() &&
             personalLabels.state.value.allowsPublication(
                 session.pubkey, readingState.activeAccountPubkey, readingState.state.value.preferences.publishLabels,

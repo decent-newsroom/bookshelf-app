@@ -1,12 +1,14 @@
 # Refactoring Bookshelf around its existing features
 
-**Status — Implemented on the Android sources at `6977869`. Owner verification pending.** The original plan below was written against `d8f3d9a`. The [architecture guide](../ARCHITECTURE.md) and [ADR 0110](../decisions/0110-feature-state-and-lifetimes.md) describe the implementation.
+**Status — The owner reported a passing build and tests for the refactor at `426d705`. Verification of the follow-up cleanup and device scenarios is pending.** The original plan below was written against `d8f3d9a`. The [architecture guide](../ARCHITECTURE.md) and [ADR 0110](../decisions/0110-feature-state-and-lifetimes.md) describe the implementation.
 
 ## Implementation record
 
 The seven areas were migrated together in one working tree. Search and shell have separate retained state. Home owns both community preview and expanded detail refreshes. The My Books route retains the Gutenberg edition chooser and optional original EPUB. Mercury now delegates to specialized operations. Reader sessions own their request ID alongside loaded content, while the shell owns publication identity and return destination. Settings uses injected stores. The aggregate root state and its temporary adapters are gone.
 
 Tests added during the migration cover interrupted Search and link requests, Back transitions, edition choices, stale rating responses, session replacement, directory signatures, reader interruptions, EPUB windows, relay reads and ranking. Static review is separate from build and device acceptance. The exit checks below remain an owner checklist. In particular, verify rotation during signing and downloads, service cold starts, account changes, offline cache reuse, reading position after reflow and a device upgrade with existing data.
+
+[ADR 0111](../decisions/0111-route-scoped-reading-and-settings.md) records the follow-up cleanup. Added coverage includes account handoff during disk reads, interrupted imports, offline Search recovery, reader restoration, edition-aware badges and independent Settings operations.
 
 ## Original recommendation
 

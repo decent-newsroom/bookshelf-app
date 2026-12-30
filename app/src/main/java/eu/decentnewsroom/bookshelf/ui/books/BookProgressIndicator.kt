@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -23,9 +22,6 @@ import eu.decentnewsroom.bookshelf.data.reader.BookReadingProgressSource
 import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
 import eu.decentnewsroom.bookshelf.data.reader.resolveBookReadingPresentation
 import eu.decentnewsroom.bookshelf.domain.BookSummary
-
-/** Resolved once from bookshelf state and consumed by thumbnail surfaces. */
-val LocalBookReadingPresentations = compositionLocalOf<Map<String, BookReadingPresentation>> { emptyMap() }
 
 internal fun resolveUiReadingPresentation(
     progress: ReadingProgress,

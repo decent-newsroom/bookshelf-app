@@ -7,7 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import eu.decentnewsroom.bookshelf.data.reading.ReadingState
+import eu.decentnewsroom.bookshelf.data.reader.ReaderSettingsStore
 import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.ui.books.BookActionsSheet
 import eu.decentnewsroom.bookshelf.ui.books.BookDetailsSheet
@@ -22,72 +22,80 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun BookSheets(
     host: BookshelfHost,
-    activeReading: ReadingState,
+    preferences: ReaderSettingsStore,
     bookShareActions: BookShareActions,
     editLabels: ((BookSummary) -> Unit)?,
 ) {
-    val account by host.account.uiState.collectAsStateWithLifecycle()
     val reviews by host.details.uiState.collectAsStateWithLifecycle()
-    val online by host.online.collectAsStateWithLifecycle()
-    reviews.bookActions?.let { book ->
-        BookActionsSheet(
-            book = book,
-            isSaved = book.coordinate in account.savedCoordinates,
-            isTracked = activeReading.tracked.any { it.bookCoordinate == book.coordinate },
-            localRelayConfigured = account.localRelayUrl != null,
-            isBroadcasting = account.isBroadcastingBook,
-            onDismiss = host.details::dismissBookActions,
-            onStopTracking = {
-                host.details.dismissBookActions()
-                host.reader.stopReading(book.coordinate)
-            },
-            onToggleSaved = {
-                host.details.dismissBookActions()
-                host.toggleSaved(book)
-            },
-            onDetails = { host.showBookDetails(book) },
-            onRateReview = { host.details.showRatingComposer(book) },
-            onShare = {
-                host.details.dismissBookActions()
-                bookShareActions.share(book)
-            },
-            onCopyLink = {
-                host.details.dismissBookActions()
-                bookShareActions.copyLink(book)
-            },
-            onBroadcast = {
-                host.details.dismissBookActions()
-                host.account.broadcastBookToLocalRelay(book)
-            },
-            isOnline = online,
-            onRefresh = { host.refreshDownloadedBook(book) },
-            onEditLabels = editLabels?.let { edit ->
-                {
-                    host.details.dismissBookActions()
-                    edit(book)
-                }
-            },
-            onMarkAsRead = {
-                host.details.dismissBookActions()
-                host.reader.markBookAsRead(book)
-            },
-        )
-    }
-    reviews.bookDetails?.let { details ->
-        BookDetailsSheet(
-            details = details,
-            onDismiss = host.details::dismissBookDetails,
-            onShowRatings = { host.details.showRatings(details.book) },
-            onRead = { host.openBook(details.book) },
-            recommendations = reviews.recommendationPage?.takeIf { it.seed.id == details.book.id },
-            isOnline = online,
-            savedCoordinates = account.savedCoordinates,
-            onRetryRecommendations = host.details::retryRecommendations,
-            onOpenRecommendation = { book ->
-                if (!book.canOpen) host.showBookDetails(book) else host.openBook(book)
-            },
-            onRecommendationActions = host.details::showBookActions,
-        )
+    val hasCovers = reviews.bookActions != null || reviews.bookDetails != null
+    if (!hasCovers && reviews.ratingsPage == null && (reviews.ratingComposer == null || reviews.inlineRatingComposer)) return
+    val account by host.account.uiState.collectAsStateWithLifecycle()
+    if (hasCovers) {
+        val online by host.shell.online.collectAsStateWithLifecycle()
+        val progress by preferences.progress.collectAsStateWithLifecycle()
+        val activeReading = host.activeReading()
+        WithBookPresentations(progress, activeReading) {
+            reviews.bookActions?.let { book ->
+                BookActionsSheet(
+                    book = book,
+                    isSaved = book.coordinate in account.savedCoordinates,
+                    isTracked = activeReading.tracked.any { it.bookCoordinate == book.coordinate },
+                    localRelayConfigured = account.localRelayUrl != null,
+                    isBroadcasting = account.isBroadcastingBook,
+                    onDismiss = host.details::dismissBookActions,
+                    onStopTracking = {
+                        host.details.dismissBookActions()
+                        host.reader.stopReading(book.coordinate)
+                    },
+                    onToggleSaved = {
+                        host.details.dismissBookActions()
+                        host.toggleSaved(book)
+                    },
+                    onDetails = { host.showBookDetails(book) },
+                    onRateReview = { host.details.showRatingComposer(book) },
+                    onShare = {
+                        host.details.dismissBookActions()
+                        bookShareActions.share(book)
+                    },
+                    onCopyLink = {
+                        host.details.dismissBookActions()
+                        bookShareActions.copyLink(book)
+                    },
+                    onBroadcast = {
+                        host.details.dismissBookActions()
+                        host.account.broadcastBookToLocalRelay(book)
+                    },
+                    isOnline = online,
+                    onRefresh = { host.refreshDownloadedBook(book) },
+                    onEditLabels = editLabels?.let { edit ->
+                        {
+                            host.details.dismissBookActions()
+                            edit(book)
+                        }
+                    },
+                    onMarkAsRead = {
+                        host.details.dismissBookActions()
+                        host.reader.markBookAsRead(book)
+                    },
+                )
+            }
+            reviews.bookDetails?.let { details ->
+                BookDetailsSheet(
+                    details = details,
+                    onDismiss = host.details::dismissBookDetails,
+                    onShowRatings = { host.details.showRatings(details.book) },
+                    onRead = { host.openBook(details.book) },
+                    recommendations = reviews.recommendationPage?.takeIf { it.seed.id == details.book.id },
+                    isOnline = online,
+                    savedCoordinates = account.savedCoordinates,
+                    onRetryRecommendations = host.details::retryRecommendations,
+                    onOpenRecommendation = { book ->
+                        if (!book.canOpen) host.showBookDetails(book) else host.openBook(book)
+                    },
+                    onRecommendationActions = host.details::showBookActions,
+                )
+            }
+        }
     }
     reviews.ratingsPage?.let { page ->
         RatingsSheet(

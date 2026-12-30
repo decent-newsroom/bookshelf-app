@@ -43,7 +43,7 @@ internal class ReaderViewModel(
     private val onMessage: (String) -> Unit,
     private val onOpenError: (String) -> Unit,
 ) : ViewModel() {
-    private val state = MutableStateFlow(ReaderUiState())
+    private val state = MutableStateFlow<ReaderUiState>(ReaderUiState.Closed())
     val uiState: StateFlow<ReaderUiState> = state.asStateFlow()
     val audiobookDownloadState = audiobookDownloads.state
 
@@ -65,7 +65,7 @@ internal class ReaderViewModel(
     fun cancelReaderWork() {
         foregroundJob?.cancel()
         backgroundJob?.cancel()
-        state.value = state.value.copy(loadingBook = null, operation = null)
+        state.value = state.value.interrupted()
     }
 
     fun closeBook() {
@@ -97,7 +97,7 @@ internal class ReaderViewModel(
         }
 
         val session = UUID.randomUUID().toString()
-        state.value = ReaderUiState(session, loadingBook = book)
+        state.value = ReaderUiState.Opening(session, book)
         startForeground {
             try {
                 val cached = if (refresh) null else cachedDetail(book, useAudioDownload)
@@ -117,7 +117,7 @@ internal class ReaderViewModel(
                     readerSettings.recordAudiobookOpened(detail.summary.coordinate)
                     targetIndex
                 } else progress.initialIndex(detail, targetIndex, localBookshelf.isSaved(detail.summary.coordinate))
-                state.value = ReaderUiState(session, selectedBook = detail, readerInitialChapterIndex = initial)
+                state.value = ReaderUiState.Reading(session, detail, initial)
                 when {
                     refresh -> onMessage(if (detail.summary.isAudiobook) "Playlist refreshed." else "Downloaded copy refreshed.")
                     target != null && targetIndex == null -> onMessage("The matching chapter is no longer available. Resuming this book.")
@@ -210,8 +210,8 @@ internal class ReaderViewModel(
         var index = 0
         while (connectivity.isOnline) {
             foregroundJob?.takeIf { it.isActive }?.join()
-            val current = state.value
-            val detail = current.selectedBook ?: return
+            val current = state.value as? ReaderUiState.Reading ?: return
+            val detail = current.selectedBook
             if (!current.canApplyBackground(session, detail) || detail.summary.isAudiobook) return
             if (index >= detail.chapters.size) return
             val end = minOf(index + BOOK_CHAPTER_BATCH_SIZE, detail.chapters.size)
@@ -225,8 +225,9 @@ internal class ReaderViewModel(
                 }
                 currentCoroutineContext().ensureActive()
                 // If a foreground operation won, re-evaluate this batch against the updated snapshot.
-                if (!state.value.canApplyBackground(session, detail)) continue
-                state.value = state.value.copy(selectedBook = loaded)
+                val latest = state.value as? ReaderUiState.Reading ?: return
+                if (!latest.canApplyBackground(session, detail)) continue
+                state.value = latest.copy(selectedBook = loaded)
                 readerContent.cacheOpenedBook(loaded)
             }
             index = end
@@ -247,20 +248,20 @@ internal class ReaderViewModel(
         failureMessage: String,
         action: suspend (BookDetail) -> BookChange,
     ) {
-        val previous = state.value
-        val detail = previous.selectedBook ?: return
-        if (foregroundJob?.isActive == true || previous.operation != null || previous.pendingBookUpdate != null) return
+        val previous = state.value as? ReaderUiState.Reading ?: return
+        val detail = previous.selectedBook
+        if (foregroundJob?.isActive == true || previous.operation != null) return
         state.value = previous.copy(operation = operation)
         startForeground {
             try {
                 val result = action(detail)
                 currentCoroutineContext().ensureActive()
-                val current = state.value
+                val current = state.value as? ReaderUiState.Reading ?: return@startForeground
                 if (current.readerOpenRequestId != previous.readerOpenRequestId || current.selectedBook !== detail) {
                     return@startForeground
                 }
                 state.value = if (result.restartPlayer) {
-                    ReaderUiState(UUID.randomUUID().toString(), selectedBook = result.detail)
+                    ReaderUiState.Reading(UUID.randomUUID().toString(), result.detail)
                 } else current.copy(
                     selectedBook = result.detail,
                     readerInitialChapterIndex = if (operation == ReaderOperation.RetryTracks) result.initialChapter
@@ -274,10 +275,11 @@ internal class ReaderViewModel(
                 currentCoroutineContext().ensureActive()
                 if (state.value.readerOpenRequestId == previous.readerOpenRequestId) onMessage(failureMessage)
             } finally {
-                if (foregroundJob === currentCoroutineContext()[Job] &&
-                    state.value.readerOpenRequestId == previous.readerOpenRequestId
+                val current = state.value
+                if (current is ReaderUiState.Reading && foregroundJob === currentCoroutineContext()[Job] &&
+                    current.readerOpenRequestId == previous.readerOpenRequestId && current.operation == operation
                 ) {
-                    state.value = state.value.copy(operation = null)
+                    state.value = current.copy(operation = null)
                 }
             }
         }
@@ -331,19 +333,17 @@ internal class ReaderViewModel(
     }
 
     fun dismissBookUpdate() {
-        state.value = state.value.copy(pendingBookUpdate = null)
-        if (state.value.selectedBook?.summary?.isAudiobook == false) startBackground(state.value.readerOpenRequestId)
+        val current = state.value as? ReaderUiState.Reading ?: return
+        if (current.pendingBookUpdate == null) return
+        state.value = current.copy(operation = null)
+        if (!current.selectedBook.summary.isAudiobook) startBackground(current.readerOpenRequestId)
     }
 
     fun confirmBookUpdate() {
-        val current = state.value
+        val current = state.value as? ReaderUiState.Reading ?: return
         val offer = current.pendingBookUpdate ?: return
-        if (foregroundJob?.isActive == true || current.readerOpenRequestId != offer.session ||
-            current.selectedBook !== offer.original) {
-            dismissBookUpdate()
-            return
-        }
-        state.value = current.copy(pendingBookUpdate = null)
+        if (foregroundJob?.isActive == true) return
+        state.value = current.copy(operation = null)
         changeBook(ReaderOperation.Update, "Could not update the downloaded copy. Please try again.") { detail ->
             onMessage("Updating the downloaded copy…")
             val saved = localBookshelf.isSaved(detail.summary.coordinate)
@@ -384,7 +384,7 @@ internal class ReaderViewModel(
         if (state.value.selectedBook == active) return
         closeBook()
         readerSettings.recordAudiobookOpened(active.summary.coordinate)
-        state.value = ReaderUiState(UUID.randomUUID().toString(), selectedBook = active)
+        state.value = ReaderUiState.Reading(UUID.randomUUID().toString(), active)
     }
 
     fun refreshAudiobookPlaylist() {
@@ -466,10 +466,7 @@ internal class ReaderViewModel(
     @Suppress("UNUSED_PARAMETER")
     fun readerInitiallyPositioned(session: String, book: BookDetail, chapterIndex: Int, scrollOffsetPx: Int) {
         // The coordinated observation persists the resolved position.
-        val current = state.value
-        if (current.readerOpenRequestId == session && current.selectedBook?.summary?.coordinate == book.summary.coordinate) {
-            state.value = current.copy(readerInitialChapterIndex = null)
-        }
+        state.value = state.value.positioned(session, book)
     }
 
     fun observeReaderProgress(readerSessionId: String, book: BookDetail, observation: ReaderObservation, persist: Boolean) =
