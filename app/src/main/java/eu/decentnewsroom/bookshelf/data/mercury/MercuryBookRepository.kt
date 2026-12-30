@@ -1,5 +1,7 @@
 package eu.decentnewsroom.bookshelf.data.mercury
 
+import eu.decentnewsroom.bookshelf.data.epub.gutenbergIdFromIdentifier
+import eu.decentnewsroom.bookshelf.data.epub.gutenbergIdFromUrl
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.domain.BookDetail
 import eu.decentnewsroom.bookshelf.domain.BookKinds
@@ -42,6 +44,32 @@ class MercuryBookRepository(
             )
         }
         return outcome.results
+    }
+
+    internal suspend fun findGutenbergPublications(link: String): List<BookSummary> {
+        val id = gutenbergIdFromUrl(link) ?: return emptyList()
+        // Keep the separator: a bare pg97 prefix also matches pg979 and pg9792.
+        val searches = listOf(
+            MercuryPublicationSearch(d = "pg$id-"),
+            MercuryPublicationSearch(identifier = "https://www.gutenberg.org/ebooks/$id"),
+        )
+        val events = supervisorScope {
+            searches.map { request ->
+                async { runSearchBranch { apiClient.searchPublications(request, limit = 100) } }
+            }.flatMap { pending ->
+                when (val result = pending.await()) {
+                    is SearchBranch.Failure -> emptyList()
+                    is SearchBranch.Success -> result.value
+                }
+            }
+        }
+        return events.sortedByDescending { it.createdAt }
+            .mapNotNull(::mapIndexEvent)
+            .distinctBy { it.coordinate }
+            .filter { book ->
+                val sourceId = book.sourceUrl?.let(::gutenbergIdFromUrl)
+                book.canOpen && (sourceId ?: gutenbergIdFromIdentifier(book.identifier)) == id
+            }
     }
 
     suspend fun cachedSearchOutcome(query: BookSearchQuery): BookSearchOutcome? =

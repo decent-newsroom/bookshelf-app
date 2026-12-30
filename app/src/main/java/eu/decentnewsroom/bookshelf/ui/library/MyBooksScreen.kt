@@ -30,6 +30,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -61,9 +63,6 @@ import androidx.compose.ui.unit.dp
 import eu.decentnewsroom.bookshelf.data.epub.EpubBook
 import eu.decentnewsroom.bookshelf.data.epub.EpubRepository
 import eu.decentnewsroom.bookshelf.data.epub.gutenbergIdFromUrl
-import eu.decentnewsroom.bookshelf.data.epub.gutenbergIdFromIdentifier
-import eu.decentnewsroom.bookshelf.data.mercury.BookSearchQuery
-import eu.decentnewsroom.bookshelf.data.mercury.SearchScope
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPublicationId
 import eu.decentnewsroom.bookshelf.data.epub.EpubReadingStore
 import eu.decentnewsroom.bookshelf.ui.books.LocalEpubBookCard
@@ -74,6 +73,8 @@ import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.ui.books.BookActionRow
 import eu.decentnewsroom.bookshelf.ui.books.BookCard
 import eu.decentnewsroom.bookshelf.ui.components.Notice
+import eu.decentnewsroom.bookshelf.ui.components.LoadingInline
+import eu.decentnewsroom.bookshelf.ui.components.shortNpub
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
 import eu.decentnewsroom.bookshelf.ui.components.SwipeToRemove
 import kotlinx.coroutines.CancellationException
@@ -380,6 +381,13 @@ internal fun MyBooksScreen(
     if (activeSheet == LibrarySheet.EPUB_IMPORT) {
         EpubImportSheet(
             link = epubLink,
+            savedCoordinates = savedCoordinates,
+            onSelectEdition = { book ->
+                activeSheet = null
+                epubError = null
+                epubLink = ""
+                onImportNostrBook(book)
+            },
             onLinkChange = { epubLink = it },
             onDismiss = { activeSheet = null },
             onChooseFiles = {
@@ -393,30 +401,8 @@ internal fun MyBooksScreen(
                     importing = true
                     epubError = null
                     try {
-                        val gutenbergId = gutenbergIdFromUrl(link)
-                        val matchingBook = gutenbergId?.let { id ->
-                            try {
-                                AppGraph.mercuryBooks.search(BookSearchQuery(text = "pg$id", scope = SearchScope.IDENTIFIER))
-                                    .map { it.book }
-                                    .filter { book ->
-                                        val sourceId = book.sourceUrl?.let(::gutenbergIdFromUrl)
-                                        if (sourceId != null) sourceId == id
-                                        else gutenbergIdFromIdentifier(book.identifier) == id
-                                    }
-                                    .distinctBy { it.coordinate }
-                                    .singleOrNull()
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                null
-                            }
-                        }
-                        if (matchingBook != null) {
-                            onImportNostrBook(matchingBook)
-                        } else {
-                            epubRepository.importLink(link)
-                            refreshEpubs()
-                        }
+                        epubRepository.importLink(link)
+                        refreshEpubs()
                         epubLink = ""
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -515,15 +501,61 @@ internal fun MyBooksScreen(
 @Composable
 private fun EpubImportSheet(
     link: String,
+    savedCoordinates: Set<String>,
+    onSelectEdition: (BookSummary) -> Unit,
     onLinkChange: (String) -> Unit,
     onChooseFiles: () -> Unit,
     onImportLink: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var searching by remember { mutableStateOf(false) }
+    var editions by remember { mutableStateOf(emptyList<BookSummary>()) }
+    fun dismiss() {
+        searching = false
+        onDismiss()
+    }
+    if (searching) {
+        LaunchedEffect(link) {
+            val matches = try {
+                AppGraph.mercuryBooks.findGutenbergPublications(link)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (!searching) return@LaunchedEffect
+            searching = false
+            if (matches.isEmpty()) onImportLink() else editions = matches
+        }
+    }
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::dismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
+        if (editions.isNotEmpty()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    Text("Choose an edition", style = MaterialTheme.typography.titleLarge)
+                }
+                item {
+                    Button(onClick = onImportLink, modifier = Modifier.fillMaxWidth()) {
+                        Text("Import EPUB for offline reading")
+                    }
+                }
+                item { Text("Nostr editions", style = MaterialTheme.typography.titleMedium) }
+                items(editions, key = { it.coordinate }) { book ->
+                    NostrEditionButton(book, book.coordinate in savedCoordinates) { onSelectEdition(book) }
+                }
+                item {
+                    SecondaryButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+                }
+            }
+            return@ModalBottomSheet
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -532,6 +564,18 @@ private fun EpubImportSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Import EPUB", style = MaterialTheme.typography.titleLarge)
+            if (searching) {
+                LoadingInline("Looking for Nostr editions…")
+                Button(
+                    onClick = {
+                        searching = false
+                        onImportLink()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Import EPUB for offline reading") }
+                SecondaryButton(onClick = ::dismiss, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+                return@Column
+            }
             Text(
                 "Imported EPUBs are saved on this device for offline reading.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -549,12 +593,49 @@ private fun EpubImportSheet(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 singleLine = true,
             )
-            Button(onClick = onImportLink, enabled = link.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = {
+                    if (gutenbergIdFromUrl(link) == null) onImportLink() else searching = true
+                },
+                enabled = link.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Text("Import from link")
             }
             SecondaryButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
                 Text("Cancel")
             }
+        }
+    }
+}
+
+@Composable
+private fun NostrEditionButton(book: BookSummary, saved: Boolean, onClick: () -> Unit) {
+    val npub = remember(book.pubkey) { shortNpub(book.pubkey) }
+    var name by remember(book.pubkey) { mutableStateOf<String?>(null) }
+    LaunchedEffect(book.pubkey) {
+        name = AppGraph.nostrProfiles.cachedProfile(book.pubkey)?.preferredName
+    }
+    val publisher = name?.let { "$it ($npub)" } ?: npub
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(book.title, style = MaterialTheme.typography.titleMedium)
+            Text("Publisher: $publisher", style = MaterialTheme.typography.bodyMedium)
+            val details = listOfNotNull(
+                book.languages.joinToString().ifBlank { null },
+                book.version,
+                book.releaseDate,
+                if (book.isAudiobook) "Audiobook" else null,
+            )
+            if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+            Text(if (saved) "Open in My Books" else "Save and open", style = MaterialTheme.typography.labelLarge)
         }
     }
 }

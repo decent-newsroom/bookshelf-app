@@ -131,3 +131,4 @@ Update supersession links when revising a decision. Proposed/deferred slices are
 | [ADR 0104: EPUB paragraph blocks](0104-epub-paragraph-blocks.md) | Accepted; owner verification pending; extends 0101 |
 
 | [ADR 0105: External EPUB links and Gutenberg discovery](0105-external-epub-links.md) | Accepted; owner verification pending; extends 0102 |
+| [ADR 0106: Gutenberg source lookup](0106-gutenberg-source-lookup.md) | Accepted; owner verification pending; refines 0105 |

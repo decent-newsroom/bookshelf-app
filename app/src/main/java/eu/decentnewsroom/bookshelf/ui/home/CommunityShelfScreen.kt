@@ -24,19 +24,14 @@ import eu.decentnewsroom.bookshelf.ui.books.UnavailableBookCard
 import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
 import eu.decentnewsroom.bookshelf.ui.components.LoadingInline
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
-import com.vitorpamplona.quartz.nip19Bech32.bech32.Bech32
+import eu.decentnewsroom.bookshelf.ui.components.shortNpub
 
 internal fun communityShelfDisplayTitle(title: String): String =
     Regex("(?<![^\\s-])\\p{L}").replace(title) { it.value.replaceFirstChar { char -> char.titlecase() } }
 
 internal fun communityShelfAuthor(shelf: CommunityShelf): String {
     shelf.authorName?.takeIf { it.isNotBlank() }?.let { return it }
-    val npub = runCatching {
-        require(shelf.pubkey.matches(Regex("[0-9a-fA-F]{64}")))
-        val bytes = shelf.pubkey.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-        Bech32.encodeBytes("npub", bytes, Bech32.Encoding.Bech32)
-    }.getOrNull()
-    return npub?.let { "${it.take(12)}…${it.takeLast(4)}" } ?: "${shelf.pubkey.take(12)}…"
+    return shortNpub(shelf.pubkey)
 }
 
 @Composable

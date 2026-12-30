@@ -801,6 +801,46 @@ class MercuryBookRepositorySearchTest {
         }
     }
 
+    private fun gutenbergEdition(marker: Int, identifier: String, number: Int = 97): String {
+        val pubkey = testPubkey(marker)
+        return publicationEvent(
+            pubkey, identifier, "Flatland", "Edwin Abbott",
+            chapterCoordinates = listOf("${BookKinds.PUBLICATION_CONTENT}:$pubkey:chapter-1"),
+            extraTags = listOf(listOf("s", "https://www.gutenberg.org/ebooks/$number")),
+        )
+    }
+
+    @Test
+    fun gutenbergEpub3UsesDelimitedSlugAndChecksSource() = runBlocking {
+        val flatland = gutenbergEdition(4, "pg97-flatland")
+        val conflict = gutenbergEdition(5, "pg97-other", number = 9792)
+        RecordingHttpServer { request ->
+            if (request.body.contains("\"d\":\"pg97-\"")) eventListJson(conflict, flatland) else "[]"
+        }.use { server ->
+            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
+            val books = repository.findGutenbergPublications("https://www.gutenberg.org/ebooks/97.epub3.images")
+            assertEquals("https://www.gutenberg.org/ebooks/97", books.single().sourceUrl)
+        }
+    }
+
+    @Test
+    fun gutenbergLookupCombinesPublishersAndDeduplicatesCoordinates() = runBlocking {
+        val source = "https://www.gutenberg.org/ebooks/97"
+        val first = gutenbergEdition(4, "pg97-flatland")
+        val second = gutenbergEdition(5, "flatland")
+        RecordingHttpServer { request ->
+            when {
+                request.body.contains("\"identifier\":\"$source\"") -> eventListJson(first, second)
+                request.body.contains("\"d\":\"pg97-\"") -> eventListJson(first)
+                else -> "[]"
+            }
+        }.use { server ->
+            val repository = MercuryBookRepository(MercuryApiClient(OkHttpClient(), server.baseUrl))
+            val books = repository.findGutenbergPublications("$source.epub3.images")
+            assertEquals(listOf(testPubkey(4), testPubkey(5)), books.map { it.pubkey })
+        }
+    }
+
     @Test
     fun searchInfersGutenbergCoverFromSourceMetadata() = runBlocking {
         val pubkey = testPubkey(4)

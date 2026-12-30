@@ -9,6 +9,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [v0.3.0]
 
+- Choose a publisher’s Nostr edition or import the original Gutenberg EPUB for offline reading, even when only one edition matches.
 - Save matched Nostr books to My Books when importing Gutenberg links.
 - Import EPUBs from public HTTPS links and open an unambiguous matching Nostr publication for recognized Project Gutenberg links.
 - Keep long EPUB prose paragraphs together so internal reader blocks do not force a line break.
