@@ -71,7 +71,7 @@ internal data class DetailsUiState(
             ratingComposer = when {
                 !submitted -> composer
                 failure == null -> null
-                else -> composer?.copy(isPublishing = false, error = failure)
+                else -> composer.copy(isPublishing = false, error = failure)
             },
         )
     }
