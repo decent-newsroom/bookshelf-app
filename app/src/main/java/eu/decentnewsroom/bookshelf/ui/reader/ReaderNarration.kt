@@ -8,6 +8,7 @@ import eu.decentnewsroom.bookshelf.data.reader.ReaderPublicationId
 import eu.decentnewsroom.bookshelf.narration.NarrationAnchor
 import eu.decentnewsroom.bookshelf.narration.NarrationControls
 import eu.decentnewsroom.bookshelf.narration.NarrationState
+import eu.decentnewsroom.bookshelf.ui.narration.NARRATION_UI_ENABLED
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -17,9 +18,11 @@ internal fun rememberReaderNarration(
     controls: NarrationControls,
     restoreEntry: String? = null,
 ): ReaderNarration {
-    val speech = controls.state.collectAsStateWithLifecycle()
+    val speech = if (NARRATION_UI_ENABLED) controls.state.collectAsStateWithLifecycle()
+        else remember { mutableStateOf(NarrationState()) }
     val detached = rememberSaveable(publication) { mutableStateOf<String?>(null) }
-    val automatic = rememberSaveable(publication) { mutableStateOf(false) }
+    val automatic = if (NARRATION_UI_ENABLED) rememberSaveable(publication) { mutableStateOf(false) }
+        else remember { mutableStateOf(false) }
     return remember(publication, controls, speech) {
         ReaderNarration(
             publication, speech, detached, automatic,
@@ -28,7 +31,7 @@ internal fun rememberReaderNarration(
             stop = controls::stop,
             clearReading = { controls.bookmarks.clearReading(publication) },
         ).also { sync ->
-            if (restoreEntry != null && speech.value.publication != publication) {
+            if (NARRATION_UI_ENABLED && restoreEntry != null && speech.value.publication != publication) {
                 controls.bookmarks.reading(publication)?.takeIf { it.occurrence == restoreEntry }
                     ?.let(sync::restoreReading)
             }

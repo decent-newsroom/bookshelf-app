@@ -40,6 +40,7 @@ import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
 import eu.decentnewsroom.bookshelf.ui.components.BookshelfBottomBar
 import eu.decentnewsroom.bookshelf.ui.components.ReaderNotice
 import eu.decentnewsroom.bookshelf.ui.components.SettingHeader
+import eu.decentnewsroom.bookshelf.ui.narration.NARRATION_UI_ENABLED
 import eu.decentnewsroom.bookshelf.ui.onboarding.OnboardingTooltip
 import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 
@@ -177,9 +178,11 @@ internal fun ReaderChapterActionsCard(
             ReaderChapterAction("Contents", colors, onShowContents)
             HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = colors.track)
             ReaderChapterAction("Highlights", colors, onShowHighlights)
-            HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = colors.track)
-            ReaderChapterAction("Listen", colors, onListen) {
-                Icon(Icons.Default.Headphones, contentDescription = null, tint = colors.accent)
+            if (NARRATION_UI_ENABLED) {
+                HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = colors.track)
+                ReaderChapterAction("Listen", colors, onListen) {
+                    Icon(Icons.Default.Headphones, contentDescription = null, tint = colors.accent)
+                }
             }
         }
     }

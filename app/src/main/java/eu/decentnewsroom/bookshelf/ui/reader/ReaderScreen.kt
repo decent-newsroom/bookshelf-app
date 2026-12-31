@@ -23,6 +23,7 @@ import eu.decentnewsroom.bookshelf.narration.*
 import eu.decentnewsroom.bookshelf.ui.*
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
 import eu.decentnewsroom.bookshelf.ui.narration.ListenSheet
+import eu.decentnewsroom.bookshelf.ui.narration.NARRATION_UI_ENABLED
 import eu.decentnewsroom.bookshelf.ui.theme.readerColors
 import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 import kotlinx.coroutines.FlowPreview
@@ -331,7 +332,7 @@ internal fun ReaderScreen(
     var showListen by rememberSaveable(detail.summary.coordinate) { mutableStateOf(false) }
     var listenOccurrence by rememberSaveable(detail.summary.coordinate) { mutableStateOf<String?>(null) }
     var listenOffset by rememberSaveable(detail.summary.coordinate) { mutableStateOf<Int?>(null) }
-    if (showListen) {
+    if (NARRATION_UI_ENABLED && showListen) {
         val choices = remember(detail, listenOccurrence, listenOffset) {
             val source = narrationSources.nostr(detail)
             val current = navigation.listItemForEntry(listenOccurrence)?.let(navigation::chapterAt)
@@ -459,7 +460,7 @@ internal fun ReaderScreen(
                         listenOffset = offset
                         showListen = true
                     },
-                    onTextLayout = layouts::record,
+                    onTextLayout = if (NARRATION_UI_ENABLED) layouts::record else null,
                 )
             }
             else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -75,6 +75,7 @@ import eu.decentnewsroom.bookshelf.data.reader.ReaderPreferences
 import eu.decentnewsroom.bookshelf.data.reader.ReaderTheme
 import eu.decentnewsroom.bookshelf.playback.AudiobookPlayback
 import eu.decentnewsroom.bookshelf.ui.audiobook.PlaybackSettingsControls
+import eu.decentnewsroom.bookshelf.ui.narration.NARRATION_UI_ENABLED
 import eu.decentnewsroom.bookshelf.ui.narration.NarrationNotices
 import eu.decentnewsroom.bookshelf.ui.narration.NarrationSettings
 import eu.decentnewsroom.bookshelf.ui.reader.readerTextStyle
@@ -145,11 +146,15 @@ fun SettingsScreen(
     onTutorialDestination: (TutorialDestination) -> Unit,
     onRetryReading: () -> Unit = {},
 ) {
-    var section by rememberSaveable { mutableStateOf(SettingsSection.Index) }
+    var requestedSection by rememberSaveable { mutableStateOf(SettingsSection.Index) }
+    // A previous build may have saved an open narration page.
+    val section = if (!NARRATION_UI_ENABLED && requestedSection == SettingsSection.Narration) {
+        SettingsSection.Index
+    } else requestedSection
     var selectedTutorial by rememberSaveable { mutableStateOf<TutorialTopic?>(null) }
     val savedSettingsState = rememberSaveableStateHolder()
     val navigateBack: () -> Unit = {
-        if (section == SettingsSection.Index) onBackFromSettings() else section = SettingsSection.Index
+        if (section == SettingsSection.Index) onBackFromSettings() else requestedSection = SettingsSection.Index
     }
     BackHandler(enabled = selectedTutorial == null, onBack = navigateBack)
     LaunchedEffect(section) { if (section == SettingsSection.Storage) actions.refreshStorage() }
@@ -160,9 +165,9 @@ fun SettingsScreen(
             onAction = { destination ->
                 selectedTutorial = null
                 when (destination) {
-                    TutorialDestination.Storage -> section = SettingsSection.Storage
-                    TutorialDestination.ReadingProgress -> section = SettingsSection.ReadingProgress
-                    TutorialDestination.Account -> section = SettingsSection.Account
+                    TutorialDestination.Storage -> requestedSection = SettingsSection.Storage
+                    TutorialDestination.ReadingProgress -> requestedSection = SettingsSection.ReadingProgress
+                    TutorialDestination.Account -> requestedSection = SettingsSection.Account
                     TutorialDestination.Home,
                     TutorialDestination.Search,
                     TutorialDestination.MyBooks,
@@ -176,7 +181,7 @@ fun SettingsScreen(
             Box(Modifier.weight(1f)) {
                 savedSettingsState.SaveableStateProvider("settings-${section.name}") {
                     when (section) {
-                        SettingsSection.Index -> SettingsIndex(state, account) { section = it }
+                        SettingsSection.Index -> SettingsIndex(state, account) { requestedSection = it }
                         SettingsSection.Reading -> ReadingSettings(state, actions)
                         SettingsSection.Playback -> PlaybackSettings(audiobookPlayback)
                         SettingsSection.Narration -> NarrationSettings(audiobookPlayback.narration)
@@ -234,7 +239,9 @@ private fun SettingsIndex(state: SettingsUiState, account: AccountSettingsState,
         )
     }
     item { IndexRow(Icons.Filled.Headphones, "Playback", "Playback speed · Auto-play next chapter") { navigate(SettingsSection.Playback) } }
-    item { IndexRow(Icons.Outlined.RecordVoiceOver, "Narration", "Offline voice packs · Voice previews") { navigate(SettingsSection.Narration) } }
+    if (NARRATION_UI_ENABLED) {
+        item { IndexRow(Icons.Outlined.RecordVoiceOver, "Narration", "Offline voice packs · Voice previews") { navigate(SettingsSection.Narration) } }
+    }
     item { IndexRow(Icons.Outlined.Book, "Reading progress & privacy", "Track progress · Reading lists · Sharing") { navigate(SettingsSection.ReadingProgress) } }
     item { IndexRow(Icons.Outlined.AccountCircle, "Account & Sync", account.profileName ?: if (account.pubkey == null) "Not connected" else account.pubkey.take(12) + "…") { navigate(SettingsSection.Account) } }
     item { IndexRow(Icons.Outlined.Search, "Discovery Sources", "${state.chapterSources.size} chapter relays") { navigate(SettingsSection.Sources) } }

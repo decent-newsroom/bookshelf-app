@@ -34,6 +34,7 @@ import eu.decentnewsroom.bookshelf.ui.books.BookCoverContent
 import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
 import eu.decentnewsroom.bookshelf.ui.narration.ListenSheet
+import eu.decentnewsroom.bookshelf.ui.narration.NARRATION_UI_ENABLED
 import eu.decentnewsroom.bookshelf.ui.theme.readerColors
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -545,7 +546,7 @@ private fun EpubReaderContent(
         showListen = true
     }
 
-    if (showListen) {
+    if (NARRATION_UI_ENABLED && showListen) {
         val chapterSource = remember(opened) { narrationSources.epub(opened.book, opened.source) }
         val occurrences = remember(opened, listenOccurrence) {
             val selected = listenOccurrence?.let(index::narratedOccurrence)

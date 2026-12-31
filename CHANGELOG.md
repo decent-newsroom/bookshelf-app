@@ -7,16 +7,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
-
-- Start **Listen** at the visible passage or chapter start, or select text and choose **Listen from here**. **Resume listening** returns to the last passage heard on this device.
-- Follow the highlighted passage across chapters and EPUB sections. Scroll away to browse while listening, tap **Follow** to catch up, or choose **Read here** to stop and save your reading position.
-- Narration prepares upcoming passages in the background. Adjust speed, skip passages, set a sleep timer across chapters and retry an interrupted section from the reader or mini-player.
-- **Listen** and **Settings → Narration** now offer individual **Piper** downloads first. Pick from 18 voices in 16 languages, about 21 MB each. Preview a voice and listen offline without a separate speech app.
-- **Supertonic 3** and **Kokoro** remain optional for additional voices and languages. Piper and Kokoro share one copy of their pronunciation files.
-
 ### Changed
 
+- Temporarily hide text-to-speech controls, voice downloads and previews. Recorded audiobooks and their playback settings remain available.
 - Split navigation, discovery, library, reader and account work into separate feature owners. Canceled book opens and late signer responses are checked against the current request.
 - Keep cached shelves available offline and refresh stale curated shelves when validated internet returns.
 - Keep confirmed EPUB imports and removals running when the activity rotates.

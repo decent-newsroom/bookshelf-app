@@ -27,7 +27,8 @@ import java.io.IOException
 @Composable
 internal fun NarrationNotices() {
     var visible by remember { mutableStateOf(false) }
-    TextButton(onClick = { visible = true }) { Text("Narration licenses") }
+    val title = if (NARRATION_UI_ENABLED) "Narration licenses" else "Third-party licenses"
+    TextButton(onClick = { visible = true }) { Text(title) }
     if (!visible) return
 
     val assets = LocalContext.current.assets
@@ -45,7 +46,7 @@ internal fun NarrationNotices() {
     }
     AlertDialog(
         onDismissRequest = { visible = false },
-        title = { Text("Narration licenses") },
+        title = { Text(title) },
         text = {
             LazyColumn(
                 Modifier.fillMaxWidth().heightIn(max = 440.dp),

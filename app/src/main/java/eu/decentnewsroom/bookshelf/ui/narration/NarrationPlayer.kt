@@ -58,6 +58,7 @@ internal fun NarrationStrip(
     visible: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    if (!NARRATION_UI_ENABLED) return
     val state by controls.state.collectAsStateWithLifecycle()
     if (state.phase == NarrationPhase.Idle || state.isPreview) return
     var expanded by rememberSaveable(state.sessionId) { mutableStateOf(true) }
@@ -219,6 +220,7 @@ private fun Transport(controls: NarrationControls, state: NarrationState) {
 
 @Composable
 internal fun NarrationMiniPlayer(controls: NarrationControls, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    if (!NARRATION_UI_ENABLED) return
     val state by controls.state.collectAsStateWithLifecycle()
     if (state.phase == NarrationPhase.Idle || state.isPreview) return
     Surface(color = MaterialTheme.colorScheme.surfaceVariant) {

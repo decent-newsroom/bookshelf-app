@@ -68,6 +68,7 @@ import eu.decentnewsroom.bookshelf.data.rendering.withReaderParagraphSpacing
 import eu.decentnewsroom.bookshelf.domain.BookChapter
 import eu.decentnewsroom.bookshelf.ui.HighlightableChapterText
 import eu.decentnewsroom.bookshelf.ui.SelectableReaderText
+import eu.decentnewsroom.bookshelf.ui.narration.NARRATION_UI_ENABLED
 import eu.decentnewsroom.bookshelf.ui.rememberChapterHighlightRanges
 import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 import kotlin.math.roundToInt
@@ -443,7 +444,7 @@ private data class ChapterPartRenderer(
                     { start, end -> callback(offset + start, offset + end) }
                 },
                 narrationRange = active,
-                onListenFromHere = if (monospace) null else onListenFromHere?.let { callback ->
+                onListenFromHere = if (!NARRATION_UI_ENABLED || monospace) null else onListenFromHere?.let { callback ->
                     { start -> callback(offset + start) }
                 },
             )
