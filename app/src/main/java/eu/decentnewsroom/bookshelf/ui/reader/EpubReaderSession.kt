@@ -128,7 +128,7 @@ internal class EpubReaderSession private constructor(
                 val section = entries.singleOrNull() ?: entries.firstOrNull { it.target?.fragment == null }
                 section?.title ?: entries.firstOrNull()?.target?.occurrence?.let { "Section ${it.ordinal + 1}" }.orEmpty()
             }
-            val metadata = citation.copy(chapter = EpubCitation.field(chapter).ifBlank { "EPUB section" })
+            val metadata = citation.copy(chapter = EpubCitation.field(chapter).ifBlank { "EPUB section" }).withoutQuote(saved.quote)
             saved.asReaderHighlight(EpubHighlightSource(book.id, generation, metadata), index)
         }
     }

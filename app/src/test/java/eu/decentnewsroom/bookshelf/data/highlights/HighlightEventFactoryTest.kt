@@ -150,6 +150,18 @@ class HighlightEventFactoryTest {
     }
 
     @Test
+    fun epubCitationOmitsSelectedHeadingText() {
+        val citation = EpubCitation.from(imported, null).copy(chapter = "Winter garden")
+        val source = EpubHighlightSource(imported.id, 123, citation)
+        val draft = HighlightEventFactory.createEpub(author, source, "Winter", createdAt = createdAt)
+
+        assertEquals("Winter", draft.content)
+        assertEquals(listOf("r", "Garden notes · Jo Green · garden · Beech Press", "source"), draft.tags.first())
+        HighlightEventFactory.unsignedJson(draft)
+        HighlightEventFactory.requireEpubHighlight(sign(draft))
+    }
+
+    @Test
     fun epubWithoutAnIsbnUsesTextAndOnlyRecognizedPublicLinks() {
         val book = imported.copy(identifier = "file:///data/books/Garden.epub", publisher = "content://picker/item", language = "")
         fun draftFor(book: EpubBook): HighlightEventDraft {

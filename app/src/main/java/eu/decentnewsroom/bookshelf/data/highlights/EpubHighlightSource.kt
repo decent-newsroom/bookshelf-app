@@ -43,6 +43,15 @@ internal data class EpubCitation(
 
     fun tags() = referenceTags(display, gutenbergUrl, isbn, language)
 
+    /** A heading or other metadata can itself contain the selected passage. */
+    fun withoutQuote(quote: String): EpubCitation {
+        val passage = quote.replace(whitespace, " ").trim()
+        if (passage.isEmpty()) return this
+        fun clean(value: String) = field(value.replace(passage, ""))
+        val result = copy(title = clean(title), author = clean(author), chapter = clean(chapter), publisher = clean(publisher))
+        return if (result.display.isBlank()) result.copy(title = if (passage == "—") "EPUB" else "—") else result
+    }
+
     companion object {
         private val whitespace = Regex("[\\s\\p{Cc}\\p{Cf}]+")
         private val location = Regex("""(?i)(?:\b(?:content|file|https?|data):|(?:^|[^\p{L}\p{N}])/\S|/\S*/|/\S+\.(?:epub|opf|x?html?|ncx)\b|\\|[0-9a-f]{64})""")

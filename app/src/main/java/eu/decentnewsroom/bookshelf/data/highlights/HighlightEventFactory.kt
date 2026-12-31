@@ -85,7 +85,7 @@ object HighlightEventFactory {
     ): HighlightEventDraft {
         require(hex64.matches(pubkey)) { "Highlight author public key is invalid." }
         require(quote.isNotBlank() && quote.length <= 16_384) { "Invalid EPUB highlight text." }
-        return HighlightEventDraft(pubkey.lowercase(), createdAt, epubTags(source.metadata, context, comment), quote)
+        return HighlightEventDraft(pubkey.lowercase(), createdAt, epubTags(source.metadata.withoutQuote(quote), context, comment), quote)
     }
 
     private fun epubTags(citation: EpubCitation, context: String?, comment: String?) = buildList {

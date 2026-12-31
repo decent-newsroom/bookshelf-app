@@ -145,3 +145,4 @@ Update supersession links when revising a decision. Proposed/deferred slices are
 | [ADR 0117 — Publish highlights from imported EPUBs](0117-epub-highlight-publication.md) | Implemented, citation format superseded by 0118 |
 | [ADR 0118 — EPUB highlight references and labels](0118-epub-highlight-references.md) | Implemented, owner verification pending |
 | [ADR 0119 — Wait for relay publication acknowledgements](0119-relay-publication-acknowledgements.md) | Implemented, owner verification pending |
+| [ADR 0120 — EPUB highlight citation passage](0120-epub-highlight-citation-passage.md) | Implemented, owner verification pending |
