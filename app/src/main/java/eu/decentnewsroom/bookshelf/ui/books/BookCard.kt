@@ -36,7 +36,7 @@ fun BookCard(
     book: BookSummary,
     isSaved: Boolean,
     onOpen: () -> Unit,
-    onLongPress: () -> Unit,
+    onLongPress: (() -> Unit)?,
     statusLabel: String? = null,
     supportingContent: (@Composable () -> Unit)? = null,
     trailingAction: (@Composable () -> Unit)? = null,

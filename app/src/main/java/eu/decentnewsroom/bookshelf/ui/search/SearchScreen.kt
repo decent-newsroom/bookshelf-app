@@ -13,7 +13,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -118,14 +122,23 @@ internal fun SearchForm(
             onValueChange = onQueryChanged,
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Search books") },
-            trailingIcon = if (audiobookKeyword == null) null else {
+            trailingIcon = if (audiobookKeyword == null && (query.isEmpty() || readOnly)) null else {
                 {
-                    Text(
-                        audiobookKeyword,
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (audiobookKeyword != null) {
+                            Text(
+                                audiobookKeyword,
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (query.isNotEmpty() && !readOnly) {
+                            IconButton(onClick = { onQueryChanged("") }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    }
                 }
             },
             singleLine = true,

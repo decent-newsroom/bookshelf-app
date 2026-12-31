@@ -30,7 +30,7 @@ internal fun EpubTutorialExample(example: TutorialExample) {
             }
             TutorialExample.ChooseEdition -> {
                 Button(onClick = {}, modifier = Modifier.fillMaxWidth()) {
-                    Text("Import EPUB for offline reading")
+                    Text("Import EPUB from source")
                 }
                 NostrEditionCard(TutorialSamples.book(), publisher = "Harbor Press", saved = false) {}
             }

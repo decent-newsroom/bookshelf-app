@@ -28,4 +28,4 @@ Step ID: `choose_edition`
 
 Bookshelf uses the Gutenberg book number to find matching Nostr editions. If it finds any, compare the publishers and tap an edition to save and open it. An edition already in My Books opens directly.
 
-Prefer the file? Tap Import EPUB for offline reading, even while the search runs. If the search finds no matches or is unavailable, Bookshelf downloads the EPUB automatically.
+Prefer the file? Tap Import EPUB from source, even while the search runs. If the search finds no matches or is unavailable, Bookshelf downloads the EPUB automatically.

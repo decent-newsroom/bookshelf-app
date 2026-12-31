@@ -29,8 +29,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -394,17 +392,14 @@ private fun EpubImportSheet(
                 }
                 item {
                     Button(onClick = ::download, modifier = Modifier.fillMaxWidth()) {
-                        Text("Import EPUB for offline reading")
+                        Text("Import EPUB from source")
                     }
                 }
-                item { EpubTutorialButton(onOpenTutorial) }
                 item { Text("Nostr editions", style = MaterialTheme.typography.titleMedium) }
                 items(state.editions, key = { it.coordinate }) { book ->
                     NostrEditionButton(book, state.names[book.pubkey], book.coordinate in savedCoordinates) { onSelectEdition(book) }
                 }
-                item {
-                    SecondaryButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
-                }
+                item { EpubTutorialButton(onOpenTutorial) }
             }
             return@ModalBottomSheet
         }
@@ -421,8 +416,7 @@ private fun EpubImportSheet(
                 Button(
                     onClick = ::download,
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Import EPUB for offline reading") }
-                SecondaryButton(onClick = ::dismiss, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+                ) { Text("Import EPUB from source") }
                 return@Column
             }
             SecondaryButton(onClick = onChooseFiles, modifier = Modifier.fillMaxWidth()) {
@@ -437,9 +431,6 @@ private fun EpubImportSheet(
                 Text("Import from link")
             }
             EpubTutorialButton(onOpenTutorial)
-            SecondaryButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                Text("Cancel")
-            }
         }
     }
 }
@@ -459,6 +450,13 @@ internal fun EpubLinkField(link: String, onLinkChange: (String) -> Unit, readOnl
         readOnly = readOnly,
         modifier = Modifier.fillMaxWidth(),
         label = { Text("EPUB link") },
+        trailingIcon = {
+            if (link.isNotEmpty() && !readOnly) {
+                IconButton(onClick = { onLinkChange("") }) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Clear EPUB link")
+                }
+            }
+        },
         supportingText = { Text("Public HTTPS download link") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         singleLine = true,
@@ -474,16 +472,12 @@ private fun NostrEditionButton(book: BookSummary, name: String?, saved: Boolean,
 
 @Composable
 internal fun NostrEditionCard(book: BookSummary, publisher: String, saved: Boolean, onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        ),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(book.title, style = MaterialTheme.typography.titleMedium)
+    BookCard(
+        book = book,
+        isSaved = saved,
+        onOpen = onClick,
+        onLongPress = null,
+        supportingContent = {
             Text("Publisher: $publisher", style = MaterialTheme.typography.bodyMedium)
             val details = listOfNotNull(
                 book.languages.joinToString().ifBlank { null },
@@ -493,8 +487,8 @@ internal fun NostrEditionCard(book: BookSummary, publisher: String, saved: Boole
             )
             if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
             Text(if (saved) "Open in My Books" else "Save and open", style = MaterialTheme.typography.labelLarge)
-        }
-    }
+        },
+    )
 }
 
 @Composable

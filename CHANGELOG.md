@@ -7,18 +7,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Changed
-
-- Find **Third-party licenses** at the end of **Settings → About**, below the source code link. Open each project to see what it does, read the bundled license offline, and follow links to its source and credits.
-- Published EPUB highlights now include a readable source reference and a separate, searchable ISBN when available. The file type and language use labels. Already signed highlights keep their original signatures when retried.
-
-### Fixed
-
-- Keep publishing other events while a relay is silent. Bookshelf saves late confirmations without a 15-second deadline and skips in-flight deliveries on retry. Reviews also recognize replies that the relay already has the event.
-
 ## [v0.3.1]
 
-- Use the same Highlights list and publishing form for EPUBs and Nostr books. Preview the passage and its EPUB citation, including a valid ISBN when available, before signing. Existing highlights stay private until you publish them. Retry pending deliveries from Settings.
+- Reshuffle buttons in EPUB import flow.
+- Clear the Search input with a single tap.
+- Use the same Highlights list and publishing form for EPUBs and Nostr books. Preview the passage and its EPUB citation, including a valid ISBN when available, before signing.
 - Open the Highlights and Reviews guides from Reading progress & privacy, see what becomes public, and retry pending deliveries. Settings now shows which relays are still waiting for a review.
 - All three reading privacy switches now turn public sharing on. Existing choices stay the same. Bookshelf asks before publishing existing labels.
 - Temporarily hide text-to-speech controls, voice downloads and previews. Recorded audiobooks and their playback settings remain available.
