@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="privacy_title">Reading progress &amp; privacy</string>
+    <string name="privacy_summary">Reading lists · Labels · Highlights · Reviews</string>
+    <string name="privacy_track_title">Reading progress</string>
+    <string name="privacy_track_body">Bookshelf saves your place on this device. Choose Track progress in the reader to add a book to Reading now and remember the furthest section you’ve reached.</string>
+    <string name="privacy_sharing">Public sharing on Nostr</string>
+    <string name="privacy_signed_out">You can track books, mark them as read and add labels on this device. Connect an account in Account &amp; Sync to share publicly.</string>
+    <string name="privacy_switching">Loading sharing preferences…</string>
+    <string name="privacy_signed_in">Sharing lets you sync across devices. Anyone can see what you publish. Turning a switch off pauses updates but doesn’t remove past posts.</string>
+    <string name="privacy_publish_reading">Publish reading list</string>
+    <string name="privacy_reading_detail">Share the books you start tracking and your furthest section in each one.</string>
+    <string name="privacy_publish_finished">Publish when I finish a book</string>
+    <string name="privacy_finished_detail">Share new completions. Even when this is off, Finished shows books you’ve publicly marked as read with this account.</string>
+    <string name="privacy_publish_labels">Publish labels</string>
+    <string name="privacy_labels_detail">Share all existing and future book labels for this account.</string>
+    <string name="privacy_share_reading">Choose reading list entries</string>
+    <string name="privacy_share_finished">Choose finished books</string>
+    <string name="privacy_retry_labels">Retry label publishing</string>
+    <string name="privacy_sync">Sync reading lists</string>
+    <string name="privacy_syncing">Syncing…</string>
+    <string name="privacy_pending_reading">Pending reading changes · %1$d</string>
+    <string name="privacy_paused_reading">Reading sync paused · %1$d pending</string>
+    <string name="privacy_confirm_reading">New tracking and updates to shared books will be public on Nostr. Any paused reading list updates will resume.</string>
+    <string name="privacy_confirm_finished">When you mark a book as read, Bookshelf will publish that mark on Nostr. Bookshelf will also send any read marks that were on hold.</string>
+    <string name="privacy_confirm_labels">All book labels you’ve already added with this account and any you add later will be public on Nostr. Turning this off later can’t remove published labels from relays.</string>
+    <string name="privacy_select_entries">Select any existing entries you want to share. Unchecked changes stay on this device.</string>
+    <string name="privacy_no_entries">There are no private entries to share.</string>
+    <string name="privacy_remove_book">Remove %1$s from the public reading list</string>
+    <string name="privacy_enable">Enable public sharing</string>
+    <string name="privacy_publish_selected">Publish selected</string>
+    <string name="privacy_cancel">Cancel</string>
+</resources>

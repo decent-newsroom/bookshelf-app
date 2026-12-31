@@ -66,21 +66,34 @@ internal class SettingsViewModel(
         viewModelScope.launch { savedBooks.collect { value -> _uiState.update { it.copy(savedBookCount = value.size) } } }
         viewModelScope.launch { relaySync.state.collect { value -> _uiState.update { it.copy(syncState = value, relayConfiguration = relaySync.relayConfiguration) } } }
         viewModelScope.launch {
+            relaySync.activeSession.collect { _uiState.update { it.copy(privacyError = null) } }
+        }
+        viewModelScope.launch {
             publications.highlightDetails.collect { result ->
                 _uiState.update { state ->
                     result.fold(
-                        onSuccess = { state.copy(pendingHighlightDetails = it) },
-                        onFailure = { state.copy(message = it.message ?: "Could not refresh pending highlights.") },
+                        onSuccess = { state.copy(pendingHighlightDetails = it, highlightReadError = null) },
+                        onFailure = {
+                            state.copy(
+                                pendingHighlightDetails = emptyList(),
+                                highlightReadError = it.message ?: "Could not refresh pending highlights.",
+                            )
+                        },
                     )
                 }
             }
         }
         viewModelScope.launch {
-            publications.reviewCount.collect { result ->
+            publications.reviewDetails.collect { result ->
                 _uiState.update { state ->
                     result.fold(
-                        onSuccess = { state.copy(pendingReviewCount = it) },
-                        onFailure = { state.copy(message = it.message ?: "Could not refresh pending reviews.") },
+                        onSuccess = { state.copy(pendingReviewDetails = it, reviewReadError = null) },
+                        onFailure = {
+                            state.copy(
+                                pendingReviewDetails = emptyList(),
+                                reviewReadError = it.message ?: "Could not refresh pending reviews.",
+                            )
+                        },
                     )
                 }
             }
@@ -102,36 +115,32 @@ internal class SettingsViewModel(
     fun setFont(font: ReaderFont) = readerSettings.setFontFamily(font)
     fun setParagraphAlignment(alignment: ParagraphAlignment) = readerSettings.setParagraphAlignment(alignment)
 
-    fun setPublishLabels(enabled: Boolean) {
-        val owner = relaySync.activeSession.value?.pubkey
-        viewModelScope.launch {
-            if (relaySync.activeSession.value?.pubkey != owner) return@launch
-            try {
-                check(reading.activeAccountPubkey == owner) { "Reading account is changing. Try again." }
-                reading.setPublishLabels(enabled)
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                _uiState.update { it.copy(message = failure.message ?: "Could not update label privacy.") }
-            }
-        }
+    fun setPublishLabels(enabled: Boolean) = updatePrivacy("Could not update label privacy.") {
+        reading.setPublishLabels(enabled)
     }
 
     fun setReadingPrivacy(
         readingDeviceOnly: Boolean? = null,
         finishedDeviceOnly: Boolean? = null,
         shareCoordinates: Set<String> = emptySet(),
-    ) {
-        val owner = relaySync.activeSession.value?.pubkey
+    ) = updatePrivacy("Could not update reading privacy.") {
+        reading.setPrivacy(readingDeviceOnly, finishedDeviceOnly, shareCoordinates)
+    }
+
+    private fun updatePrivacy(fallback: String, action: suspend () -> Unit) {
+        val session = relaySync.activeSession.value ?: return
         viewModelScope.launch {
-            if (relaySync.activeSession.value?.pubkey != owner) return@launch
+            if (relaySync.activeSession.value != session) return@launch
+            _uiState.update { it.copy(privacyError = null) }
             try {
-                check(reading.activeAccountPubkey == owner) { "Reading account is changing. Try again." }
-                reading.setPrivacy(readingDeviceOnly, finishedDeviceOnly, shareCoordinates)
+                check(reading.activeAccountPubkey == session.pubkey) { "Reading account is changing. Try again." }
+                action()
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
-                _uiState.update { it.copy(message = failure.message ?: "Could not update reading privacy.") }
+                if (relaySync.activeSession.value == session) {
+                    _uiState.update { it.copy(privacyError = failure.message ?: fallback) }
+                }
             }
         }
     }
@@ -179,7 +188,7 @@ internal class SettingsViewModel(
                 result = action()
             } finally {
                 _uiState.update {
-                    it.copy(pendingOperation = PendingPublicationOperation.Idle, message = result ?: it.message)
+                    it.copy(pendingOperation = PendingPublicationOperation.Idle, publicationMessage = result)
                 }
             }
         }

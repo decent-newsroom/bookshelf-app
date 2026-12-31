@@ -114,7 +114,7 @@ internal fun BrowseRoute(
                     onRemoveDownload = host.reader::removeAudiobookDownload,
                 )
             }
-            BookshelfTab.Settings -> SettingsRoute(host, viewModel(factory = tabs), signer, host.activeReading())
+            BookshelfTab.Settings -> SettingsRoute(host, viewModel(factory = tabs), signer)
         }
     }
 }

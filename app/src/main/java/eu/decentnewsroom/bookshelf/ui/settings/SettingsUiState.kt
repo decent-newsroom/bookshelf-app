@@ -47,7 +47,11 @@ data class SettingsUiState(
     val isOnline: Boolean = false,
     val savedBookCount: Int = 0,
     val pendingHighlightDetails: List<String> = emptyList(),
-    val pendingReviewCount: Int = 0,
+    val pendingReviewDetails: List<String> = emptyList(),
+    val highlightReadError: String? = null,
+    val reviewReadError: String? = null,
+    val publicationMessage: String? = null,
+    val privacyError: String? = null,
     val pendingOperation: PendingPublicationOperation = PendingPublicationOperation.Idle,
     val storage: StorageStats = StorageStats(),
     val offlineBookAllowanceBytes: Long = 1024L * 1024 * 1024,
@@ -56,16 +60,21 @@ data class SettingsUiState(
     val relayConfiguration: RelayConfiguration = RelayConfiguration(),
     val syncState: BookshelfSyncState = BookshelfSyncState.NotConfigured,
     val signerSession: NostrSignerSession? = null,
+    val readingReady: Boolean = false,
     val readingState: ReadingState = ReadingState(),
 ) {
     val pendingHighlightCount get() = pendingHighlightDetails.size
+    val pendingReviewCount get() = pendingReviewDetails.size
+    val hasPendingPublications get() = pendingHighlightCount > 0 || pendingReviewCount > 0
+    val canRetryPublications get() = hasPendingPublications && pendingOperation == PendingPublicationOperation.Idle &&
+        (isOnline || localRelayUrl != null)
     val isRefreshingStats get() = storageOperation == StorageOperation.Refreshing
     val isClearingCaches get() = storageOperation == StorageOperation.Clearing
     val isRetrying get() = pendingOperation == PendingPublicationOperation.Retrying
     val isClearingPending get() = pendingOperation == PendingPublicationOperation.Clearing
 
     internal fun beginPublication(operation: PendingPublicationOperation): SettingsUiState? =
-        if (pendingOperation == PendingPublicationOperation.Idle) copy(pendingOperation = operation, message = null)
+        if (pendingOperation == PendingPublicationOperation.Idle) copy(pendingOperation = operation, publicationMessage = null)
         else null
 
     internal fun beginStorage(operation: StorageOperation): SettingsUiState? = when {

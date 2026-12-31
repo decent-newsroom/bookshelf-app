@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import eu.decentnewsroom.bookshelf.data.reading.ReadingState
 import eu.decentnewsroom.bookshelf.ui.settings.AccountSettingsActions
 import eu.decentnewsroom.bookshelf.ui.settings.AccountSettingsState
 import eu.decentnewsroom.bookshelf.ui.settings.SettingsActions
@@ -19,13 +18,25 @@ internal fun SettingsRoute(
     host: BookshelfHost,
     settingsViewModel: SettingsViewModel,
     signer: ExternalSignerActions,
-    activeReading: ReadingState,
 ) {
     val account by host.account.uiState.collectAsStateWithLifecycle()
     val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
+    val owner by host.reading.owner.collectAsStateWithLifecycle()
+    val reading by host.reading.state.collectAsStateWithLifecycle()
+    val session = account.signerSession
+
+    // A click can arrive after the signer changed but before the next composition.
+    fun withCurrentAccount(action: () -> Unit) {
+        if (session != null && host.reading.isCurrent(session)) action()
+    }
+
     LaunchedEffect(settingsViewModel) { settingsViewModel.refreshStats() }
     SettingsScreen(
-        state = settingsState.copy(readingState = activeReading, signerSession = account.signerSession),
+        state = settingsState.copy(
+            signerSession = session,
+            readingReady = owner.matches(session),
+            readingState = owner.visibleState(session, reading),
+        ),
         audiobookPlayback = host.reader.audiobookPlayback,
         actions = SettingsActions(
             setShowDefaultShelves = settingsViewModel::setShowDefaultShelves,
@@ -44,10 +55,13 @@ internal fun SettingsRoute(
             clearSelectedCaches = settingsViewModel::clearSelectedCaches,
             refreshStorage = settingsViewModel::refreshStats,
             setOfflineBookAllowanceMb = settingsViewModel::setOfflineBookAllowanceMb,
+            retryPending = settingsViewModel::retryPendingPublications,
             clearPending = settingsViewModel::clearPendingPublications,
-            setReadingPrivacy = settingsViewModel::setReadingPrivacy,
-            setPublishLabels = settingsViewModel::setPublishLabels,
-            retryLabelPublication = host.labels::onPersonalLabelsChanged,
+            setReadingPrivacy = { readingOnly, finishedOnly, selected ->
+                withCurrentAccount { settingsViewModel.setReadingPrivacy(readingOnly, finishedOnly, selected) }
+            },
+            setPublishLabels = { enabled -> withCurrentAccount { settingsViewModel.setPublishLabels(enabled) } },
+            retryLabelPublication = { withCurrentAccount(host.labels::onPersonalLabelsChanged) },
         ),
         account = AccountSettingsState(
             profileName = account.nostrProfile?.preferredName,
@@ -60,15 +74,12 @@ internal fun SettingsRoute(
             userReadRelays = settingsState.relayConfiguration.userRead,
             userWriteRelays = settingsState.relayConfiguration.userWrite,
             pendingAuthRequest = account.pendingNostrAuthSignRequest != null,
-            pendingHighlightCount = settingsState.pendingHighlightCount,
-            pendingReviewCount = settingsState.pendingReviewCount,
         ),
         accountActions = AccountSettingsActions(
             login = signer.startLogin,
             signOut = host.account::signOut,
             syncToDirectory = host.account::syncToRelays,
             syncFromDirectory = host.account::syncFromRelays,
-            retryNow = settingsViewModel::retryPendingPublications,
         ),
         onBackFromSettings = host::returnHome,
         onTutorialDestination = { destination ->
@@ -82,7 +93,7 @@ internal fun SettingsRoute(
                 TutorialDestination.Account -> Unit // Handled inside SettingsScreen.
             }
         },
-        onRetryReading = host.reading::syncReading,
+        onRetryReading = { withCurrentAccount(host.reading::syncReading) },
     )
 }
 

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="privacy_highlights">Highlights</string>
+    <string name="privacy_highlights_body">Highlights are private by default. Choose Publish and sign a highlight to share the passage, surrounding text and any comment publicly on Nostr. Relays also receive the cited chapter. Imported EPUB highlights always stay on this device.</string>
+    <string name="privacy_highlights_help">How highlights work</string>
+    <string name="privacy_reviews">Reviews</string>
+    <string name="privacy_reviews_body">When you sign and publish a review, anyone on Nostr can see your star rating and any text you add. Marking a book as read never posts a review.</string>
+    <string name="privacy_reviews_help">How reviews work</string>
+    <string name="privacy_pending_on_device">Pending publications on this device</string>
+    <string name="privacy_pending_summary">%1$s · %2$s</string>
+    <plurals name="privacy_pending_highlights">
+        <item quantity="one">%1$d highlight</item>
+        <item quantity="other">%1$d highlights</item>
+    </plurals>
+    <plurals name="privacy_pending_reviews">
+        <item quantity="one">%1$d review</item>
+        <item quantity="other">%1$d reviews</item>
+    </plurals>
+    <string name="privacy_pending_visibility">Pending items may already be public on some relays. Retry now covers signed highlights and reviews from all accounts on this device.</string>
+    <string name="privacy_highlights_unavailable">Highlight count unavailable</string>
+    <string name="privacy_reviews_unavailable">Review count unavailable</string>
+    <string name="privacy_pending_offline">You’re offline. Delivery will resume when you reconnect.</string>
+    <string name="privacy_pending_local">You’re offline. Only your local relay can receive items until you reconnect.</string>
+    <string name="privacy_pending_chapter">A highlight can be public while its cited chapter is still waiting for delivery.</string>
+    <string name="privacy_retry_publications">Retry now</string>
+    <string name="privacy_retrying">Retrying…</string>
+    <string name="privacy_clear_pending">Clear pending</string>
+    <string name="privacy_clearing">Clearing…</string>
+    <string name="privacy_clear_explanation">Clear pending accepts the current distribution as delivered, clears delivery errors and stops retries for these highlights and reviews. Signed events stay saved.</string>
+</resources>

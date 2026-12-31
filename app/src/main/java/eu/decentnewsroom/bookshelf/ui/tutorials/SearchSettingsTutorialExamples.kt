@@ -19,6 +19,7 @@ import eu.decentnewsroom.bookshelf.ui.settings.CacheClearButton
 import eu.decentnewsroom.bookshelf.ui.settings.CacheSelection
 import eu.decentnewsroom.bookshelf.ui.settings.CacheSelectionRow
 import eu.decentnewsroom.bookshelf.ui.settings.ReadingPrivacyToggle
+import eu.decentnewsroom.bookshelf.ui.settings.ReadingSharing
 import eu.decentnewsroom.bookshelf.ui.settings.SettingsDetail
 
 /** Bundled examples only: no services, persisted state, or production actions. */
@@ -81,18 +82,8 @@ internal fun SearchSettingsTutorialExample(example: TutorialExample) {
             )
         }
         TutorialExample.ReviewSharing -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ReadingPrivacyToggle(
-                label = stringResource(R.string.tutorial_example_reading_device_only),
-                deviceOnly = true,
-                signedIn = true,
-                onChange = {},
-            )
-            ReadingPrivacyToggle(
-                label = stringResource(R.string.tutorial_example_finished_device_only),
-                deviceOnly = true,
-                signedIn = true,
-                onChange = {},
-            )
+            ReadingPrivacyToggle(ReadingSharing.ReadingList, publish = false, enabled = true, onChange = {})
+            ReadingPrivacyToggle(ReadingSharing.Finished, publish = false, enabled = true, onChange = {})
         }
         else -> Unit
     }

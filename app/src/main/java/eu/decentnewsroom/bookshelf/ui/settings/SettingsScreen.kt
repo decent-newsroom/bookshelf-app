@@ -1,15 +1,15 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package eu.decentnewsroom.bookshelf.ui.settings
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,7 +34,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,7 +41,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
 import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
@@ -59,6 +57,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -79,7 +79,6 @@ import eu.decentnewsroom.bookshelf.ui.narration.NARRATION_UI_ENABLED
 import eu.decentnewsroom.bookshelf.ui.narration.NarrationNotices
 import eu.decentnewsroom.bookshelf.ui.narration.NarrationSettings
 import eu.decentnewsroom.bookshelf.ui.reader.readerTextStyle
-import eu.decentnewsroom.bookshelf.ui.tutorials.TutorialCatalog
 import eu.decentnewsroom.bookshelf.ui.tutorials.TutorialDestination
 import eu.decentnewsroom.bookshelf.ui.tutorials.TutorialScreen
 import eu.decentnewsroom.bookshelf.ui.tutorials.TutorialTopic
@@ -98,8 +97,6 @@ data class AccountSettingsState(
     val userReadRelays: List<String> = emptyList(),
     val userWriteRelays: List<String> = emptyList(),
     val pendingAuthRequest: Boolean = false,
-    val pendingHighlightCount: Int = 0,
-    val pendingReviewCount: Int = 0,
 )
 
 data class AccountSettingsActions(
@@ -107,7 +104,6 @@ data class AccountSettingsActions(
     val signOut: () -> Unit = {},
     val syncToDirectory: () -> Unit = {},
     val syncFromDirectory: () -> Unit = {},
-    val retryNow: () -> Unit = {},
 )
 
 data class SettingsActions(
@@ -127,6 +123,7 @@ data class SettingsActions(
     val clearSelectedCaches: (Set<CacheSelection>) -> Unit = {},
     val refreshStorage: () -> Unit = {},
     val setOfflineBookAllowanceMb: (Long) -> Unit = {},
+    val retryPending: () -> Unit = {},
     val clearPending: () -> Unit = {},
     val setReadingPrivacy: (Boolean?, Boolean?, Set<String>) -> Unit = { _, _, _ -> },
     val setPublishLabels: (Boolean) -> Unit = {},
@@ -187,17 +184,15 @@ fun SettingsScreen(
                         SettingsSection.Narration -> NarrationSettings(audiobookPlayback.narration)
                         SettingsSection.ReadingProgress -> ReadingProgressSettings(
                             state, actions, account, onRetryReading,
-                            onOpenTrackingTutorial = {
-                                selectedTutorial = TutorialTopic.TrackingProgress
-                            },
+                            onOpenTutorial = { selectedTutorial = it },
                         )
                         SettingsSection.Tutorials -> TutorialsScreen(onOpenTopic = {
                             selectedTutorial = it
                         })
-                        SettingsSection.Account -> AccountSettings(state, account, accountActions)
+                        SettingsSection.Account -> AccountSettings(state, account, accountActions, actions.retryPending)
                         SettingsSection.Sources -> SourcesSettings(state, actions)
                         SettingsSection.Relays -> RelaySettings(state, account, actions)
-                        SettingsSection.Storage -> StorageSettings(state, actions, accountActions.retryNow)
+                        SettingsSection.Storage -> StorageSettings(state, actions)
                         SettingsSection.About -> AboutSettings()
                     }
                 }
@@ -207,7 +202,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsScaffold(title: String, isIndex: Boolean = false, content: LazyListScope.() -> Unit) {
+internal fun SettingsScaffold(title: String, isIndex: Boolean = false, content: LazyListScope.() -> Unit) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
@@ -242,7 +237,13 @@ private fun SettingsIndex(state: SettingsUiState, account: AccountSettingsState,
     if (NARRATION_UI_ENABLED) {
         item { IndexRow(Icons.Outlined.RecordVoiceOver, "Narration", "Offline voice packs · Voice previews") { navigate(SettingsSection.Narration) } }
     }
-    item { IndexRow(Icons.Outlined.Book, "Reading progress & privacy", "Track progress · Reading lists · Sharing") { navigate(SettingsSection.ReadingProgress) } }
+    item {
+        IndexRow(
+            Icons.Outlined.Book,
+            stringResource(R.string.privacy_title),
+            stringResource(R.string.privacy_summary),
+        ) { navigate(SettingsSection.ReadingProgress) }
+    }
     item { IndexRow(Icons.Outlined.AccountCircle, "Account & Sync", account.profileName ?: if (account.pubkey == null) "Not connected" else account.pubkey.take(12) + "…") { navigate(SettingsSection.Account) } }
     item { IndexRow(Icons.Outlined.Search, "Discovery Sources", "${state.chapterSources.size} chapter relays") { navigate(SettingsSection.Sources) } }
     item { IndexRow(Icons.Outlined.Router, "Nostr Relays", "${state.defaultRelays.size} defaults · ${if (state.localRelayUrl == null) 0 else 1} local") { navigate(SettingsSection.Relays) } }
@@ -273,7 +274,14 @@ private fun IndexRow(icon: @Composable () -> Unit, title: String, summary: Strin
     }
 }
 
-private fun LazyListScope.sectionTitle(title: String) { item { Text(title, style = MaterialTheme.typography.titleMedium) } }
+private fun LazyListScope.sectionTitle(title: String) { item { SettingsHeading(title) } }
+internal fun LazyListScope.sectionTitle(@StringRes title: Int) { item { SettingsHeading(stringResource(title)) } }
+
+@Composable
+private fun SettingsHeading(title: String) {
+    Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+}
+
 private fun LazyListScope.detail(label: String, value: String) { item { SettingsDetail(label, value) } }
 
 @Composable
@@ -326,180 +334,12 @@ private fun ReadingSettings(state: SettingsUiState, actions: SettingsActions) = 
 }
 
 @Composable
-private fun ReadingProgressSettings(
+private fun AccountSettings(
     state: SettingsUiState,
-    actions: SettingsActions,
     account: AccountSettingsState,
-    onRetryReading: () -> Unit,
-    onOpenTrackingTutorial: () -> Unit,
-) = SettingsScaffold("Reading progress & privacy") {
-    sectionTitle("Track progress")
-    if (!TutorialCatalog.get(TutorialTopic.TrackingProgress).hasContent) {
-        item {
-            Text("Your reading position is saved automatically on this device so you can continue where you left off.")
-        }
-        item {
-            Text("Open the reader menu and choose Track progress to add a book to Reading now on Home. You can reset or stop tracking from the same controls. Finished books appear at the bottom of Home.")
-        }
-    }
-    item { SecondaryButton(onClick = onOpenTrackingTutorial) { Text(stringResource(R.string.tutorial_tracking_help)) } }
-    sectionTitle("Reading lists & finished books")
-    item { ReadingPrivacySettings(state, actions, account, onRetryReading) }
-    sectionTitle("Book labels")
-    item { LabelPublishingSettings(state.readingState.preferences.publishLabels, account.pubkey != null, actions.setPublishLabels, actions.retryLabelPublication) }
-}
-
-@Composable
-private fun LabelPublishingSettings(enabled: Boolean, signedIn: Boolean, onChange: (Boolean) -> Unit, onRetry: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
-                value = enabled,
-                enabled = signedIn,
-                role = Role.Switch,
-                onValueChange = onChange,
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text("Publish labels", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Switch(checked = enabled, onCheckedChange = null, enabled = signedIn)
-        }
-        Text(
-            "Turning this on publishes this account's existing and future labels publicly. Turning it off stops future publication but cannot remove labels already distributed to relays. Connect an account to publish labels.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (enabled && signedIn) TextButton(onClick = onRetry) { Text("Retry label publishing") }
-    }
-}
-
-@Composable
-private fun ReadingPrivacySettings(
-    state: SettingsUiState,
-    actions: SettingsActions,
-    account: AccountSettingsState,
-    onRetryReading: () -> Unit,
-) {
-    // Nullable: true previews tracking, false previews finished history.
-    var previewReading by remember { mutableStateOf<Boolean?>(null) }
-    var selected by remember { mutableStateOf(emptySet<String>()) }
-    var previewOwner by remember { mutableStateOf<String?>(null) }
-    val reading = state.readingState
-    val signedIn = account.pubkey != null
-    LaunchedEffect(account.pubkey) {
-        previewReading = null
-        selected = emptySet()
-        previewOwner = null
-    }
-    fun preview(isReading: Boolean) {
-        previewReading = isReading
-        previewOwner = account.pubkey
-        selected = emptySet()
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ReadingPrivacyToggle(
-            "Keep reading list on this device only",
-            reading.preferences.readingDeviceOnly,
-            signedIn,
-        ) { deviceOnly ->
-            if (deviceOnly) actions.setReadingPrivacy(true, null, emptySet()) else preview(true)
-        }
-        ReadingPrivacyToggle(
-            "Keep new finished marks on this device only",
-            reading.preferences.finishedDeviceOnly,
-            signedIn,
-        ) { deviceOnly ->
-            if (deviceOnly) actions.setReadingPrivacy(null, true, emptySet()) else preview(false)
-        }
-        Text(
-            if (signedIn) "Public sharing publishes signed events to Nostr for other devices to read. Existing private entries are shared only when you select them. Turning device-only on pauses pending delivery; previously published records remain public. Public read marks from your account are imported even when new finished marks stay on this device."
-            else "Reading lists and finished books work without an account. Connect an account to share publicly and sync between devices.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (signedIn) {
-            if (!reading.preferences.readingDeviceOnly) {
-                TextButton(onClick = { preview(true) }) { Text("Share selected reading entries") }
-            }
-            if (!reading.preferences.finishedDeviceOnly) {
-                TextButton(onClick = { preview(false) }) { Text("Share selected finished entries") }
-            }
-            Text("Pending reading publications: ${reading.pendingCount}", style = MaterialTheme.typography.bodySmall)
-            Button(onClick = onRetryReading, enabled = !reading.isSyncing && !account.isPublishing) {
-                Text(if (reading.isSyncing) "Syncing…" else "Sync reading lists")
-            }
-        }
-        reading.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        state.message?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-    }
-    previewReading?.let { isReading ->
-        val entries = if (isReading) {
-            reading.tracked.filter { !it.isPublic }.map { it.bookCoordinate to (it.book?.title ?: it.bookCoordinate) } +
-                reading.privateReadingRemovals.map { it.bookCoordinate to "Remove from public reading list: ${it.book?.title ?: it.bookCoordinate}" }
-        } else {
-            reading.finished.filter { !it.isPublic }.map { it.bookCoordinate to (it.book?.title ?: it.bookCoordinate) }
-        }
-        AlertDialog(
-            onDismissRequest = { previewReading = null },
-            title = { Text(if (isReading) "Share reading list" else "Share finished books") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Choose existing private entries to publish. Unselected entries stay private. Future ${if (isReading) "tracking changes" else "finished marks"} will be public until device-only is turned on.")
-                    if (entries.isEmpty()) Text("There are no private entries to share.")
-                    else LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
-                        entries.forEach { (coordinate, title) -> item(key = coordinate) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().toggleable(
-                                    value = coordinate in selected,
-                                    role = Role.Checkbox,
-                                    onValueChange = { checked -> selected = if (checked) selected + coordinate else selected - coordinate },
-                                ).padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Checkbox(checked = coordinate in selected, onCheckedChange = null)
-                                Text(title, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        } }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = signedIn && previewOwner == account.pubkey,
-                    onClick = {
-                        if (signedIn && previewOwner == account.pubkey) {
-                            actions.setReadingPrivacy(if (isReading) false else null, if (isReading) null else false, selected.intersect(entries.map { it.first }.toSet()))
-                            previewReading = null
-                        }
-                    },
-                ) { Text("Enable public sharing") }
-            },
-            dismissButton = { TextButton(onClick = { previewReading = null }) { Text("Cancel") } },
-        )
-    }
-}
-
-@Composable
-internal fun ReadingPrivacyToggle(label: String, deviceOnly: Boolean, signedIn: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
-            value = deviceOnly,
-            enabled = signedIn,
-            role = Role.Switch,
-            onValueChange = onChange,
-        ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = deviceOnly, onCheckedChange = null, enabled = signedIn)
-    }
-}
-
-@Composable
-private fun AccountSettings(state: SettingsUiState, account: AccountSettingsState, actions: AccountSettingsActions) = SettingsScaffold("Account & Sync") {
+    actions: AccountSettingsActions,
+    retryPending: () -> Unit,
+) = SettingsScaffold("Account & Sync") {
     sectionTitle("Account")
     detail("Name", account.profileName ?: "No profile name available")
     detail("Public key", account.pubkey ?: "Not connected")
@@ -509,13 +349,7 @@ private fun AccountSettings(state: SettingsUiState, account: AccountSettingsStat
     detail("Relay sync", account.syncState ?: "Unknown")
     item { if (account.pendingAuthRequest) Text("Relay authorization requested in your signer.") }
     item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Button(onClick = actions.syncToDirectory, enabled = account.pubkey != null && !account.isSyncing && !account.isPublishing) { Text("Sync to relays") }; SecondaryButton(onClick = actions.syncFromDirectory, enabled = account.pubkey != null && !account.isSyncing && !account.isPublishing) { Text("Sync from relays") } } }
-    sectionTitle("Pending publications")
-    detail("Highlights", account.pendingHighlightCount.toString())
-    detail("Reviews", account.pendingReviewCount.toString())
-    pendingHighlightDetails(state)
-    item { Button(onClick = actions.retryNow, enabled = account.pendingHighlightCount + account.pendingReviewCount > 0 && !state.isRetrying && !state.isClearingPending) { Text(if (state.isRetrying) "Retrying…" else "Retry now") } }
-    item { if (!state.isOnline) Text("Offline. A configured local relay can still receive pending publications; remote delivery will resume online.", style = MaterialTheme.typography.bodySmall) }
-    item { state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) } }
+    pendingPublications(state, retryPending)
 }
 
 @Composable
@@ -586,19 +420,10 @@ private fun PlaybackSettings(playback: AudiobookPlayback) = SettingsScaffold("Pl
 }
 
 @Composable
-private fun StorageSettings(state: SettingsUiState, actions: SettingsActions, retryNow: () -> Unit) = SettingsScaffold("Storage & Offline") {
+private fun StorageSettings(state: SettingsUiState, actions: SettingsActions) = SettingsScaffold("Storage & Offline") {
     item { Text(if (state.isOnline) "Network: online" else "Network: offline") }
     detail("Saved books", state.savedBookCount.toString())
-    detail("Pending highlights", state.pendingHighlightCount.toString())
-    detail("Pending reviews", state.pendingReviewCount.toString())
-    pendingHighlightDetails(state)
-    item { if (state.pendingHighlightCount + state.pendingReviewCount > 0) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = retryNow, enabled = !state.isRetrying && !state.isClearingPending) { Text(if (state.isRetrying) "Retrying…" else "Retry now") }
-            SecondaryButton(onClick = actions.clearPending, enabled = !state.isRetrying && !state.isClearingPending) { Text(if (state.isClearingPending) "Clearing…" else "Clear pending") }
-        }
-    } }
-    item { if (state.pendingHighlightCount + state.pendingReviewCount > 0) Text("Clear pending accepts the current distribution as delivered, clears delivery errors, and stops retries for these highlights and reviews. Signed events stay saved.", style = MaterialTheme.typography.bodySmall) }
+    pendingPublications(state, actions.retryPending, clearPending = actions.clearPending)
     sectionTitle("Offline reading storage")
     item {
         var allowance by rememberSaveable(state.offlineBookAllowanceBytes) {
@@ -677,14 +502,6 @@ private fun CacheClearActions(state: SettingsUiState, actions: SettingsActions) 
             },
             dismissButton = { SecondaryButton(onClick = { confirmationMask = 0 }) { Text("Cancel") } },
         )
-    }
-}
-
-private fun LazyListScope.pendingHighlightDetails(state: SettingsUiState) {
-    if (state.pendingHighlightDetails.isEmpty()) return
-    item { Text("A highlight can already be visible elsewhere while delivery to other relays or its cited chapter is still pending.", style = MaterialTheme.typography.bodySmall) }
-    state.pendingHighlightDetails.forEach { detail ->
-        item { Text(detail, style = MaterialTheme.typography.bodySmall) }
     }
 }
 

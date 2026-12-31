@@ -7,8 +7,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Open the Highlights and Reviews guides from Reading progress & privacy, see what becomes public, and retry pending deliveries. Settings now shows which relays are still waiting for a review.
+
 ### Changed
 
+- All three reading privacy switches now turn public sharing on. Existing choices stay the same. Bookshelf asks before publishing existing labels.
 - Temporarily hide text-to-speech controls, voice downloads and previews. Recorded audiobooks and their playback settings remain available.
 - Split navigation, discovery, library, reader and account work into separate feature owners. Canceled book opens and late signer responses are checked against the current request.
 - Keep cached shelves available offline and refresh stale curated shelves when validated internet returns.

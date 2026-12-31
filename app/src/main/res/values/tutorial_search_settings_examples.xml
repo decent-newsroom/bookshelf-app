@@ -7,6 +7,4 @@
     <string name="tutorial_example_account_title">Account &amp; Sync</string>
     <string name="tutorial_example_public_key_label">Public key</string>
     <string name="tutorial_example_not_connected">Not connected</string>
-    <string name="tutorial_example_reading_device_only">Keep reading list on this device only</string>
-    <string name="tutorial_example_finished_device_only">Keep finished books on this device only</string>
 </resources>

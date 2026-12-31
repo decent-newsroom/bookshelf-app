@@ -36,6 +36,19 @@ class SettingsOperationsTest {
     }
 
     @Test
+    fun retryNeedsPendingWorkAndAnAvailableRouteButNoActiveSigner() {
+        assertFalse(idle.copy(isOnline = true).canRetryPublications)
+        val offline = idle.copy(pendingReviewDetails = listOf("Review A"))
+        assertTrue(offline.hasPendingPublications)
+        assertFalse(offline.canRetryPublications)
+        assertTrue(offline.copy(localRelayUrl = "ws://localhost").canRetryPublications)
+        val online = idle.copy(isOnline = true, pendingHighlightDetails = listOf("Highlight A"))
+        assertTrue(online.canRetryPublications)
+        assertFalse(online.copy(pendingOperation = PendingPublicationOperation.Retrying).canRetryPublications)
+        assertFalse(online.copy(pendingOperation = PendingPublicationOperation.Clearing).canRetryPublications)
+    }
+
+    @Test
     fun duplicateRefreshesCannotInterruptAnActiveScanOrClear() {
         for (operation in listOf(StorageOperation.Refreshing, StorageOperation.Clearing)) {
             val busy = requireNotNull(idle.beginStorage(operation))
@@ -49,14 +62,14 @@ class SettingsOperationsTest {
         val scanning = requireNotNull(idle.beginStorage(StorageOperation.Refreshing))
         val updated = scanning.copy(
             pendingHighlightDetails = listOf("Awaiting a relay"),
-            pendingReviewCount = 3,
-            message = "Could not retry pending publications.",
+            pendingReviewDetails = listOf("Review A", "Review B", "Review C"),
+            publicationMessage = "Could not retry pending publications.",
         )
         val finished = updated.finishStorage(StorageStats(epubCacheBytes = 42L), result = null)
         assertEquals(42L, finished.storage.totalBytes)
         assertEquals(1, finished.pendingHighlightCount)
         assertEquals(3, finished.pendingReviewCount)
-        assertEquals(updated.message, finished.message)
+        assertEquals(updated.publicationMessage, finished.publicationMessage)
         assertFalse(finished.isRefreshingStats)
         assertEquals(finished.storage, finished.finishStorage(null, "Read failed").storage)
     }

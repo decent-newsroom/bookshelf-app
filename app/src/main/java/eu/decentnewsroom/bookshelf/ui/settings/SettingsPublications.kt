@@ -23,7 +23,9 @@ internal class SettingsPublications(
     val highlightDetails = pendingUpdates(highlights.changes, refresh) {
         highlights.pending().map(::pendingHighlightDetail)
     }
-    val reviewCount = pendingUpdates(reviews.changes, refresh, reviews::pendingCount)
+    val reviewDetails = pendingUpdates(reviews.changes, refresh) {
+        reviews.pending().map(::pendingReviewDetail)
+    }
 
     fun retryFailedReads() = refresh.update { it + 1 }
 
