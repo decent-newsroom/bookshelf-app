@@ -4,6 +4,8 @@
 
 Accepted. Extends ADRs 0028 and 0045 with explicit user completion; automatic delivery criteria remain unchanged.
 
+[ADR 0119](0119-relay-publication-acknowledgements.md) supersedes waiting for in-flight publications.
+
 ## Context
 
 A user may be satisfied with a highlight or review's current distribution even while unavailable destinations keep its delivery pending. Retrying indefinitely and retaining failure messages no longer serves that user's intent.

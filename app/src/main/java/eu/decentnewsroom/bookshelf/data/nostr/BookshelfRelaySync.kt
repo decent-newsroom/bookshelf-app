@@ -67,14 +67,21 @@ enum class RelayPublishOutcomeType {
     AUTHENTICATION_FAILED,
     TRANSPORT_FAILURE,
     PROTOCOL_FAILURE,
-    TIMEOUT,
 }
 
 data class RelayPublishOutcome(
     val relayUrl: String,
     val type: RelayPublishOutcomeType,
     val reason: String? = null,
-)
+) {
+    /** A duplicate reply confirms storage of the same immutable signed event. */
+    internal fun isDurablyAccepted(): Boolean {
+        if (type == RelayPublishOutcomeType.ACCEPTED) return true
+        if (type != RelayPublishOutcomeType.REJECTED) return false
+        val message = reason?.trim()?.lowercase() ?: return false
+        return message.startsWith("duplicate") || message.startsWith("already have") || message.startsWith("already exists")
+    }
+}
 
 data class PublishReport(
     val acceptedRelays: Int,
@@ -102,7 +109,8 @@ sealed interface BookshelfSyncState {
     data object NotConfigured : BookshelfSyncState
     data object SignedOut : BookshelfSyncState
     data class Ready(val pubkey: String, val relayCount: Int) : BookshelfSyncState
-    data class Syncing(val pubkey: String) : BookshelfSyncState
+    // Each operation needs distinct identity for compareAndSet when the same account publishes again.
+    class Syncing(val pubkey: String) : BookshelfSyncState
     data class Failed(val message: String) : BookshelfSyncState
 }
 

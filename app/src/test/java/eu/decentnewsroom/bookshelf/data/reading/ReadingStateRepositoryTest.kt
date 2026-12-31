@@ -280,6 +280,28 @@ class ReadingStateRepositoryTest {
     }
 
     @Test
+    fun silentLabelOnlyHoldsItsOwnRelayAndLateAcceptanceReleasesTheRemoval() = withFixture { fixture ->
+        val slow = "wss://slow.example"
+        val fast = "wss://fast.example"
+        fixture.transport.routes = listOf(slow, fast)
+        val (label, removal) = seedFinishDeliveries(fixture, setOf(slow, fast))
+        val release = CompletableDeferred<Unit>()
+        fixture.transport.beforeReply = { id, relay -> if (id == label.id && relay == slow) release.await() }
+        val repository = fixture.repository()
+        repository.setSession(session)
+        withTimeout(5_000) {
+            repository.sync(manual = true)
+            repository.sync(manual = true)
+            assertEquals(listOf(label.id to slow, label.id to fast, removal.id to fast), fixture.transport.published)
+            release.complete(Unit)
+            fixture.scope.coroutineContext[Job]!!.children.toList().joinAll()
+        }
+        assertEquals(removal.id to slow, fixture.transport.published.last())
+        assertEquals(4, fixture.transport.published.size)
+        assertTrue(fixture.store.read().accounts.getValue(owner).outbox.all { it.complete })
+    }
+
+    @Test
     fun offlineCitrineReceivesOriginalLabelBeforeRemovalWhileRemoteDeliveryWaits() = withFixture { fixture ->
         fixture.online = false
         fixture.localRelay = "ws://127.0.0.1:4869"
@@ -560,6 +582,7 @@ class ReadingStateRepositoryTest {
         var routes = emptyList<String>()
         var finishedEvents = emptyList<NostrEvent>()
         var rejected = emptySet<Pair<String, String>>()
+        var beforeReply: suspend (String, String) -> Unit = { _, _ -> }
         val published = mutableListOf<Pair<String, String>>()
         override suspend fun snapshot(pubkey: String): NostrEvent? { calls++; snapshotFailure?.let { throw it }; return null }
         override suspend fun finished(pubkey: String): List<NostrEvent> { calls++; return finishedEvents }
@@ -568,6 +591,7 @@ class ReadingStateRepositoryTest {
         override suspend fun publish(event: NostrEvent, relay: String): PublishReport {
             calls++
             published += event.id to relay
+            beforeReply(event.id, relay)
             val accepted = (event.id to relay) !in rejected
             return PublishReport(if (accepted) 1 else 0, 1, event.id, listOf(
                 RelayPublishOutcome(relay, if (accepted) RelayPublishOutcomeType.ACCEPTED else RelayPublishOutcomeType.REJECTED),

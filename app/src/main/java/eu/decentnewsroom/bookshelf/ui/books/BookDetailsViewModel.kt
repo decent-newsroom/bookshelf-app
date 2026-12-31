@@ -167,7 +167,7 @@ internal class BookDetailsViewModel(
                 } catch (_: Exception) {
                     return@collect
                 }
-                if (entry.completedByUserAtMillis != null && latestSavedReviewId == eventId) {
+                if (latestSavedReviewId == eventId && _uiState.value.latestReviewDelivery != null) {
                     _uiState.update { it.copy(latestReviewDelivery = entry.deliveryLabel()) }
                 }
             }
@@ -587,7 +587,7 @@ internal class BookDetailsViewModel(
             }
             if (latestSavedReviewId == entry.event.id && relaySync.activeSession.value == request.session) {
                 _uiState.update { it.copy(latestReviewDelivery = status) }
-                onMessage(status)
+                if (status != entry.deliveryLabel()) onMessage(status)
             }
         }
     }

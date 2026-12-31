@@ -4,6 +4,8 @@
 
 Accepted
 
+[ADR 0119](0119-relay-publication-acknowledgements.md) supersedes waiting for in-flight publications.
+
 ## Context
 
 Saving or removing a book writes the local bookshelf first and then offers the

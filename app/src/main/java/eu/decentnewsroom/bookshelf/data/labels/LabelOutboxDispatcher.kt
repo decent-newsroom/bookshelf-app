@@ -2,10 +2,13 @@ package eu.decentnewsroom.bookshelf.data.labels
 
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import eu.decentnewsroom.bookshelf.data.nostr.BookshelfRelaySync
+import eu.decentnewsroom.bookshelf.data.nostr.PublicationQueue
 import eu.decentnewsroom.bookshelf.data.nostr.PublishReport
-import eu.decentnewsroom.bookshelf.data.highlights.isDurablyAccepted
 import eu.decentnewsroom.bookshelf.domain.NostrEvent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -18,8 +21,10 @@ class LabelOutboxDispatcher(
     private val canPublish: (String) -> Boolean,
     private val canDeliverEvent: (NostrEvent) -> Boolean = { true },
     private val now: () -> Long = System::currentTimeMillis,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     private val mutex = Mutex()
+    private val publications = PublicationQueue(scope, mutex)
 
     suspend fun deliverSaved(entry: LabelOutboxEntry, owner: String): LabelOutboxEntry = mutex.withLock {
         val current = outbox.entry(entry.event.id) ?: return@withLock entry
@@ -30,7 +35,7 @@ class LabelOutboxDispatcher(
     suspend fun syncPending(owner: String, force: Boolean = false): Int = mutex.withLock {
         if (!canPublish(owner)) return@withLock 0
         val due = outbox.pending().filter { it.event.pubkey == owner && (force || it.nextRetryAtMillis <= now()) }
-        // Deletions can only be sent to a relay after that relay accepted the targeted label.
+        // Record label attempts before selecting destinations for their deletions.
         for (entry in due.sortedBy { if (it.event.kind == 5) 1 else 0 }) {
             if (!canPublish(owner)) break
             deliver(outbox.entry(entry.event.id) ?: continue, owner)
@@ -74,11 +79,16 @@ class LabelOutboxDispatcher(
         if (localEligible && current.citrine == LabelDeliveryState.NOT_CONFIGURED) {
             current = outbox.update(current.event.id) { it.copy(citrine = LabelDeliveryState.PENDING) } ?: current
         }
-        if (local != null && localEligible && current.citrine != LabelDeliveryState.ACCEPTED && canPublish(owner) && canDeliverEvent(current.event)) {
+        if (local != null && localEligible && current.citrine != LabelDeliveryState.ACCEPTED &&
+            !publications.isPending(entry.event.id, local) && canPublish(owner) && canDeliverEvent(current.event)) {
             current = try {
                 current = outbox.update(current.event.id) { it.copy(citrine = LabelDeliveryState.IN_FLIGHT, localHistory = it.localHistory + (local to LabelDeliveryState.IN_FLIGHT)) } ?: current
                 if (!canPublish(owner) || !canDeliverEvent(current.event)) return current
-                saveLocal(current, relaySync.publishToRelay(current.event, local))
+                val report = publications.submit(entry.event.id, local,
+                    send = { relaySync.publishToRelay(entry.event, local) },
+                    onReply = { saveLocal(entry, local, it) },
+                )
+                if (report != null) saveLocal(current, local, report) else current
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (cause: Exception) { failure(current, cause.message ?: "Could not reach the local relay.", local = true) }
         }
@@ -119,6 +129,7 @@ class LabelOutboxDispatcher(
             current.remote[route] != LabelDeliveryState.ACCEPTED && targets.all { it.remote[route] in attempted || localState(it, route) in attempted }
         }
         for (route in pending) {
+            if (publications.isPending(entry.event.id, route)) continue
             if (!canDeliverEvent(current.event)) {
                 if (current.event.kind == 1985) current = outbox.update(current.event.id) { it.copy(superseded = true) } ?: current
                 break
@@ -127,27 +138,33 @@ class LabelOutboxDispatcher(
             current = try {
                 current = outbox.update(current.event.id) { it.copy(remote = it.remote + (route to LabelDeliveryState.IN_FLIGHT)) } ?: current
                 if (!isOnline() || !canPublish(owner) || !canDeliverEvent(current.event)) break
-                saveRemote(current, relaySync.publishRatingToRelays(current.event, listOf(route)))
+                val report = publications.submit(entry.event.id, route,
+                    send = { relaySync.publishRatingToRelays(entry.event, listOf(route)) },
+                    onReply = { saveRemote(entry, it) },
+                )
+                if (report != null) saveRemote(current, report) else current
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (cause: Exception) { failure(current, cause.message ?: "Could not publish labels.") }
         }
         return current
     }
 
-    private suspend fun saveLocal(entry: LabelOutboxEntry, report: PublishReport): LabelOutboxEntry =
+    private suspend fun saveLocal(entry: LabelOutboxEntry, relay: String, report: PublishReport): LabelOutboxEntry =
         outbox.update(entry.event.id) { previous ->
             val accepted = report.outcomes.any { it.isDurablyAccepted() }
             val state = if (accepted) LabelDeliveryState.ACCEPTED else LabelDeliveryState.FAILED
-            previous.copy(localHistory = previous.citrineRelayUrl?.let { previous.localHistory + (it to state) } ?: previous.localHistory)
-                .withAttempt(citrine = state,
-                failure = if (accepted) null else report.failureMessage())
+            val updated = previous.copy(localHistory = previous.localHistory + (relay to state))
+            if (previous.citrineRelayUrl == relay) updated.withAttempt(citrine = state,
+                failure = if (accepted) null else report.failureMessage()) else updated
         } ?: entry
 
     private suspend fun saveRemote(entry: LabelOutboxEntry, report: PublishReport): LabelOutboxEntry =
         outbox.update(entry.event.id) { previous ->
             val states = previous.remote.toMutableMap()
             report.outcomes.forEach { outcome ->
-                states[outcome.relayUrl] = if (outcome.isDurablyAccepted()) LabelDeliveryState.ACCEPTED else LabelDeliveryState.FAILED
+                if (states[outcome.relayUrl] != LabelDeliveryState.ACCEPTED) {
+                    states[outcome.relayUrl] = if (outcome.isDurablyAccepted()) LabelDeliveryState.ACCEPTED else LabelDeliveryState.FAILED
+                }
             }
             val failed = report.outcomes.isEmpty() || report.outcomes.any { !it.isDurablyAccepted() }
             previous.withAttempt(remote = states, failure = if (failed) report.failureMessage() else null)

@@ -3,9 +3,7 @@ package eu.decentnewsroom.bookshelf.data.nostr
 import android.util.Log
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
-import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.PublishResult
 import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.fetchAll
-import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.publishAndCollectResults
 import com.vitorpamplona.quartz.nip01Core.relay.client.listeners.RelayConnectionListener
 import com.vitorpamplona.quartz.nip01Core.relay.client.reqs.SubscriptionListener
 import com.vitorpamplona.quartz.nip01Core.relay.client.single.IRelayClient
@@ -33,6 +31,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -52,7 +52,7 @@ class NostrRelayClient(
     httpClient: OkHttpClient,
     relayUrls: List<String>,
     private val timeoutMillis: Long = FETCH_IDLE_TIMEOUT_MILLIS,
-    authenticator: NostrRelayAuthenticator? = null,
+    private val authenticator: NostrRelayAuthenticator? = null,
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
 ) : AutoCloseable, ProfileRelaySource, RatingRelaySource, CommunityShelfRelaySource {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
@@ -66,8 +66,24 @@ class NostrRelayClient(
     private var discoveredRelays = UserRelayList()
     private var readingRoutesVerifiedOwner: String? = null
     private val publicationAuthorRelayLists = LinkedHashMap<String, UserRelayList>()
-    private val client = NostrClient(BasicOkHttpWebSocket.Builder { httpClient }, scope)
-    private val lazyAuthenticator = QuartzLazyNip42Authenticator(client, authenticator, nowSeconds)
+    private val sockets = BasicOkHttpWebSocket.Builder { httpClient }
+    private val client = NostrClient(sockets, scope)
+
+    // Quartz 1.13.1 replaces an event's outstanding target set on each publish. Keep concurrently
+    // active writers separate by destination so another send of the same ID cannot drop a relay.
+    private val writers = mutableMapOf<NormalizedRelayUrl, RelayWriter>()
+    private inner class RelayWriter(relay: NormalizedRelayUrl) : AutoCloseable {
+        private val connection = NostrClient(sockets, scope)
+        val auth = QuartzLazyNip42Authenticator(connection, authenticator, nowSeconds)
+        val publisher = QuartzEventPublisher(connection, relay)
+        var users = 0
+
+        override fun close() {
+            publisher.close()
+            auth.close()
+            connection.close()
+        }
+    }
 
     /** Current publish targets: configured relays followed by verified NIP-65 write relays. */
     val relayUrls: List<String>
@@ -607,7 +623,10 @@ class NostrRelayClient(
         return publishEvent(event, linkedSetOf(relay))
     }
 
-    suspend fun publishToRelays(event: NostrEvent, relayUrls: Collection<String>): PublishReport {
+    suspend fun publishToRelays(
+        event: NostrEvent,
+        relayUrls: Collection<String>,
+    ): PublishReport {
         val targets = relayUrls.mapNotNull(RelayUrlNormalizer::normalizeOrNull).toCollection(LinkedHashSet())
         return publishEvent(event, targets)
     }
@@ -631,21 +650,19 @@ class NostrRelayClient(
             return failedPublishReport(event, targets, RelayPublishOutcomeType.PROTOCOL_FAILURE, "The signed event failed local verification.")
         }
         val quartzEvent = runCatching { Event.fromJson(json.encodeToString(event)) }.getOrElse { failure ->
-            return failedPublishReport(event, targets, RelayPublishOutcomeType.PROTOCOL_FAILURE, safeReason(failure.message))
+            return failedPublishReport(event, targets, RelayPublishOutcomeType.PROTOCOL_FAILURE, safePublishReason(failure.message))
         }
-        val initial = runCatching { client.publishAndCollectResults(quartzEvent, targets, PUBLISH_TIMEOUT_SECONDS) }
-            .getOrElse { failure ->
-                return failedPublishReport(event, targets, RelayPublishOutcomeType.TRANSPORT_FAILURE, safeReason(failure.message))
-            }
-        val outcomes = initial.map { (relay, result) -> publishOutcome(relay, result) }.toMutableList()
-        if (allowRelayAuthentication) retryAuthenticationRequiredPublishes(quartzEvent, targets, outcomes)
+        val outcomes = if (targets.size == 1) {
+            listOf(publishVerified(quartzEvent, targets.single(), allowRelayAuthentication))
+        } else coroutineScope {
+            targets.map { relay -> async { publishVerified(quartzEvent, relay, allowRelayAuthentication) } }.awaitAll()
+        }
         outcomes.forEach { logOutcome(event.id, it) }
-        val targetUrls = targets.map(NormalizedRelayUrl::url)
         return PublishReport(
             acceptedRelays = outcomes.count { it.type == RelayPublishOutcomeType.ACCEPTED },
             attemptedRelays = outcomes.size,
             eventId = event.id.takeIf(String::isNotBlank),
-            outcomes = outcomes.sortedBy { targetUrls.indexOf(it.relayUrl).let { index -> if (index < 0) Int.MAX_VALUE else index } },
+            outcomes = outcomes,
         )
     }
 
@@ -661,58 +678,34 @@ class NostrRelayClient(
         outcomes = targets.map { RelayPublishOutcome(it.url, type, reason) },
     )
 
-    private suspend fun retryAuthenticationRequiredPublishes(
-        event: Event,
-        targets: Set<NormalizedRelayUrl>,
-        outcomes: MutableList<RelayPublishOutcome>,
-    ) {
-        outcomes.indices.forEach { index ->
-            val current = outcomes[index]
-            if (current.type != RelayPublishOutcomeType.AUTHENTICATION_REQUIRED) return@forEach
-            val relay = targets.firstOrNull { it.url == current.relayUrl } ?: return@forEach
-            when (val authentication = lazyAuthenticator.authenticate(relay)) {
+    private suspend fun publishVerified(event: Event, relay: NormalizedRelayUrl, allowAuth: Boolean): RelayPublishOutcome {
+        val writer = synchronized(writers) {
+            scope.ensureActive()
+            writers.getOrPut(relay) { RelayWriter(relay) }.also { it.users++ }
+        }
+        try {
+            val signer = authenticator?.pubkey
+            val result = writer.publisher.publish(event)
+            if (!allowAuth || result.type != RelayPublishOutcomeType.AUTHENTICATION_REQUIRED) return result
+            return when (val authentication = writer.auth.authenticate(relay, signer)) {
                 is AuthAttempt.Accepted -> {
-                    val retry = runCatching {
-                        client.publishAndCollectResults(event, setOf(relay), PUBLISH_TIMEOUT_SECONDS).getValue(relay)
-                    }.getOrElse { failure ->
-                        outcomes[index] = RelayPublishOutcome(
-                            relay.url,
-                            RelayPublishOutcomeType.TRANSPORT_FAILURE,
-                            safeReason(failure.message),
-                        )
-                        return@forEach
-                    }
-                    val retryOutcome = publishOutcome(relay, retry)
-                    outcomes[index] = if (retryOutcome.type == RelayPublishOutcomeType.AUTHENTICATION_REQUIRED) {
-                        RelayPublishOutcome(
-                            relay.url,
-                            RelayPublishOutcomeType.AUTHENTICATION_FAILED,
-                            "The relay still requires authentication after the approved retry.",
-                        )
-                    } else {
-                        retryOutcome
-                    }
+                    val retry = writer.publisher.publish(event)
+                    if (retry.type == RelayPublishOutcomeType.AUTHENTICATION_REQUIRED) {
+                        RelayPublishOutcome(relay.url, RelayPublishOutcomeType.AUTHENTICATION_FAILED,
+                            "The relay still requires authentication after the approved retry.")
+                    } else retry
                 }
-                is AuthAttempt.Failed -> outcomes[index] = RelayPublishOutcome(
-                    relay.url,
-                    RelayPublishOutcomeType.AUTHENTICATION_FAILED,
-                    authentication.reason,
+                is AuthAttempt.Failed -> RelayPublishOutcome(
+                    relay.url, RelayPublishOutcomeType.AUTHENTICATION_FAILED, authentication.reason,
                 )
             }
+        } finally {
+            val idle = synchronized(writers) {
+                writer.users--
+                writer.users == 0 && writers.remove(relay, writer)
+            }
+            if (idle) writer.close()
         }
-    }
-
-    private fun publishOutcome(relay: NormalizedRelayUrl, result: PublishResult): RelayPublishOutcome {
-        val reason = safeReason(result.message)
-        val type = when {
-            result.accepted -> RelayPublishOutcomeType.ACCEPTED
-            isAuthRequired(reason) -> RelayPublishOutcomeType.AUTHENTICATION_REQUIRED
-            reason == PublishResult.NO_RESPONSE -> RelayPublishOutcomeType.TIMEOUT
-            reason == PublishResult.DISCONNECTED -> RelayPublishOutcomeType.TRANSPORT_FAILURE
-            reason.startsWith(PublishResult.CANNOT_CONNECT_PREFIX) -> RelayPublishOutcomeType.TRANSPORT_FAILURE
-            else -> RelayPublishOutcomeType.REJECTED
-        }
-        return RelayPublishOutcome(relay.url, type, reason.takeIf { it.isNotBlank() })
     }
 
     private fun toDomainEvent(event: Event): NostrEvent? =
@@ -731,17 +724,18 @@ class NostrRelayClient(
     }
 
     override fun close() {
-        lazyAuthenticator.close()
+        val active = synchronized(writers) {
+            scope.cancel()
+            writers.values.toList().also { writers.clear() }
+        }
+        active.forEach { it.close() }
         client.close()
-        scope.cancel()
     }
 
     private companion object {
         const val LOG_TAG = "BookshelfRelay"
         const val FETCH_IDLE_TIMEOUT_MILLIS = 15_000L
         const val FETCH_MAX_TOTAL_MILLIS = 30_000L
-        const val PUBLISH_TIMEOUT_SECONDS = 15L
-        const val MAX_REASON_LENGTH = 240
         const val MAX_PUBLICATION_AUTHOR_RELAY_LISTS = 64
         const val MAX_PUBLICATION_LOOKUP_RELAYS = 8
         val HEX_64 = Regex("^[a-f0-9]{64}$", RegexOption.IGNORE_CASE)
@@ -753,12 +747,6 @@ class NostrRelayClient(
             ) return null
             return PublicationCoordinate(parts[1].lowercase(), parts[2])
         }
-
-        fun isAuthRequired(reason: String) = reason.lowercase().let {
-            it.contains("auth-required") || it.contains("auth required")
-        }
-
-        fun safeReason(reason: String?) = reason.orEmpty().replace(Regex("\\s+"), " ").trim().take(MAX_REASON_LENGTH)
     }
 }
 
@@ -839,15 +827,21 @@ private class QuartzLazyNip42Authenticator(
 ) : AutoCloseable {
     private val challenges = ConcurrentHashMap<NormalizedRelayUrl, String>()
     private val pendingResults = ConcurrentHashMap<String, PendingAuthResult>()
+    private val authMutex = Mutex()
+    @Volatile private var approved: Pair<String, String>? = null
     private val listener = object : RelayConnectionListener {
         override fun onIncomingMessage(relay: IRelayClient, msgStr: String, msg: Message) {
             when (msg) {
-                is AuthMessage -> challenges[relay.url] = msg.challenge
+                is AuthMessage -> {
+                    approved = null
+                    challenges[relay.url] = msg.challenge
+                }
                 is OkMessage -> pendingResults.remove(msg.eventId)?.result?.complete(msg.success)
             }
         }
 
         override fun onDisconnected(relay: IRelayClient) {
+            approved = null
             challenges.remove(relay.url)
             pendingResults.entries.removeIf { (_, pending) ->
                 if (pending.relay == relay.url) {
@@ -864,23 +858,33 @@ private class QuartzLazyNip42Authenticator(
         client.addConnectionListener(listener)
     }
 
-    suspend fun authenticate(relay: NormalizedRelayUrl): AuthAttempt {
-        val auth = authenticator ?: return AuthAttempt.Failed("No Android signer is available for relay authentication.")
-        val challenge = challenges[relay] ?: return AuthAttempt.Failed("The relay required authentication without a usable challenge.")
-        val draft = runCatching { NostrAuthEventValidator.draft(auth.pubkey, relay.url, challenge, nowSeconds()) }
-            .getOrElse { failure -> return AuthAttempt.Failed(safeAuthReason(failure.message)) }
+    // Concurrent events on this connection can receive the same auth-required response.
+    suspend fun authenticate(relay: NormalizedRelayUrl, signer: String?): AuthAttempt = authMutex.withLock {
+        val auth = authenticator ?: return@withLock AuthAttempt.Failed("No Android signer is available for relay authentication.")
+        if (signer == null || auth.pubkey != signer) return@withLock AuthAttempt.Failed("The signer account changed.")
+        val challenge = challenges[relay] ?: return@withLock AuthAttempt.Failed("The relay required authentication without a usable challenge.")
+        val identity = signer to challenge
+        if (approved == identity) return@withLock AuthAttempt.Accepted
+        val draft = runCatching { NostrAuthEventValidator.draft(signer, relay.url, challenge, nowSeconds()) }
+            .getOrElse { failure -> return@withLock AuthAttempt.Failed(safeAuthReason(failure.message)) }
         val signed = withTimeoutOrNull(AUTH_SIGNING_TIMEOUT_MILLIS.milliseconds) {
             runCatching { auth.signAuthEvent(draft) }.getOrNull()
-        } ?: return AuthAttempt.Failed("The Android signer did not approve relay authentication in time.")
+        } ?: return@withLock AuthAttempt.Failed("The Android signer did not approve relay authentication in time.")
         val verified = NostrAuthEventValidator.verify(signed, draft, nowSeconds())
-            ?: return AuthAttempt.Failed("The Android signer returned an invalid relay-authentication event.")
+            ?: return@withLock AuthAttempt.Failed("The Android signer returned an invalid relay-authentication event.")
         val authEvent = verified.event.toQuartzRelayAuthEvent()
         val awaiting = CompletableDeferred<Boolean>()
         pendingResults[authEvent.id] = PendingAuthResult(relay, awaiting)
-        client.getOrCreateRelay(relay).sendIfConnected(AuthCmd(authEvent))
-        val accepted = withTimeoutOrNull(AUTH_ACK_TIMEOUT_MILLIS.milliseconds) { awaiting.await() } ?: false
-        pendingResults.remove(authEvent.id)
-        return if (accepted) AuthAttempt.Accepted else AuthAttempt.Failed("The relay rejected or did not acknowledge authentication.")
+        val accepted = try {
+            client.getOrCreateRelay(relay).sendIfConnected(AuthCmd(authEvent))
+            withTimeoutOrNull(AUTH_ACK_TIMEOUT_MILLIS.milliseconds) { awaiting.await() } ?: false
+        } finally {
+            pendingResults.remove(authEvent.id)
+        }
+        if (accepted && auth.pubkey == signer && challenges[relay] == challenge) {
+            approved = identity
+            AuthAttempt.Accepted
+        } else AuthAttempt.Failed("The relay rejected or did not acknowledge authentication.")
     }
 
     override fun close() {

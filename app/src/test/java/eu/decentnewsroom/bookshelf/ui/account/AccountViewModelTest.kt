@@ -2,6 +2,7 @@ package eu.decentnewsroom.bookshelf.ui.account
 
 import eu.decentnewsroom.bookshelf.data.bookshelf.BookshelfDirectoryRules
 import eu.decentnewsroom.bookshelf.data.bookshelf.LocalBookshelfStore
+import eu.decentnewsroom.bookshelf.data.mercury.MercuryBookRepository
 import eu.decentnewsroom.bookshelf.data.nostr.BookshelfRelaySync
 import eu.decentnewsroom.bookshelf.data.nostr.BookshelfSyncState
 import eu.decentnewsroom.bookshelf.data.nostr.DirectoryEventDraft
@@ -54,6 +55,8 @@ class AccountViewModelTest {
     private var published = 0
     private var delayPublication = false
     private lateinit var delayedPublish: Continuation<PublishReport>
+    private val broadcastEvents = mutableListOf<NostrEvent>()
+    private val broadcastSent = mutableListOf<String>()
     private var authFailed = 0
     private val book = testBook(id = "b".repeat(64), pubkey = account.pubkey)
 
@@ -75,6 +78,14 @@ class AccountViewModelTest {
             )
             "unsignedDirectoryJson" -> "unsigned"
             "decodeSignedDirectory" -> checkNotNull(signed)
+            "publishToRelay" -> {
+                val id = (args!![0] as NostrEvent).id
+                broadcastSent += id
+                if (id == "parent") {
+                    delayedPublish = args.last() as Continuation<PublishReport>
+                    COROUTINE_SUSPENDED
+                } else PublishReport(1, 1, id)
+            }
             "publishDirectory" -> {
                 published++
                 if (delayPublication) {
@@ -97,12 +108,24 @@ class AccountViewModelTest {
             override suspend fun refreshProfile(pubkey: String): NostrProfile? = null
         },
         resolveBooks = { resolve() },
-        getBroadcast = { error("Unexpected broadcast") },
+        getBroadcast = { MercuryBookRepository.BookBroadcastResult(broadcastEvents, complete = true, diagnosticCount = 0) },
         cacheOpenedBook = {},
         scope = scope,
     )
 
     @After fun close() = scope.cancel()
+
+    @Test fun localBroadcastSendsChaptersBeforeTheParentReply() = runBlocking {
+        relayUrl.value = "ws://localhost"
+        broadcastEvents += listOf(NostrEvent(id = "parent"), NostrEvent(id = "chapter"))
+        val model = model()
+        model.broadcastBookToLocalRelay(book)
+        withTimeout(5_000) { model.uiState.first { !it.isBroadcastingBook } }
+        assertEquals(listOf("parent", "chapter"), broadcastSent)
+        delayedPublish.resume(PublishReport(1, 1, "parent"))
+        withTimeout(5_000) { model.uiState.first { it.syncMessage?.text?.startsWith("Broadcast 2 of 2") == true } }
+        assertNull(model.uiState.value.error)
+    }
 
     @Test fun changingSignerCancelsResolutionEvenIfOriginalAccountReturns() {
         val tags = BookshelfDirectoryRules.toggleBook(BookshelfDirectoryRules.emptyTags(), book)
@@ -158,6 +181,22 @@ class AccountViewModelTest {
         assertNull(model.uiState.value.signerSession)
     }
 
+    @Test fun silentDirectoryDoesNotBlockAnotherDraftOrOverwriteItWhenTheReplyArrives() {
+        delayPublication = true
+        val model = model()
+        model.syncToRelays()
+        val first = checkNotNull(model.uiState.value.pendingDirectorySignRequest)
+        signed = NostrEvent(pubkey = account.pubkey, tags = first.tags, kind = first.kind, createdAt = first.createdAt)
+        model.completeDirectorySignature(first.id, "signed")
+        assertFalse(model.uiState.value.isPublishingDirectory)
+        model.syncToRelays()
+        val next = checkNotNull(model.uiState.value.pendingDirectorySignRequest)
+        delayedPublish.resume(PublishReport(1, 1, "first"))
+        assertEquals(next, model.uiState.value.pendingDirectorySignRequest)
+        assertTrue(model.uiState.value.isPublishingDirectory)
+        assertNull(model.uiState.value.error)
+    }
+
     @Test fun latePublicationFailureCannotClearNewSignersDraft() {
         delayPublication = true
         val model = model()
@@ -165,7 +204,7 @@ class AccountViewModelTest {
         val first = checkNotNull(model.uiState.value.pendingDirectorySignRequest)
         signed = NostrEvent(pubkey = account.pubkey, tags = first.tags, kind = first.kind, createdAt = first.createdAt)
         model.completeDirectorySignature(first.id, "signed")
-        assertTrue(model.uiState.value.isPublishingDirectory)
+        assertFalse(model.uiState.value.isPublishingDirectory)
         session.value = account.copy(packageName = "another.signer")
         model.syncToRelays()
         val replacement = checkNotNull(model.uiState.value.pendingDirectorySignRequest)

@@ -3,7 +3,6 @@ package eu.decentnewsroom.bookshelf.ui
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightEventDraft
 import eu.decentnewsroom.bookshelf.data.nostr.NostrSignerSession
 import eu.decentnewsroom.bookshelf.data.nostr.RatingEventDraft
-import eu.decentnewsroom.bookshelf.domain.BookSummary
 
 data class PendingDirectorySignRequest(
     val id: String,
@@ -13,7 +12,6 @@ data class PendingDirectorySignRequest(
     val kind: Int,
     val content: String,
     val tags: List<List<String>>,
-    val fallbackBooks: List<BookSummary> = emptyList(),
 )
 
 data class PendingRatingSignRequest(val id: String, val session: NostrSignerSession, val unsignedEventJson: String, val draft: RatingEventDraft)

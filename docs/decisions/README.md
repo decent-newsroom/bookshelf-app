@@ -22,8 +22,8 @@ Two existing records share number 0015. Their descriptive filenames remain stabl
 | [ADR 0014: Publication image and chapter relay hints](0014-publication-image-and-chapter-relay-hints.md) | Accepted |
 | [ADR 0015: Continue reading from durable reader state](0015-continue-reading-from-durable-reader-state.md) | Accepted; progress extended by 0032/0046, Home refined by 0053 |
 | [ADR 0015: Open Resolved Publication Indexes Directly](0015-open-resolved-publication-indexes.md) | Accepted |
-| [ADR 0016: Retryable Local Bookshelf Publication](0016-retryable-local-bookshelf-publication.md) | Accepted |
-| [ADR 0017: Quartz directory relay transport and explainable publication](0017-quartz-directory-relay-transport.md) | Accepted |
+| [ADR 0016: Retryable Local Bookshelf Publication](0016-retryable-local-bookshelf-publication.md) | Accepted, publication waits superseded by 0119 |
+| [ADR 0017: Quartz directory relay transport and explainable publication](0017-quartz-directory-relay-transport.md) | Accepted, confirmation deadline superseded by 0119 |
 | [ADR 0018: Quartz chapter relay subscriptions](0018-quartz-chapter-relay-transport.md) | Accepted |
 | [ADR 0019: Verified NIP-65 user relay routing](0019-nip65-user-relay-routing.md) | Accepted |
 | [ADR 0020: Settings Relay Configuration](0020-settings-relay-configuration.md) | Superseded by 0029 |
@@ -66,7 +66,7 @@ Two existing records share number 0015. Their descriptive filenames remain stabl
 | [ADR 0057: Record reader tip dismissal independently of tooltip suspension](0057-durable-reader-tip-dismissal.md) | Accepted |
 | [ADR 0058: Tutorial actions in the lesson body](0058-tutorial-body-actions.md) | Accepted; supersedes 0056's paging controls/action placement |
 | [ADR 0059: Bundled tutorial component illustrations](0059-tutorial-component-illustrations.md) | Accepted; extends 0049/0052 with local Compose examples |
-| [ADR 0060: User completion of pending publications](0060-user-completion-of-pending-publications.md) | Accepted; extends 0028/0045 |
+| [ADR 0060: User completion of pending publications](0060-user-completion-of-pending-publications.md) | Accepted; extends 0028/0045, publication waits superseded by 0119 |
 | [ADR 0061: Nested publication indexes](0061-nested-publication-indexes.md) | Accepted; Contents projection extended by 0080 |
 | [ADR 0062: Refresh downloaded books](0062-refresh-downloaded-books.md) | Accepted; body cap superseded by 0079 |
 | [ADR 0063: Exclude contained indexes from recommendations](0063-exclude-contained-index-recommendations.md) | Accepted; extends 0042/0061 |
@@ -142,4 +142,6 @@ Update supersession links when revising a decision. Proposed/deferred slices are
 | [ADR 0114 — Individual Piper downloads by default](0114-individual-piper-voices.md) | Accepted, owner verification and distribution review pending |
 | [ADR 0115 — Continuous narration and reader synchronization](0115-continuous-narration.md) | Accepted, owner verification pending |
 | [ADR 0116 — Reading privacy and pending publications](0116-reading-privacy-settings.md) | Implemented, EPUB rule superseded by 0117 |
-| [ADR 0117 — Publish highlights from imported EPUBs](0117-epub-highlight-publication.md) | Implemented, owner verification pending |
+| [ADR 0117 — Publish highlights from imported EPUBs](0117-epub-highlight-publication.md) | Implemented, citation format superseded by 0118 |
+| [ADR 0118 — EPUB highlight references and labels](0118-epub-highlight-references.md) | Implemented, owner verification pending |
+| [ADR 0119 — Wait for relay publication acknowledgements](0119-relay-publication-acknowledgements.md) | Implemented, owner verification pending |

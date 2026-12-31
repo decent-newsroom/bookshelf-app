@@ -7,18 +7,58 @@ import eu.decentnewsroom.bookshelf.data.nostr.PublishReport
 import eu.decentnewsroom.bookshelf.data.nostr.RelayPublishOutcome
 import eu.decentnewsroom.bookshelf.data.nostr.RelayPublishOutcomeType
 import eu.decentnewsroom.bookshelf.domain.NostrEvent
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
 import java.lang.reflect.Proxy
 import java.nio.file.Files
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+import kotlin.coroutines.resume
 
 class LabelOutboxDispatcherTest {
     private val secret = ByteArray(32) { 9 }
     private val owner = Secp256k1InstanceKotlin.compressedPubKeyFor(secret).copyOfRange(1, 33).hex()
     private val coordinate get() = "30040:$owner:book"
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun silentLabelDoesNotStopTheNextLabelOrRepeatOnForcedSync() = runBlocking {
+        val queue = LabelOutbox(File(Files.createTempDirectory("labels").toFile(), "outbox.json"))
+        val slow = sign(LabelEventFactory.create(owner, coordinate, "classics", 100))
+        val later = sign(LabelEventFactory.create(owner, coordinate, "novels", 101))
+        queue.enqueue(slow)
+        queue.enqueue(later)
+        val local = "ws://localhost"
+        val sent = mutableListOf<String>()
+        lateinit var late: Continuation<PublishReport>
+        fun accepted(id: String) = PublishReport(1, 1, id, listOf(RelayPublishOutcome(local, RelayPublishOutcomeType.ACCEPTED)))
+        val relay = Proxy.newProxyInstance(
+            BookshelfRelaySync::class.java.classLoader, arrayOf(BookshelfRelaySync::class.java),
+        ) { _, method, args ->
+            check(method.name == "publishToRelay")
+            val id = (args[0] as NostrEvent).id
+            sent += id
+            if (id == slow.id) {
+                late = args.last() as Continuation<PublishReport>
+                COROUTINE_SUSPENDED
+            } else accepted(id)
+        } as BookshelfRelaySync
+        val dispatcher = LabelOutboxDispatcher(queue, relay, { local }, { false }, { true })
+        withTimeout(5_000) {
+            repeat(2) { dispatcher.syncPending(owner, force = true) }
+            assertEquals(listOf(slow.id, later.id), sent)
+            assertEquals(LabelDeliveryState.IN_FLIGHT, queue.entry(slow.id)?.citrine)
+            assertEquals(LabelDeliveryState.ACCEPTED, queue.entry(later.id)?.citrine)
+            late.resume(accepted(slow.id))
+            queue.changes.first { queue.entry(slow.id)?.citrine == LabelDeliveryState.ACCEPTED }
+        }
+        assertEquals(2, sent.size)
+    }
 
     @Test fun offlineDeliveryStaysLocalAndPrivacyStopsRetries() = runBlocking {
         val file = File(Files.createTempDirectory("label-dispatch").toFile(), "outbox.json")

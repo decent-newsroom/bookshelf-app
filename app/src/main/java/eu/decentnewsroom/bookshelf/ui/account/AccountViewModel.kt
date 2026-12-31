@@ -22,9 +22,12 @@ import eu.decentnewsroom.bookshelf.ui.hasExpectedEditableDirectoryTags
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -34,6 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal data class AccountUiState(
     val savedBooks: List<BookSummary> = emptyList(),
@@ -79,6 +83,8 @@ internal class AccountViewModel(
     val uiState: StateFlow<AccountUiState> = _uiState.asStateFlow()
     private var sessionChange: Job? = null
     private var sessionScope = newSessionScope()
+    private var broadcastGeneration = 0L
+    private var directoryGeneration = 0L
 
     // A replacement session cancels network work immediately. Local membership commits have
     // activity lifetime and only their follow-up actions belong to the initiating session.
@@ -160,15 +166,29 @@ internal class AccountViewModel(
             _uiState.update { it.copy(error = "Configure a local relay in Settings first.") }
             return
         }
+        val generation = ++broadcastGeneration
         viewModelScope.launch {
             _uiState.update { it.copy(isBroadcastingBook = true, error = null) }
             try {
                 val result = getBroadcast(book)
                 val events = result.events
-                var accepted = 0
-                events.forEach { event ->
-                    if (relaySync.publishToRelay(event, relayUrl).acceptedRelays > 0) accepted++
+                val accepted = withContext(Dispatchers.IO) {
+                    // Hand off parents before descendants, without waiting for each OK.
+                    val replies = events.map { event ->
+                        async(start = CoroutineStart.UNDISPATCHED) {
+                            try {
+                                relaySync.publishToRelay(event, relayUrl).acceptedRelays > 0
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                false
+                            }
+                        }
+                    }
+                    _uiState.update { it.copy(isBroadcastingBook = false) }
+                    replies.awaitAll().count { it }
                 }
+                if (generation != broadcastGeneration) return@launch
                 val suffix = if (result.complete) "." else "; publication incomplete (${result.diagnosticCount} unavailable or limited branches/events)."
                 _uiState.update {
                     it.copy(
@@ -177,9 +197,10 @@ internal class AccountViewModel(
                     )
                 }
             } catch (failure: CancellationException) {
-                _uiState.update { it.copy(isBroadcastingBook = false) }
+                if (generation == broadcastGeneration) _uiState.update { it.copy(isBroadcastingBook = false) }
                 throw failure
             } catch (failure: Exception) {
+                if (generation != broadcastGeneration) return@launch
                 _uiState.update {
                     it.copy(
                         isBroadcastingBook = false,
@@ -281,6 +302,7 @@ internal class AccountViewModel(
         tags: List<List<String>>,
         changedBook: BookSummary? = null,
     ) {
+        directoryGeneration++
         val draft = relaySync.buildDirectoryDraft(pubkey = session.pubkey, tags = tags)
         val request = PendingDirectorySignRequest(
             id = UUID.randomUUID().toString(),
@@ -290,7 +312,6 @@ internal class AccountViewModel(
             kind = draft.kind,
             content = draft.content,
             tags = draft.tags,
-            fallbackBooks = listOfNotNull(changedBook),
         )
         _uiState.update {
             it.copy(
@@ -344,6 +365,7 @@ internal class AccountViewModel(
             return
         }
 
+        directoryGeneration++
         _uiState.update { it.copy(isPublishingDirectory = session != null, error = null, syncMessage = null) }
         viewModelScope.launch {
             val change = try {
@@ -383,6 +405,7 @@ internal class AccountViewModel(
     fun completeDirectorySignature(requestId: String?, signedEventJson: String) {
         val pending = _uiState.value.pendingDirectorySignRequest ?: return
         if (!sessionScope.owns(pending.session) || requestId != pending.id) return
+        val generation = directoryGeneration
         _uiState.update { it.copy(pendingDirectorySignRequest = null) }
         sessionScope.launch {
             try {
@@ -395,25 +418,18 @@ internal class AccountViewModel(
                 }
 
                 check(event.kind == pending.kind && event.content == pending.content && event.createdAt == pending.createdAt)
+                // Local edits are durable already. A late relay reply must never reapply an old directory.
+                _uiState.update { it.copy(isPublishingDirectory = false, syncMessage = NoticeMessage("Sharing bookshelf with relays.")) }
                 val report = relaySync.publishDirectory(event)
-                if (!owns(pending.session)) return@launch
-                val applied =
-                    if (pending.fallbackBooks.isEmpty()) {
-                        DirectoryApplyResult(
-                            referenceCount = BookshelfDirectoryRules.extractBookReferences(localBookshelf.directoryTags.value).size,
-                            warning = null,
-                        )
-                    } else {
-                        applyDirectoryTags(event.tags, pending.session, pending.fallbackBooks)
-                    }
-                if (!owns(pending.session)) return@launch
+                if (!owns(pending.session) || generation != directoryGeneration) return@launch
+                val referenceCount = BookshelfDirectoryRules.extractBookReferences(event.tags).size
                 val publishMessage =
                     if (report.acceptedRelays > 0) {
                         val failedRelayDetail = report.failureMessage()
                             .takeIf { report.acceptedRelays < report.attemptedRelays }
                             ?.let { " Failed relays: $it" }
                             .orEmpty()
-                        "Shared ${applied.referenceCount} bookshelf items with ${report.acceptedRelays}/${report.attemptedRelays} relays.$failedRelayDetail"
+                        "Shared $referenceCount bookshelf items with ${report.acceptedRelays}/${report.attemptedRelays} relays.$failedRelayDetail"
                     } else {
                         "Bookshelf saved locally, but no relay accepted it yet."
                     }
@@ -422,16 +438,16 @@ internal class AccountViewModel(
                     it.copy(
                         pendingDirectorySignRequest = null,
                         isPublishingDirectory = false,
-                        syncMessage = NoticeMessage(applied.warning ?: publishMessage),
+                        syncMessage = NoticeMessage(publishMessage),
                         error = if (report.acceptedRelays > 0) null else report.failureMessage(),
                     )
                 }
             } catch (cancelled: CancellationException) {
                 // A declined NIP-42 challenge cancels the request, while the session stays active.
-                if (owns(pending.session)) directoryPublishFailed(cancelled.message ?: "Sharing cancelled.")
+                if (owns(pending.session) && generation == directoryGeneration) directoryPublishFailed(cancelled.message ?: "Sharing cancelled.")
                 throw cancelled
             } catch (failure: Exception) {
-                if (owns(pending.session)) directoryPublishFailed(failure.message ?: "Could not share bookshelf update.")
+                if (owns(pending.session) && generation == directoryGeneration) directoryPublishFailed(failure.message ?: "Could not share bookshelf update.")
             }
         }
     }
@@ -472,6 +488,7 @@ internal class AccountViewModel(
     private fun syncRemoteDirectory(session: NostrSignerSession, announceEmpty: Boolean) {
         val state = _uiState.value
         if (!sessionScope.owns(session) || state.isSyncingDirectory || state.isPublishingDirectory) return
+        directoryGeneration++
         _uiState.update { it.copy(isSyncingDirectory = true, error = null, syncMessage = null) }
         sessionScope.launch {
             try {
@@ -509,7 +526,6 @@ internal class AccountViewModel(
     private suspend fun applyDirectoryTags(
         tags: List<List<String>>,
         owner: NostrSignerSession,
-        fallbackBooks: List<BookSummary> = emptyList(),
     ): DirectoryApplyResult {
         val normalizedTags = BookshelfDirectoryRules.normalizeEditableTags(tags)
         val references = BookshelfDirectoryRules.extractBookReferences(normalizedTags)
@@ -519,7 +535,7 @@ internal class AccountViewModel(
             }.onFailure { if (it is CancellationException) throw it }
 
         val books =
-            (resolvedBooks.getOrDefault(emptyList()) + fallbackBooks)
+            resolvedBooks.getOrDefault(emptyList())
                 .distinctBy(BookSummary::coordinate)
 
         currentCoroutineContext().ensureActive()

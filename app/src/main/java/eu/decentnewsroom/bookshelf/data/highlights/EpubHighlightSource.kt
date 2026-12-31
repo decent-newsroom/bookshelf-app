@@ -4,8 +4,14 @@ import eu.decentnewsroom.bookshelf.data.epub.EpubBook
 import eu.decentnewsroom.bookshelf.data.epub.gutenbergIdFromIdentifier
 import eu.decentnewsroom.bookshelf.data.epub.gutenbergIdFromUrl
 import eu.decentnewsroom.bookshelf.data.epub.normalizeIsbn
+import eu.decentnewsroom.bookshelf.data.nostr.NostrEventVerifier
+import eu.decentnewsroom.bookshelf.domain.BookSummary
+import java.util.Locale
+import java.util.MissingResourceException
 
 internal const val EPUB_MEDIA_TYPE = "application/epub+zip"
+private const val MIME_NAMESPACE = "MIME"
+internal val EPUB_MIME_LABEL = listOf("l", EPUB_MEDIA_TYPE, MIME_NAMESPACE)
 
 /** A local handle for checking the import generation, plus the citation shown before signing. */
 class EpubHighlightSource internal constructor(
@@ -13,8 +19,10 @@ class EpubHighlightSource internal constructor(
     val generation: Long,
     internal val metadata: EpubCitation,
 ) {
-    val isbn get() = metadata.isbn
     val citation get() = metadata.display
+    val isbn get() = metadata.isbn
+    val sourceUrl get() = metadata.gutenbergUrl
+    val language get() = metadata.language
 }
 
 /** Only these bibliographic fields may enter a public event. Never serialize the import or anchor. */
@@ -27,36 +35,45 @@ internal data class EpubCitation(
     val isbn: String?,
     val gutenbergUrl: String?,
 ) {
-    val display: String get() = listOfNotNull(
-        title, author, chapter, publisher, language, isbn?.let { "ISBN $it" }, gutenbergUrl,
-    ).filter(String::isNotEmpty).joinToString(" · ")
+    // Keep the four bibliographic fields and separators within one UTF-8 tag.
+    val display: String get() = listOf(title, author, chapter, publisher)
+        .filter(String::isNotEmpty)
+        .map { it.take(320).trimEnd { char -> char.isWhitespace() || char.isHighSurrogate() } }
+        .joinToString(" · ")
 
-    fun tags(): List<List<String>> = buildList {
-        add(listOf("m", EPUB_MEDIA_TYPE))
-        add(listOf("title", title))
-        if (author.isNotEmpty()) add(listOf("author", author))
-        if (publisher.isNotEmpty()) add(listOf("publisher", publisher))
-        if (language.isNotEmpty()) add(listOf("language", language))
-        add(listOf("chapter", chapter))
-        // External root and parent both identify the edition. There is no signed chapter event.
-        val externalId = isbn?.let { "isbn:$it" } ?: gutenbergUrl
-        if (externalId != null) {
-            val kind = if (isbn != null) "isbn" else "web"
-            add(listOf("I", externalId))
-            add(listOf("K", kind))
-            add(listOf("i", externalId))
-            add(listOf("k", kind))
-        }
-        gutenbergUrl?.let { add(listOf("r", it, "source")) }
-    }
+    fun tags() = referenceTags(display, gutenbergUrl, isbn, language)
 
     companion object {
         private val whitespace = Regex("[\\s\\p{Cc}\\p{Cf}]+")
         private val location = Regex("""(?i)(?:\b(?:content|file|https?|data):|(?:^|[^\p{L}\p{N}])/\S|/\S*/|/\S+\.(?:epub|opf|x?html?|ncx)\b|\\|[0-9a-f]{64})""")
-        private val gutenberg = Regex("""https://www\.gutenberg\.org/ebooks/[1-9][0-9]{0,9}""")
+        val gutenberg = Regex("""https://www\.gutenberg\.org/ebooks/[1-9][0-9]{0,9}""")
 
-        internal fun field(value: String): String {
-            val text = value.take(512).trimEnd { it.isHighSurrogate() }.replace(whitespace, " ").trim()
+        private val languages by lazy {
+            Locale.getISOLanguages().filter { it.length == 2 }.toSet()
+        }
+        private val threeLetterCodes by lazy {
+            buildMap {
+                for (language in languages) {
+                    try {
+                        put(Locale.forLanguageTag(language).getISO3Language(), language)
+                    } catch (_: MissingResourceException) {
+                        // This device has no three-letter mapping for the language.
+                    }
+                }
+            }
+        }
+
+        private fun languageCode(value: String): String {
+            val code = Locale.forLanguageTag(value.take(64).trim().replace('_', '-')).language
+            return when {
+                code in languages -> code
+                code.length == 3 -> threeLetterCodes[code].orEmpty()
+                else -> ""
+            }
+        }
+
+        internal fun field(value: String, limit: Int = 512): String {
+            val text = value.take(limit).trimEnd { it.isHighSurrogate() }.replace(whitespace, " ").trim()
             return if (location.containsMatchIn(text)) "" else text
         }
 
@@ -69,23 +86,36 @@ internal data class EpubCitation(
                 title = field(book.title).ifEmpty { "Untitled book" },
                 author = field(book.author),
                 publisher = field(book.publisher),
-                language = field(book.language),
+                language = languageCode(book.language),
                 chapter = "EPUB",
                 isbn = isbn?.let(::normalizeIsbn),
                 gutenbergUrl = id?.let { "https://www.gutenberg.org/ebooks/$it" }?.takeIf(gutenberg::matches),
             )
         }
 
-        fun fromTags(tags: List<List<String>>): EpubCitation {
-            fun value(name: String) = tags.firstOrNull { it.firstOrNull() == name }?.getOrNull(1).orEmpty()
-            val source = tags.firstOrNull { it.firstOrNull() == "r" && it.getOrNull(2) == "source" }?.getOrNull(1)
-            val citation = EpubCitation(
-                field(value("title")), field(value("author")), field(value("publisher")), field(value("language")),
-                field(value("chapter")), value("i").takeIf { it.startsWith("isbn:") }?.let(::normalizeIsbn),
-                source?.takeIf(gutenberg::matches),
-            )
-            require(citation.title.isNotEmpty() && citation.chapter.isNotEmpty()) { "Invalid EPUB highlight citation." }
-            return citation
+        /** The text source uses exactly the same citation as the signing preview. */
+        fun referenceTags(text: String, url: String?, isbn: String?, language: String): List<List<String>> = buildList {
+            val limit = NostrEventVerifier.MAX_TAG_ELEMENT_LENGTH
+            require(text.isNotBlank() && text.toByteArray(Charsets.UTF_8).size <= limit && field(text, limit) == text) {
+                "Invalid EPUB source citation."
+            }
+            add(listOf("r", text, "source"))
+            if (url != null) {
+                require(gutenberg.matches(url)) { "Invalid EPUB source URL." }
+                add(listOf("r", url, "source"))
+            }
+            if (isbn != null) {
+                require(normalizeIsbn(isbn) == isbn) { "Invalid EPUB ISBN." }
+                add(listOf("i", "isbn:$isbn"))
+                add(listOf("k", "isbn"))
+            }
+            add(listOf("L", MIME_NAMESPACE))
+            add(EPUB_MIME_LABEL)
+            if (language.isNotEmpty()) {
+                require(language in languages) { "Invalid EPUB language label." }
+                add(listOf("L", BookSummary.LANGUAGE_LABEL_NAMESPACE))
+                add(listOf("l", language, BookSummary.LANGUAGE_LABEL_NAMESPACE))
+            }
         }
     }
 }

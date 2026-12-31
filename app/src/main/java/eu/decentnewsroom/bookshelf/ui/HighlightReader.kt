@@ -379,6 +379,13 @@ internal fun HighlightComposerForm(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Public citation", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text(source.citation, style = MaterialTheme.typography.bodyMedium)
+                source.isbn?.let { Text("ISBN $it", style = MaterialTheme.typography.bodyMedium) }
+                source.sourceUrl?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                Text(
+                    if (source.language.isEmpty()) "EPUB" else "EPUB · Language ${source.language}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (composer.highlight.context.isNotBlank()) {
                     Text("Public context", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     Text(composer.highlight.context, style = MaterialTheme.typography.bodyMedium)

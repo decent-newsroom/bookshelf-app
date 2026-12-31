@@ -376,6 +376,7 @@ object AppGraph {
         if (highlightOutboxStore == null) highlightOutboxStore = HighlightOutbox(appContext)
         if (highlightDispatcherStore == null) {
             highlightDispatcherStore = HighlightOutboxDispatcher(
+                scope = applicationScope,
                 outbox = checkNotNull(highlightOutboxStore),
                 relaySync = checkNotNull(relaySyncStore),
                 localRelayUrl = { checkNotNull(localRelaySettingsStore).relayUrl.value },
@@ -387,6 +388,7 @@ object AppGraph {
         }
         if (reviewOutboxDispatcherStore == null) {
             reviewOutboxDispatcherStore = ReviewOutboxDispatcher(
+                scope = applicationScope,
                 outbox = checkNotNull(reviewOutboxStore),
                 relaySync = checkNotNull(relaySyncStore),
                 localRelayUrl = { checkNotNull(localRelaySettingsStore).relayUrl.value },
@@ -422,6 +424,7 @@ object AppGraph {
         if (labelOutboxStore == null) labelOutboxStore = eu.decentnewsroom.bookshelf.data.labels.LabelOutbox(appContext)
         if (labelDispatcherStore == null) {
             labelDispatcherStore = eu.decentnewsroom.bookshelf.data.labels.LabelOutboxDispatcher(
+                scope = applicationScope,
                 outbox = checkNotNull(labelOutboxStore), relaySync = relaySync,
                 localRelayUrl = { localRelaySettings.relayUrl.value }, isOnline = { connectivity.isOnline },
                 canPublish = { owner ->

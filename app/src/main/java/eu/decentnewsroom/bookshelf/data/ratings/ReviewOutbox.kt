@@ -2,9 +2,12 @@ package eu.decentnewsroom.bookshelf.data.ratings
 
 import android.content.Context
 import eu.decentnewsroom.bookshelf.data.nostr.BookshelfRelaySync
+import eu.decentnewsroom.bookshelf.data.nostr.PublicationQueue
 import eu.decentnewsroom.bookshelf.data.nostr.PublishReport
-import eu.decentnewsroom.bookshelf.data.nostr.RelayPublishOutcomeType
 import eu.decentnewsroom.bookshelf.domain.NostrEvent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -125,11 +128,15 @@ class ReviewOutboxDispatcher(
     private val localRelayUrl: () -> String?,
     private val isOnline: () -> Boolean,
     private val now: () -> Long = System::currentTimeMillis,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     private val deliveryMutex = Mutex()
+    private val publications = PublicationQueue(scope, deliveryMutex)
 
-    /** Serialized with retries so a late relay failure cannot undo user completion. */
-    suspend fun clearPending() = deliveryMutex.withLock { outbox.markPendingDelivered() }
+    suspend fun clearPending() = deliveryMutex.withLock {
+        outbox.markPendingDelivered()
+        publications.clear()
+    }
 
     /** Saves a signed event before any relay work so the cache can show it immediately. */
     suspend fun enqueue(event: NostrEvent, publicationAuthorPubkey: String): ReviewOutboxEntry =
@@ -153,50 +160,66 @@ class ReviewOutboxDispatcher(
     suspend fun syncPending(force: Boolean = false): Int = deliveryMutex.withLock {
         val due = outbox.pending().filter { force || it.nextRetryAtMillis <= now() }
         due.forEach { original ->
-            var entry = deliverCitrine(original, localRelayUrl())
-            if (isOnline()) entry = deliverRemote(entry)
+            val entry = deliverCitrine(original, localRelayUrl())
+            if (isOnline()) deliverRemote(entry)
         }
         due.size
     }
 
     private suspend fun deliverCitrine(entry: ReviewOutboxEntry, relayUrl: String?): ReviewOutboxEntry {
         if (relayUrl == null || entry.citrine == ReviewDeliveryState.ACCEPTED) return entry
+        if (publications.isPending(entry.event.id, relayUrl)) return entry
+        val sending = outbox.update(entry.event.id) { it.copy(citrine = ReviewDeliveryState.PENDING) } ?: return entry
         return try {
-            val report = relaySync.publishToRelay(entry.event, relayUrl)
-            persistCitrine(entry, report)
+            val report = publications.submit(entry.event.id, relayUrl,
+                send = { relaySync.publishToRelay(entry.event, relayUrl) },
+                onReply = { if (localRelayUrl() == relayUrl) persistCitrine(entry, it) },
+            ) ?: return sending
+            persistCitrine(sending, report)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failure: Exception) {
             persistFailure(entry, citrineFailure = failure.message ?: "Could not reach Citrine.")
         }
     }
 
     private suspend fun deliverRemote(entry: ReviewOutboxEntry): ReviewOutboxEntry {
-        val routes = try { relaySync.ratingRelayUrls(entry.event, entry.publicationAuthorPubkey) } catch (failure: Exception) {
+        val routes = try {
+            relaySync.ratingRelayUrls(entry.event, entry.publicationAuthorPubkey)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
             return persistFailure(entry, remoteFailure = failure.message ?: "Could not resolve review relay routes.")
         }
-        val current = outbox.update(entry.event.id) { previous ->
+        var current = outbox.update(entry.event.id) { previous ->
             previous.copy(remoteRoutesResolved = true, remote = (previous.remote + routes.associateWith { previous.remote[it] ?: ReviewDeliveryState.PENDING }))
         } ?: return entry
-        val pendingRoutes = routes.filter { current.remote[it] != ReviewDeliveryState.ACCEPTED }
-        if (pendingRoutes.isEmpty()) return current
-        return try {
-            persistRemote(current, relaySync.publishRatingToRelays(current.event, pendingRoutes))
-        } catch (failure: Exception) {
-            persistFailure(current, remoteFailure = failure.message ?: "Could not publish review to remote relays.")
+        for (relay in routes.distinct()) {
+            if (!isOnline()) break
+            if (current.remote[relay] == ReviewDeliveryState.ACCEPTED || publications.isPending(entry.event.id, relay)) continue
+            val report = publications.submit(entry.event.id, relay,
+                send = { relaySync.publishRatingToRelays(entry.event, listOf(relay)) },
+                onReply = { persistRemote(entry, it) },
+            ) ?: continue
+            current = persistRemote(current, report)
         }
+        return current
     }
 
     private suspend fun persistCitrine(entry: ReviewOutboxEntry, report: PublishReport): ReviewOutboxEntry =
         outbox.update(entry.event.id) { previous ->
-            val accepted = report.outcomes.any { it.type == RelayPublishOutcomeType.ACCEPTED }
-            val failure = report.outcomes.firstOrNull { it.type != RelayPublishOutcomeType.ACCEPTED }?.reason
+            val accepted = report.outcomes.any { it.isDurablyAccepted() }
+            val failure = report.outcomes.firstOrNull { !it.isDurablyAccepted() }?.reason
             previous.withAttempt(citrine = if (accepted) ReviewDeliveryState.ACCEPTED else ReviewDeliveryState.FAILED, failure = failure)
         } ?: entry
 
     private suspend fun persistRemote(entry: ReviewOutboxEntry, report: PublishReport): ReviewOutboxEntry =
         outbox.update(entry.event.id) { previous ->
             val nextRemote = previous.remote.toMutableMap()
-            report.outcomes.forEach { outcome -> nextRemote[outcome.relayUrl] = if (outcome.type == RelayPublishOutcomeType.ACCEPTED) ReviewDeliveryState.ACCEPTED else ReviewDeliveryState.FAILED }
-            val failure = report.outcomes.firstOrNull { it.type != RelayPublishOutcomeType.ACCEPTED }?.reason
+            report.outcomes.forEach { outcome ->
+                nextRemote[outcome.relayUrl] = if (outcome.isDurablyAccepted()) ReviewDeliveryState.ACCEPTED else ReviewDeliveryState.FAILED
+            }
+            val failure = report.outcomes.firstOrNull { !it.isDurablyAccepted() }?.reason
             previous.withAttempt(remote = nextRemote, failure = failure)
         } ?: entry
 
@@ -204,14 +227,20 @@ class ReviewOutboxDispatcher(
         outbox.update(entry.event.id) { previous ->
             previous.withAttempt(
                 citrine = if (citrineFailure != null && previous.citrine != ReviewDeliveryState.ACCEPTED) ReviewDeliveryState.FAILED else previous.citrine,
-                remote = if (remoteFailure != null) previous.remote.mapValues { (_, state) -> if (state == ReviewDeliveryState.PENDING) ReviewDeliveryState.FAILED else state } else previous.remote,
+                remote = if (remoteFailure == null) previous.remote else previous.remote.mapValues { (route, state) ->
+                    if (state == ReviewDeliveryState.PENDING && !publications.isPending(entry.event.id, route)) {
+                        ReviewDeliveryState.FAILED
+                    } else state
+                },
                 failure = citrineFailure ?: remoteFailure,
             )
         } ?: entry
 
     private fun ReviewOutboxEntry.withAttempt(citrine: ReviewDeliveryState = this.citrine, remote: Map<String, ReviewDeliveryState> = this.remote, failure: String?): ReviewOutboxEntry {
         val nextAttempts = attempts + 1
-        return copy(citrine = citrine, remote = remote, attempts = nextAttempts, nextRetryAtMillis = now() + retryDelay(nextAttempts), lastFailure = failure)
+        val stillFailed = citrine == ReviewDeliveryState.FAILED || ReviewDeliveryState.FAILED in remote.values
+        return copy(citrine = citrine, remote = remote, attempts = nextAttempts,
+            nextRetryAtMillis = now() + retryDelay(nextAttempts), lastFailure = failure ?: lastFailure.takeIf { stillFailed })
     }
 
     private fun retryDelay(attempt: Int): Long = (1_000L shl (attempt - 1).coerceAtMost(10)).coerceAtMost(MAX_RETRY_DELAY_MILLIS)

@@ -9,12 +9,14 @@ import eu.decentnewsroom.bookshelf.data.nostr.PublishReport
 import eu.decentnewsroom.bookshelf.data.nostr.RelayPublishOutcomeType
 import eu.decentnewsroom.bookshelf.domain.BookKinds
 import eu.decentnewsroom.bookshelf.domain.NostrEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -46,7 +48,7 @@ class HighlightOutboxTest {
 
     @Test
     fun epubHighlightSurvivesRestartAndRetriesOnlyMissingDestinationsWithoutSendingAChapter() = runBlocking {
-        val highlight = epubHighlight("9780306406157")
+        val highlight = epubHighlight("9780306406157", language = "en")
         HighlightOutbox(file).enqueueEpub(highlight, "epub-42")
         val restored = HighlightOutbox(file)
         val queued = restored.pending().single()
@@ -85,7 +87,7 @@ class HighlightOutboxTest {
         dispatcher.syncPending(force = true)
 
         assertEquals(listOf<String?>(null), publishers)
-        assertEquals(listOf(highlight to listOf(local), highlight to remote, highlight to listOf(remote.last())), sent)
+        assertEquals(listOf(highlight to listOf(local), highlight to listOf(remote.first()), highlight to listOf(remote.last()), highlight to listOf(remote.last())), sent)
         val completed = HighlightOutbox(file).entries().single()
         assertTrue(completed.isComplete)
         assertTrue((completed.local.values + completed.remote.values).all {
@@ -118,6 +120,68 @@ class HighlightOutboxTest {
         assertEquals(listOf(chapter.pubkey, null), publishers)
         assertEquals(listOf(nostr, chapter, epub), sent)
         assertTrue(outbox.pending().isEmpty())
+    }
+
+    @Test
+    fun epubQueueRejectsInvalidIsbnAndMismatchedReferenceKind() = runBlocking {
+        val outbox = HighlightOutbox(file)
+        val epub = epubHighlight("9780306406157")
+        val badChecksum = epubHighlight("9780306406158")
+        val wrongKind = signed(epub.kind, epub.tags.map {
+            if (it.first() == "k") listOf("k", "web") else it
+        }, epub.content)
+        for (invalid in listOf(badChecksum, wrongKind)) {
+            assertTrue(runCatching { outbox.enqueueEpub(invalid, "epub-42") }.exceptionOrNull() is IllegalArgumentException)
+        }
+        assertTrue(outbox.entries().isEmpty())
+    }
+
+    @Test
+    fun epubQueueRejectsNewLegacyCitationsAndMixedReferences() = runBlocking {
+        val outbox = HighlightOutbox(file)
+        val epub = epubHighlight("9780306406157")
+        val legacy = legacyEpubHighlight()
+        val chapter = chapter()
+        val chapterTags = highlight(chapter).tags
+        val missingMime = signed(epub.kind, epub.tags.filterNot { it.last() == "MIME" }, epub.content)
+        val mixedChapter = signed(epub.kind, epub.tags + chapterTags, epub.content)
+        val legacyChapter = signed(epub.kind, legacy.tags + chapterTags, epub.content)
+        val mixedLegacy = signed(epub.kind, epub.tags + legacy.tags, epub.content)
+        for (invalid in listOf(legacy, missingMime, mixedChapter, mixedLegacy)) {
+            assertTrue(runCatching { outbox.enqueueEpub(invalid, "epub-42") }.exceptionOrNull() is IllegalArgumentException)
+        }
+        for (invalid in listOf(mixedChapter, legacyChapter)) {
+            assertTrue(runCatching { outbox.enqueue(invalid, chapter) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        assertTrue(outbox.entries().isEmpty())
+    }
+
+    @Test
+    fun retriesPreviouslyQueuedEpubCitationWithTheOriginalTagsAndSignature() = runBlocking {
+        val legacy = legacyEpubHighlight()
+        // Simulate the v1 file from before text citations. No new enqueue may use this format.
+        val eventJson = Json.encodeToString(NostrEvent.serializer(), legacy)
+        file.writeText("""
+            {"entries":[{
+                "event":$eventJson,"localHighlightId":"epub-old",
+                "queuedAtMillis":1,"nextRetryAtMillis":2,"attempts":1
+            }]}
+        """.trimIndent())
+
+        val sent = mutableListOf<NostrEvent>()
+        val dispatcher = dispatcher(HighlightOutbox(file), listOf("wss://relay.example")) { event, routes ->
+            sent += event
+            PublishReport(routes.size, routes.size, event.id, routes.map {
+                RelayPublishOutcome(it, RelayPublishOutcomeType.ACCEPTED)
+            })
+        }
+
+        assertEquals(1, dispatcher.syncPending(force = true))
+        assertEquals(listOf(legacy), sent)
+        val restored = HighlightOutbox(file).entries().single()
+        assertEquals(legacy, restored.event)
+        assertEquals("epub-old", restored.localHighlightId)
+        assertTrue(restored.isComplete)
     }
 
     @Test
@@ -234,6 +298,39 @@ class HighlightOutboxTest {
     }
 
     @Test
+    fun interruptedBatchRetainsAcknowledgedHighlightWithoutCreditingItsChapter() = runBlocking {
+        val chapter = chapter()
+        val event = highlight(chapter)
+        val routes = listOf("wss://first.example", "wss://second.example").map {
+            requireNotNull(RelayUrlNormalizer.normalizeOrNull(it)).url
+        }
+        val outbox = HighlightOutbox(file)
+        outbox.enqueue(event, chapter)
+        val interrupted = HighlightOutboxDispatcher(
+            outbox, unusedRelaySync(), { null }, { true },
+            resolveRemoteRoutes = { _, _ -> routes },
+            publishToRoutes = { signed, destinations ->
+                val relay = destinations.single()
+                if (relay == routes.last()) throw CancellationException("Delivery interrupted before the second reply")
+                PublishReport(1, 1, signed.id, listOf(RelayPublishOutcome(relay, RelayPublishOutcomeType.ACCEPTED)))
+            },
+        )
+        val failure = runCatching { interrupted.syncPending(force = true) }.exceptionOrNull()
+        assertTrue(failure is CancellationException)
+
+        val sent = mutableListOf<Pair<String, List<String>>>()
+        val resumed = dispatcher(HighlightOutbox(file), routes) { signed, destinations ->
+            sent += signed.id to destinations.toList()
+            PublishReport(destinations.size, destinations.size, signed.id, destinations.map {
+                RelayPublishOutcome(it, RelayPublishOutcomeType.ACCEPTED)
+            })
+        }
+        resumed.syncPending(force = true)
+        assertEquals(listOf(event.id to listOf(routes.last()), chapter.id to listOf(routes.first()), chapter.id to listOf(routes.last())), sent)
+        assertTrue(outbox.pending().isEmpty())
+    }
+
+    @Test
     fun resolvedRemoteRouteMovedToLocalDoesNotRemainPendingForever() = runBlocking {
         val outbox = HighlightOutbox(file)
         val chapter = chapter()
@@ -338,37 +435,61 @@ class HighlightOutboxTest {
     }
 
     @Test
-    fun clearPendingWaitsForActiveDeliveryAndRetiresItsFailure() = runBlocking {
+    fun silentRelayDoesNotHoldOtherEventsOrForcedRetriesAndLateRepliesAreSaved() = runBlocking {
         val outbox = HighlightOutbox(file)
         val chapter = chapter()
-        outbox.enqueue(highlight(chapter), chapter)
-        val started = CompletableDeferred<Unit>()
+        val first = highlight(chapter)
+        val later = epubHighlight()
+        outbox.enqueue(first, chapter)
+        val routes = listOf("wss://first.example", "wss://second.example").map {
+            requireNotNull(RelayUrlNormalizer.normalizeOrNull(it)).url
+        }
         val release = CompletableDeferred<Unit>()
-        var publications = 0
-        val dispatcher = dispatcher(outbox, listOf("wss://relay.example")) { event, routes ->
-            publications++
-            started.complete(Unit)
-            release.await()
-            PublishReport(0, routes.size, event.id, routes.map {
-                RelayPublishOutcome(it, RelayPublishOutcomeType.REJECTED, "blocked")
-            })
+        val sent = mutableListOf<Pair<String, String>>()
+        val dispatcher = dispatcher(outbox, routes) { event, destinations ->
+            val relay = destinations.single()
+            sent += event.id to relay
+            if (event.id == first.id && relay == routes.first()) release.await()
+            PublishReport(1, 1, event.id, listOf(RelayPublishOutcome(relay, RelayPublishOutcomeType.ACCEPTED)))
         }
-
         withTimeout(5_000) {
-            val delivery = async { dispatcher.syncPending(force = true) }
-            started.await()
-            val clearing = async(start = CoroutineStart.UNDISPATCHED) { dispatcher.clearPending() }
-            assertTrue(!clearing.isCompleted)
+            dispatcher.syncPending(force = true)
+            outbox.enqueueEpub(later, "later")
+            dispatcher.syncPending(force = true)
+            val pending = outbox.pending().single()
+            assertEquals(first.id, pending.event.id)
+            assertTrue(pending.remote.getValue(routes.last()).isComplete)
+            assertEquals(HighlightDeliveryState.ACCEPTED, pending.remote.getValue(routes.first()).chapter)
+            assertEquals(6, sent.size)
+            assertEquals(sent.size, sent.distinct().size)
             release.complete(Unit)
-            delivery.await()
-            clearing.await()
+            outbox.changes.first { outbox.pending().isEmpty() }
         }
-        val completed = HighlightOutbox(file).entries().single()
-        assertTrue(completed.isComplete)
-        assertEquals(null, completed.lastFailure)
-        val previousPublications = publications
         assertEquals(0, dispatcher.syncPending(force = true))
-        assertEquals(previousPublications, publications)
+    }
+
+    @Test
+    fun clearPendingRetiresSilentDeliveryWithoutWaitingForAReply() = runBlocking {
+        val outbox = HighlightOutbox(file)
+        val event = epubHighlight()
+        outbox.enqueueEpub(event, "cleared")
+        val release = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        val dispatcher = dispatcher(outbox, listOf("wss://relay.example")) { signed, routes ->
+            try {
+                release.await()
+                PublishReport(0, 1, signed.id, listOf(RelayPublishOutcome(routes.single(), RelayPublishOutcomeType.REJECTED)))
+            } finally { stopped.complete(Unit) }
+        }
+        withTimeout(5_000) {
+            dispatcher.syncPending(force = true)
+            dispatcher.clearPending()
+            stopped.await()
+        }
+        val completed = outbox.entries().single()
+        assertTrue(completed.completedByUserAtMillis != null)
+        assertEquals(null, completed.lastFailure)
+        assertEquals(0, dispatcher.syncPending(force = true))
     }
 
     private fun dispatcher(
@@ -380,11 +501,7 @@ class HighlightOutboxTest {
         publish: suspend (NostrEvent, Collection<String>) -> PublishReport,
     ): HighlightOutboxDispatcher = HighlightOutboxDispatcher(
         outbox = outbox,
-        // Both relay operations are injected below; unexpected interface calls fail the test.
-        relaySync = Proxy.newProxyInstance(
-            BookshelfRelaySync::class.java.classLoader,
-            arrayOf(BookshelfRelaySync::class.java),
-        ) { _, method, _ -> error("Unexpected relay call: ${method.name}") } as BookshelfRelaySync,
+        relaySync = unusedRelaySync(),
         localRelayUrl = { localRelay },
         isOnline = isOnline,
         resolveRemoteRoutes = { _, publisher ->
@@ -394,19 +511,39 @@ class HighlightOutboxTest {
         publishToRoutes = publish,
     )
 
-    private fun epubHighlight(isbn: String? = null): NostrEvent = signed(
+    private fun unusedRelaySync() = Proxy.newProxyInstance(
+        BookshelfRelaySync::class.java.classLoader, arrayOf(BookshelfRelaySync::class.java),
+    ) { _, method, _ -> error("Unexpected relay call: ${method.name}") } as BookshelfRelaySync
+
+    private fun epubHighlight(isbn: String? = null, language: String? = null): NostrEvent = signed(
         kind = BookKinds.HIGHLIGHT,
         tags = buildList {
-            add(listOf("m", "application/epub+zip"))
-            add(listOf("title", "Test book"))
-            add(listOf("chapter", "Chapter one"))
+            add(listOf("r", "Test book · Chapter one", "source"))
             if (isbn != null) {
-                add(listOf("I", "isbn:$isbn"))
-                add(listOf("K", "isbn"))
                 add(listOf("i", "isbn:$isbn"))
                 add(listOf("k", "isbn"))
             }
+            add(listOf("L", "MIME"))
+            add(listOf("l", "application/epub+zip", "MIME"))
+            if (language != null) {
+                add(listOf("L", "ISO-639-1"))
+                add(listOf("l", language, "ISO-639-1"))
+            }
         },
+        content = "A passage in an EPUB",
+    )
+
+    private fun legacyEpubHighlight(): NostrEvent = signed(
+        kind = BookKinds.HIGHLIGHT,
+        tags = listOf(
+            listOf("m", "application/epub+zip"),
+            listOf("title", "Test book"),
+            listOf("chapter", "Chapter one"),
+            listOf("I", "isbn:9780306406157"),
+            listOf("K", "isbn"),
+            listOf("i", "isbn:9780306406157"),
+            listOf("k", "isbn"),
+        ),
         content = "A passage in an EPUB",
     )
 

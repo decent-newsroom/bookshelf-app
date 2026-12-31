@@ -3,6 +3,7 @@ package eu.decentnewsroom.bookshelf.data.highlights
 import eu.decentnewsroom.bookshelf.data.nostr.NostrEventContext
 import eu.decentnewsroom.bookshelf.data.nostr.NostrEventVerifier
 import eu.decentnewsroom.bookshelf.domain.BookKinds
+import eu.decentnewsroom.bookshelf.domain.BookSummary
 import eu.decentnewsroom.bookshelf.domain.NostrEvent
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -137,13 +138,13 @@ object HighlightEventFactory {
     }
 
     /** Authenticity is verified separately by the signer boundary and the durable outbox. */
-    internal fun requireEpubHighlight(event: NostrEvent) {
+    internal fun requireEpubHighlight(event: NostrEvent, retry: Boolean = false) {
         require(event.kind == BookKinds.HIGHLIGHT && event.content.isNotBlank() && event.content.length <= 16_384)
-        validateEpubTags(event.tags)
+        validateEpubTags(event.tags, retry)
     }
 
     private fun validateTags(tags: List<List<String>>) {
-        if (tags.contains(listOf("m", EPUB_MEDIA_TYPE))) {
+        if (EPUB_MIME_LABEL in tags) {
             validateEpubTags(tags)
         } else {
             validateChapter(tags)
@@ -151,12 +152,23 @@ object HighlightEventFactory {
         }
     }
 
-    private fun validateEpubTags(tags: List<List<String>>) {
-        // Match every field, including the URLs derived from the comment, before signing or retrying.
+    private fun validateEpubTags(tags: List<List<String>>, retry: Boolean = false) {
+        // Only URLs extracted from the comment can be mentions, never additional sources.
         fun value(key: String) = tags.firstOrNull { it.firstOrNull() == key }?.getOrNull(1)
-        require(tags == epubTags(EpubCitation.fromTags(tags), value("context"), value("comment"))) {
-            "Invalid EPUB highlight citation or annotation."
+        val annotation = buildList<List<String>> { addAnnotation(value("context"), value("comment")) }
+        require(tags.takeLast(annotation.size) == annotation) { "Invalid EPUB highlight annotation." }
+        val sources = tags.dropLast(annotation.size)
+        if (retry && sources.firstOrNull() == listOf("m", EPUB_MEDIA_TYPE)) {
+            requireLegacyEpubSource(sources)
+            return
         }
+        val text = sources.firstOrNull()?.getOrNull(1).orEmpty()
+        val url = sources.getOrNull(1)?.takeIf { it.firstOrNull() == "r" }?.getOrNull(1)
+        val isbn = value("i")?.removePrefix("isbn:")
+        val language = sources.firstOrNull {
+            it.firstOrNull() == "l" && it.getOrNull(2) == BookSummary.LANGUAGE_LABEL_NAMESPACE
+        }?.getOrNull(1).orEmpty()
+        require(sources == EpubCitation.referenceTags(text, url, isbn, language)) { "Invalid EPUB highlight citation." }
     }
 
     private fun validateChapter(tags: List<List<String>>) {

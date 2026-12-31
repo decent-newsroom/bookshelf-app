@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. [ADR 0119](0119-relay-publication-acknowledgements.md) supersedes the publication confirmation helper and deadline.
 
 Supersedes the relay-transport portion of ADR 0012. ADR 0012 remains the
 source of the external-signing and event-validation requirements.

@@ -2,8 +2,8 @@ package eu.decentnewsroom.bookshelf.data.reading
 
 import eu.decentnewsroom.bookshelf.data.nostr.BackgroundSignerResult
 import eu.decentnewsroom.bookshelf.data.nostr.NostrSignerSession
+import eu.decentnewsroom.bookshelf.data.nostr.PublicationQueue
 import eu.decentnewsroom.bookshelf.data.nostr.PublishReport
-import eu.decentnewsroom.bookshelf.data.nostr.RelayPublishOutcomeType
 import eu.decentnewsroom.bookshelf.data.nostr.NostrEventContext
 import eu.decentnewsroom.bookshelf.data.nostr.NostrEventVerifier
 import eu.decentnewsroom.bookshelf.domain.BookDetail
@@ -56,6 +56,7 @@ class ReadingStateRepository(
 ) {
     private val mutex = Mutex()
     private val syncMutex = Mutex()
+    private val publications = PublicationQueue(scope, syncMutex)
     private var startupFailure: String? = null
     private var lastNotice: String? = null
     private var disk = try { store.read() } catch (failure: Exception) {
@@ -618,23 +619,26 @@ class ReadingStateRepository(
     }
 
     private suspend fun publishSaved(owner: String, entry: ReadingDelivery, relay: String, active: NostrSignerSession, token: Long): ReadingDelivery {
-        val report = try { transport.publish(entry.event, relay) }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) {
-            ensureCurrent(active, token)
-            val failed = entry.copy(attempts = entry.attempts + 1, nextRetryAtMillis = now() + 30_000, failure = failure.message ?: "Relay delivery failed.")
-            saveDelivery(owner, failed)
-            return failed
-        }
+        val report = publications.submit(entry.event.id, relay,
+            send = { transport.publish(entry.event, relay) },
+            onReply = { reply ->
+                val saved = recordReply(owner, entry.event.id, relay, reply)
+                if (saved != null && relay in saved.acceptedRelays && saved.event.kind == BookKinds.FINISHED_LABEL &&
+                    session == active && generation == token) {
+                    publishReadySnapshots(owner, relay, saved.event.id, active, token)
+                }
+            },
+        ) ?: return entry
         ensureCurrent(active, token)
-        val accepted = report.outcomes.any { outcome ->
-            // ReadingTransport.publish has exactly one destination; its reported URL may be
-            // normalized (for example a trailing slash) without changing that destination.
-            (outcome.type == RelayPublishOutcomeType.ACCEPTED ||
-                (outcome.type == RelayPublishOutcomeType.REJECTED && outcome.reason?.trim()?.lowercase()?.let {
-                    it.startsWith("duplicate") || it.startsWith("already have") || it.startsWith("already exists")
-                } == true))
-        }
+        return recordReply(owner, entry.event.id, relay, report) ?: entry
+    }
+
+    /** Merge into the latest durable revision so an out-of-order reply cannot undo another relay's progress. */
+    private suspend fun recordReply(owner: String, id: String, relay: String, report: PublishReport): ReadingDelivery? = mutex.withLock {
+        val current = account(owner)
+        val entry = current.outbox.firstOrNull { it.event.id == id && !it.superseded } ?: return@withLock null
+        if (relay !in entry.targets || relay in entry.acceptedRelays) return@withLock entry
+        val accepted = report.outcomes.any { it.isDurablyAccepted() }
         val attempts = entry.attempts + 1
         val delivered = entry.copy(
             acceptedRelays = if (accepted) entry.acceptedRelays + relay else entry.acceptedRelays,
@@ -642,11 +646,33 @@ class ReadingStateRepository(
             nextRetryAtMillis = now() + (1_000L shl (attempts - 1).coerceAtMost(10)).coerceAtMost(900_000),
             failure = if (accepted) null else report.failureMessage(),
         )
-        saveDelivery(owner, delivered)
-        return delivered
+        persistDelivery(owner, delivered)
+        delivered
+    }
+
+    /** Only the relay that confirmed the last prerequisite may receive the dependent removal. */
+    private suspend fun publishReadySnapshots(owner: String, relay: String, labelId: String, active: NostrSignerSession, token: Long) {
+        val ready = mutex.withLock {
+            val current = account(owner)
+            if (session != active || generation != token || !enabled(current, BookKinds.READING_LIST)) return
+            current.outbox.filter { snapshot ->
+                !snapshot.complete && labelId in snapshot.dependencies && relay in snapshot.targets &&
+                    relay !in snapshot.acceptedRelays && snapshot.dependencies.all { id ->
+                        current.outbox.any { it.event.id == id && !it.superseded && relay in it.acceptedRelays }
+                    }
+            }
+        }
+        for (snapshot in ready) {
+            if (session != active || generation != token || (relay != localRelay() && !online())) return
+            publishSaved(owner, snapshot, relay, active, token)
+        }
     }
 
     private suspend fun saveDelivery(owner: String, delivery: ReadingDelivery) = mutex.withLock {
+        persistDelivery(owner, delivery)
+    }
+
+    private fun persistDelivery(owner: String, delivery: ReadingDelivery) {
         val current = account(owner)
         persist(owner, current.copy(
             outbox = current.outbox.map { if (it.event.id == delivery.event.id) delivery else it },

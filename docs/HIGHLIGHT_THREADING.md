@@ -39,22 +39,21 @@ both `P` and `p` remain meaningful and should be included.
 
 ## Imported EPUBs
 
-A published EPUB passage uses the same [NIP-84](https://github.com/nostr-protocol/nips/blob/master/84.md) kind 9802. A recognized external source supplies both levels of the [NIP-22](https://github.com/nostr-protocol/nips/blob/master/22.md) thread. An ISBN follows [NIP-73](https://github.com/nostr-protocol/nips/blob/master/73.md).
+A published EPUB passage keeps the selected text in the kind 9802 event content. The first `r` source contains the same plain text citation the reader sees before signing. Bookshelf uses [NIP-32 labels](https://github.com/nostr-protocol/nips/blob/master/32.md) for the file type and language.
 
 ```json
 [
-  ["m", "application/epub+zip"],
-  ["title", "Garden notes"],
-  ["author", "Jo Green"],
-  ["chapter", "Winter"],
-  ["I", "isbn:9780306406157"],
-  ["K", "isbn"],
-  ["i", "isbn:9780306406157"],
-  ["k", "isbn"]
+  ["r", "Garden notes · Jo Green · Winter · Beech Press", "source"],
+  ["i", "isbn:080442957X"],
+  ["k", "isbn"],
+  ["L", "MIME"],
+  ["l", "application/epub+zip", "MIME"],
+  ["L", "ISO-639-1"],
+  ["l", "en", "ISO-639-1"]
 ]
 ```
 
-Bookshelf adds the available author, publisher and language as bibliographic details. The chapter label comes from Contents or a section fallback. Clients may ignore these extra fields. A recognized Project Gutenberg identifier supplies a canonical `r` source URL and, in the absence of an ISBN, a `web` thread. A book without either identifier has only the bibliographic citation. No local identifier, synthetic event or publisher key is used. See [ADR 0117](decisions/0117-epub-highlight-publication.md).
+The text citation includes the title, author, section and publisher as available. A valid ISBN goes in the lowercase [NIP-73](https://github.com/nostr-protocol/nips/blob/master/73.md) `i` and `k` pair without hyphens. Omit both tags when no valid ISBN is available. A recognized Project Gutenberg URL gets its own `r` source immediately after the text reference. URLs from the comment retain the `mention` marker. Omit both language tags if the language cannot be mapped to an ISO 639-1 code. See [ADR 0118](decisions/0118-epub-highlight-references.md).
 
 ## Replies to highlights
 

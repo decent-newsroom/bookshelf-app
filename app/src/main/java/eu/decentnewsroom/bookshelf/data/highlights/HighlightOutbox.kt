@@ -5,11 +5,13 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import eu.decentnewsroom.bookshelf.data.nostr.BookshelfRelaySync
 import eu.decentnewsroom.bookshelf.data.nostr.NostrEventContext
 import eu.decentnewsroom.bookshelf.data.nostr.NostrEventVerifier
+import eu.decentnewsroom.bookshelf.data.nostr.PublicationQueue
 import eu.decentnewsroom.bookshelf.data.nostr.PublishReport
-import eu.decentnewsroom.bookshelf.data.nostr.RelayPublishOutcomeType
 import eu.decentnewsroom.bookshelf.domain.BookKinds
 import eu.decentnewsroom.bookshelf.domain.NostrEvent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -120,16 +122,19 @@ class HighlightOutbox internal constructor(
             }
         }
 
-    internal fun validate(entry: HighlightOutboxEntry) = validate(entry.event, entry.chapterEvent, entry.localHighlightId)
+    internal fun validate(entry: HighlightOutboxEntry) =
+        validate(entry.event, entry.chapterEvent, entry.localHighlightId, retry = true)
 
-    private fun validate(highlight: NostrEvent, chapter: NostrEvent?, localHighlightId: String) {
+    private fun validate(highlight: NostrEvent, chapter: NostrEvent?, localHighlightId: String, retry: Boolean = false) {
         NostrEventVerifier.requireVerified(highlight, context = NostrEventContext(expectedKind = BookKinds.HIGHLIGHT))
         if (chapter == null) {
             require(localHighlightId.isNotBlank()) { "An EPUB highlight must be linked to a local highlight." }
-            HighlightEventFactory.requireEpubHighlight(highlight)
+            HighlightEventFactory.requireEpubHighlight(highlight, retry)
             return
         }
-        require(listOf("m", EPUB_MEDIA_TYPE) !in highlight.tags) { "An EPUB highlight cannot include a signed chapter." }
+        require(EPUB_MIME_LABEL !in highlight.tags && listOf("m", EPUB_MEDIA_TYPE) !in highlight.tags) {
+            "An EPUB highlight cannot include a signed chapter."
+        }
         NostrEventVerifier.requireVerified(chapter, context = NostrEventContext(expectedKind = BookKinds.PUBLICATION_CONTENT))
         val chapterIdentifier = chapter.tags.firstOrNull { it.getOrNull(0) == "d" }?.getOrNull(1)
             ?.takeIf(String::isNotBlank)
@@ -217,7 +222,7 @@ data class HighlightOutboxEntry(
 }
 
 /**
- * Delivers each highlight before any cited chapter. Local delivery works while offline; remote
+ * Submits each highlight before any cited chapter. Local delivery works while offline. Remote
  * route discovery and publication are strictly gated by validated internet connectivity.
  */
 class HighlightOutboxDispatcher(
@@ -232,11 +237,15 @@ class HighlightOutboxDispatcher(
     private val publishToRoutes: suspend (NostrEvent, Collection<String>) -> PublishReport = { event, routes ->
         relaySync.publishHighlightEventToRelays(event, routes)
     },
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     private val dispatchMutex = Mutex()
+    private val publications = PublicationQueue(scope, dispatchMutex)
 
-    /** Wait for in-flight delivery before retiring pending work. Does not contact relays. */
-    suspend fun clearPending() = dispatchMutex.withLock { outbox.markPendingDelivered() }
+    suspend fun clearPending() = dispatchMutex.withLock {
+        outbox.markPendingDelivered()
+        publications.clear()
+    }
 
     suspend fun enqueueAndTryDeliver(
         highlight: NostrEvent,
@@ -304,64 +313,47 @@ class HighlightOutboxDispatcher(
     }
 
     private suspend fun deliverToRoutes(entry: HighlightOutboxEntry, routes: Collection<String>, local: Boolean): HighlightOutboxEntry {
-        val state = if (local) entry.local else entry.remote
-        val highlightRoutes = routes.filter { state[it]?.highlight != HighlightDeliveryState.ACCEPTED }
         var current = entry
-        if (highlightRoutes.isNotEmpty()) {
-            current = try {
-                persistReport(current, local, publishToRoutes(current.event, highlightRoutes), highlight = true)
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                persistFailure(current, localFailure = local.thenFailure(failure), remoteFailure = (!local).thenFailure(failure), highlight = true)
+        for (event in listOfNotNull(entry.event, entry.chapterEvent)) {
+            val highlight = event.id == entry.event.id
+            for (relay in routes) {
+                if (!local && !isOnline()) return current
+                val pair = (if (local) current.local else current.remote)[relay] ?: continue
+                if ((if (highlight) pair.highlight else pair.chapter) == HighlightDeliveryState.ACCEPTED) continue
+                val report = publications.submit(event.id, relay, ownerId = entry.event.id,
+                    send = { publishToRoutes(event, listOf(relay)) },
+                    onReply = { persistReply(entry, relay, it, highlight) },
+                ) ?: continue
+                current = persistReply(current, relay, report, highlight)
             }
         }
-        val chapter = current.chapterEvent ?: return current
-        val updatedState = if (local) current.local else current.remote
-        val chapterRoutes = routes.filter { updatedState[it]?.chapter != HighlightDeliveryState.ACCEPTED }
-        if (chapterRoutes.isEmpty()) return current
-        return try {
-            persistReport(current, local, publishToRoutes(chapter, chapterRoutes), highlight = false)
-        } catch (failure: CancellationException) {
-            throw failure
-        } catch (failure: Exception) {
-            persistFailure(current, localFailure = local.thenFailure(failure), remoteFailure = (!local).thenFailure(failure), highlight = false)
-        }
+        return current
     }
 
-    private suspend fun persistReport(entry: HighlightOutboxEntry, local: Boolean, report: PublishReport, highlight: Boolean): HighlightOutboxEntry =
+    private suspend fun persistReply(
+        entry: HighlightOutboxEntry,
+        relay: String,
+        report: PublishReport,
+        highlight: Boolean,
+    ): HighlightOutboxEntry =
         outbox.update(entry.event.id) { previous ->
-            val deliveries = (if (local) previous.local else previous.remote).toMutableMap()
-            report.outcomes.forEach { outcome ->
-                val prior = deliveries[outcome.relayUrl] ?: HighlightPairDelivery()
-                val nextState = if (outcome.isDurablyAccepted()) HighlightDeliveryState.ACCEPTED else HighlightDeliveryState.FAILED
-                val failure = if (nextState == HighlightDeliveryState.ACCEPTED) null else
-                    outcome.reason ?: outcome.type.name.lowercase().replace('_', ' ')
-                deliveries[outcome.relayUrl] = if (highlight) {
-                    prior.copy(highlight = nextState, highlightFailure = failure)
-                } else {
-                    prior.copy(chapter = nextState, chapterFailure = failure)
-                }
-            }
-            val failure = report.outcomes.firstOrNull { !it.isDurablyAccepted() }?.reason
-            previous.withAttempt(local = local, deliveries = deliveries, failure = failure)
+            // The same URL can move between local and remote while its reply is pending.
+            val local = relay in previous.local
+            val deliveries = if (local) previous.local else previous.remote
+            val pair = deliveries[relay] ?: return@update previous
+            val outcome = report.outcomes.singleOrNull()
+            val accepted = outcome?.isDurablyAccepted() == true
+            val state = if (accepted) HighlightDeliveryState.ACCEPTED else HighlightDeliveryState.FAILED
+            val failure = if (accepted) null else outcome?.reason
+                ?: outcome?.type?.name?.lowercase()?.replace('_', ' ') ?: "Missing publication result."
+            val updated = if (highlight) pair.copy(highlight = state, highlightFailure = failure)
+                else pair.copy(chapter = state, chapterFailure = failure)
+            previous.withAttempt(local, deliveries + (relay to updated), failure)
         } ?: entry
 
-    private suspend fun persistFailure(entry: HighlightOutboxEntry, localFailure: String? = null, remoteFailure: String? = null, highlight: Boolean? = null): HighlightOutboxEntry =
+    private suspend fun persistFailure(entry: HighlightOutboxEntry, remoteFailure: String): HighlightOutboxEntry =
         outbox.update(entry.event.id) { previous ->
-            val isLocal = localFailure != null
-            val failure = localFailure ?: remoteFailure
-            val original = if (isLocal) previous.local else previous.remote
-            val deliveries = original.mapValues { (_, pair) ->
-                val chapterFailed = previous.chapterEvent != null && highlight != true && pair.chapter != HighlightDeliveryState.ACCEPTED
-                pair.copy(
-                    highlight = if (highlight != false && pair.highlight != HighlightDeliveryState.ACCEPTED) HighlightDeliveryState.FAILED else pair.highlight,
-                    chapter = if (chapterFailed) HighlightDeliveryState.FAILED else pair.chapter,
-                    highlightFailure = if (highlight != false && pair.highlight != HighlightDeliveryState.ACCEPTED) failure else pair.highlightFailure,
-                    chapterFailure = if (chapterFailed) failure else pair.chapterFailure,
-                )
-            }
-            previous.withAttempt(local = isLocal, deliveries = deliveries, failure = localFailure ?: remoteFailure)
+            previous.withAttempt(local = false, deliveries = previous.remote, failure = remoteFailure)
         } ?: entry
 
     private fun HighlightOutboxEntry.withAttempt(local: Boolean, deliveries: Map<String, HighlightPairDelivery>, failure: String?): HighlightOutboxEntry {
@@ -378,18 +370,9 @@ class HighlightOutboxDispatcher(
         return updated.copy(lastFailure = if (updated.isComplete) null else outstandingFailure ?: failure ?: lastFailure)
     }
 
-    private fun Boolean.thenFailure(failure: Exception): String? = takeIf { it }?.let { failure.message ?: "Could not publish highlight event." }
-
     private fun normalizedRelay(rawUrl: String?): String? = rawUrl?.let(RelayUrlNormalizer::normalizeOrNull)?.url
 
     private fun retryDelay(attempt: Int): Long = (1_000L shl (attempt - 1).coerceAtMost(10)).coerceAtMost(MAX_RETRY_DELAY_MILLIS)
 
     private companion object { const val MAX_RETRY_DELAY_MILLIS = 15 * 60 * 1_000L }
 }
-
-/** A duplicate reply confirms the relay already durably stores the immutable event. */
-internal fun eu.decentnewsroom.bookshelf.data.nostr.RelayPublishOutcome.isDurablyAccepted(): Boolean =
-    type == RelayPublishOutcomeType.ACCEPTED ||
-        (type == RelayPublishOutcomeType.REJECTED && reason?.trim()?.lowercase()?.let {
-            it.startsWith("duplicate") || it.startsWith("already have") || it.startsWith("already exists")
-        } == true)

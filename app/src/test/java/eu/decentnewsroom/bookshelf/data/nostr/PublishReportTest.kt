@@ -12,13 +12,13 @@ class PublishReportTest {
             eventId = "event",
             outcomes = listOf(
                 RelayPublishOutcome("wss://accepted.example", RelayPublishOutcomeType.ACCEPTED),
-                RelayPublishOutcome("wss://timeout.example", RelayPublishOutcomeType.TIMEOUT, "no response within timeout"),
+                RelayPublishOutcome("wss://offline.example", RelayPublishOutcomeType.TRANSPORT_FAILURE, "disconnected before OK"),
                 RelayPublishOutcome("wss://rejected.example", RelayPublishOutcomeType.REJECTED, "rate-limited: slow down"),
             ),
         )
 
         assertEquals(
-            "wss://timeout.example: no response within timeout; wss://rejected.example: rate-limited: slow down",
+            "wss://offline.example: disconnected before OK; wss://rejected.example: rate-limited: slow down",
             report.failureMessage(),
         )
     }
