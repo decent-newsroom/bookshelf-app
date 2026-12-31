@@ -7,13 +7,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
+## [v0.3.1]
 
 - Use the same Highlights list and publishing form for EPUBs and Nostr books. Preview the passage and its EPUB citation, including a valid ISBN when available, before signing. Existing highlights stay private until you publish them. Retry pending deliveries from Settings.
 - Open the Highlights and Reviews guides from Reading progress & privacy, see what becomes public, and retry pending deliveries. Settings now shows which relays are still waiting for a review.
-
-### Changed
-
 - All three reading privacy switches now turn public sharing on. Existing choices stay the same. Bookshelf asks before publishing existing labels.
 - Temporarily hide text-to-speech controls, voice downloads and previews. Recorded audiobooks and their playback settings remain available.
 - Split navigation, discovery, library, reader and account work into separate feature owners. Canceled book opens and late signer responses are checked against the current request.
@@ -21,9 +18,6 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Keep confirmed EPUB imports and removals running when the activity rotates.
 - Calculate progress for the displayed edition and reuse the open book’s reading information while scrolling.
 - Avoid duplicate storage scans when opening Settings.
-
-### Fixed
-
 - Clear the offline Search notice when connectivity returns. Search waits for an explicit retry.
 - Keep an interrupted account switch from exposing the previous account’s reading data or personal labels.
 
