@@ -95,7 +95,7 @@ internal fun LazyListScope.pendingPublications(
     if (clearPending != null) {
         item { Text(stringResource(R.string.privacy_clear_explanation), style = MaterialTheme.typography.bodySmall) }
     }
-    if (state.pendingHighlightCount > 0) {
+    if (state.hasPendingChapterDelivery) {
         item { Text(stringResource(R.string.privacy_pending_chapter), style = MaterialTheme.typography.bodySmall) }
     }
     items(state.pendingHighlightDetails) { Text(it, style = MaterialTheme.typography.bodySmall) }

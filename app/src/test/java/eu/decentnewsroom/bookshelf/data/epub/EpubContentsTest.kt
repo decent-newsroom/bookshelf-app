@@ -28,6 +28,63 @@ class EpubContentsTest {
     private val order = "<itemref idref='first'/><itemref idref='second'/>"
 
     @Test
+    fun epub2ReopensWithIsbnEvenWhenTheStoredIdentifierIsAUuid() {
+        val file = book(
+            packageAttributes = "version='2.0' unique-identifier='bookid' xmlns:opf='http://www.idpf.org/2007/opf'",
+            metadata = """
+                <dc:identifier id="bookid" opf:scheme="UUID">urn:uuid:349b407b-4324-427e-a758-ddbe3af9af10</dc:identifier>
+                <dc:identifier opf:scheme="ISBN">0-8044-2957-x</dc:identifier>
+                <dc:source>urn:isbn:9780306406157</dc:source>
+            """,
+        )
+        val inspection = inspectEpub(file, hash(file), validateExpansion = true) {}
+        assertEquals("urn:uuid:349b407b-4324-427e-a758-ddbe3af9af10", inspection.book.identifier)
+        assertEquals("080442957X", inspection.index.isbn)
+        assertEquals(inspection.index.isbn, reopen(file).isbn)
+    }
+
+    @Test
+    fun epub3PrefersTheEditionIdentifierAndHonoursIdentifierRefinements() {
+        val file = book(
+            packageAttributes = "version='3.0' unique-identifier='edition'",
+            metadata = """
+                <dc:identifier>urn:isbn:9780306406157</dc:identifier>
+                <dc:identifier id="edition">979-10-90636-07-1</dc:identifier>
+                <meta refines="#edition" property="identifier-type" scheme="onix:codelist5">15</meta>
+            """,
+        )
+        assertEquals("9791090636071", reopen(file).isbn)
+        assertEquals("9780140328721", reopen(book(metadata = """
+            <dc:identifier>9780306406157</dc:identifier>
+            <dc:identifier scheme="eISBN">9780140328721</dc:identifier>
+        """)).isbn)
+    }
+
+    @Test
+    fun isbnFallbacksUseBookMetadataThenExplicitlyLabelledSources() {
+        val source = "<dc:source>urn:isbn:9780306406157</dc:source>"
+        assertEquals("9780306406157", reopen(book(metadata = source)).isbn)
+        assertEquals("080442957X", reopen(book(metadata = source + """<meta name="ISBN" content="080442957X"/>""")).isbn)
+        assertEquals("9780140328721", reopen(book(metadata = """<meta property="schema:isbn">9780140328721</meta>""")).isbn)
+        assertEquals("0306406152", reopen(book(metadata = "<dc:identifier>0306406152</dc:identifier>")).isbn)
+    }
+
+    @Test
+    fun unrelatedMetadataIsNeverUsedForTheBookIsbn() {
+        val file = book(metadata = """
+            <dc:identifier scheme="UUID">9780306406157</dc:identifier>
+            <dc:identifier id="other">9780140328721</dc:identifier>
+            <meta refines="#other" property="identifier-type" scheme="onix:codelist5">06</meta>
+            <meta refines="#other" property="schema:isbn">9780140328721</meta>
+            <dc:identifier>urn:isbn:9780306406158</dc:identifier>
+            <dc:identifier>file:///local/9780306406157.epub</dc:identifier>
+            <dc:description>ISBN: 9780306406157</dc:description>
+            <dc:source>9780306406157</dc:source>
+        """)
+        assertNull(reopen(file).isbn)
+    }
+
+    @Test
     fun validatesAndReopensTheOriginalBytesWithDecodedNestedNavTargets() = runBlocking {
         val file = book(
             navFile to """
@@ -303,6 +360,7 @@ class EpubContentsTest {
         extraManifest: String = "",
         spine: String = order,
         metadata: String = "",
+        packageAttributes: String = "version='3.0'",
     ): File {
         val overrides = documents.toMap()
         val entries = linkedMapOf(
@@ -313,7 +371,7 @@ class EpubContentsTest {
                 </container>
             """,
             "OPS/book.opf" to """
-                <package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0">
+                <package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" $packageAttributes>
                   <metadata><dc:title>Garden notes</dc:title><dc:creator>Bookshelf Reader</dc:creator>$metadata</metadata>
                   <manifest>
                     $manifest

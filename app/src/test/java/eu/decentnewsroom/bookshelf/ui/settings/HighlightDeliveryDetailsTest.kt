@@ -30,6 +30,23 @@ class HighlightDeliveryDetailsTest {
     }
 
     @Test
+    fun epubDetailsOnlyDescribeTheSignedHighlight() {
+        val entry = HighlightOutboxEntry(
+            event = event, chapterEvent = null, queuedAtMillis = 0, nextRetryAtMillis = 0,
+            remoteRoutesResolved = true,
+            remote = mapOf("wss://relay.example/" to HighlightPairDelivery()),
+        )
+
+        val detail = pendingHighlightDetail(entry)
+
+        assertFalse(pendingHighlights(listOf(entry)).includesChapter)
+        assertTrue(pendingHighlights(listOf(entry, entry.copy(chapterEvent = event))).includesChapter)
+        assertTrue(detail.contains("EPUB highlight"))
+        assertTrue(detail.contains("wss://relay.example/ — highlight: awaiting acknowledgement"))
+        assertFalse(detail.contains("chapter"))
+    }
+
+    @Test
     fun legacyQueueStillShowsDiscoveryAndEntryLevelFailure() {
         val entry = HighlightOutboxEntry(
             event = event, chapterEvent = event, queuedAtMillis = 0, nextRetryAtMillis = 0,

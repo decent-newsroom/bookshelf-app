@@ -2,6 +2,8 @@ package eu.decentnewsroom.bookshelf.ui.highlights
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import eu.decentnewsroom.bookshelf.data.epub.EpubPrivateHighlight
+import eu.decentnewsroom.bookshelf.data.epub.EpubReadingStore
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightAnchors
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightEventFactory
 import eu.decentnewsroom.bookshelf.data.highlights.HighlightOutbox
@@ -27,6 +29,7 @@ import kotlinx.coroutines.launch
 
 internal data class HighlightUiState(
     val highlights: List<ReaderHighlight> = emptyList(),
+    val epubRevision: Long = 0,
     val highlightComposer: HighlightComposerState? = null,
     val pendingHighlightSignRequest: PendingHighlightSignRequest? = null,
     val highlightDelivery: Map<String, String> = emptyMap(),
@@ -35,6 +38,7 @@ internal data class HighlightUiState(
 
 internal class HighlightViewModel(
     private val highlightStore: HighlightStore,
+    private val epubStore: EpubReadingStore,
     private val highlightOutbox: HighlightOutbox,
     private val highlightDispatcher: HighlightOutboxDispatcher,
     private val signer: StateFlow<NostrSignerSession?>,
@@ -114,26 +118,58 @@ internal class HighlightViewModel(
     }
 
     fun showHighlightComposer(highlight: ReaderHighlight) {
-        if (_uiState.value.pendingHighlightSignRequest != null || highlight.chapterEvent == null) return
+        val state = _uiState.value
+        if (state.pendingHighlightSignRequest != null || state.highlightComposer?.isPublishing == true ||
+            highlight.publishedEventId != null || highlight.id in state.highlightDelivery ||
+            (highlight.chapterEvent == null && highlight.epubSource == null)
+        ) return
         _uiState.update { it.copy(highlightComposer = HighlightComposerState(
             highlight = highlight, comment = highlight.comment, requiresSignIn = it.signerSession == null,
         )) }
     }
 
+    /** Recheck the original local record, including its import generation, after every signer round trip. */
+    private suspend fun privateRecord(highlight: ReaderHighlight): ReaderHighlight {
+        require(highlightOutbox.entries().none { it.localHighlightId == highlight.id }) {
+            "This highlight is already published or queued. Use Retry for pending delivery."
+        }
+        val source = highlight.epubSource
+        val stored = if (source != null) {
+            val record = epubStore.highlights(source.bookId, source.generation).requireRecord(highlight)
+            highlight.copy(comment = record.comment, publishedEventId = record.publishedEventId)
+        } else {
+            highlightStore.all().firstOrNull { it.id == highlight.id }
+                ?: error("This highlight is no longer available.")
+        }
+        require(stored.publishedEventId == null) { "This highlight was already published." }
+        return stored
+    }
+
+    private suspend fun editEpub(
+        highlight: ReaderHighlight,
+        edit: (EpubPrivateHighlight) -> EpubPrivateHighlight?,
+    ) {
+        val source = requireNotNull(highlight.epubSource)
+        epubStore.updateHighlights(source.bookId, source.generation) { saved ->
+            val record = saved.requireRecord(highlight)
+            check(record.publishedEventId == null) { "This highlight was already published." }
+            saved.mapNotNull { if (it.id == record.id) edit(it) else it }
+        } ?: error("This EPUB is no longer in My Books.")
+        _uiState.update { it.copy(epubRevision = it.epubRevision + 1) }
+    }
+
     fun deletePrivateHighlight(highlight: ReaderHighlight) {
-        if (_uiState.value.pendingHighlightSignRequest?.highlightId == highlight.id) return
+        if (_uiState.value.highlightComposer?.highlight?.id == highlight.id) return
         viewModelScope.launch {
             try {
-                val stored = highlightStore.all().firstOrNull { it.id == highlight.id }
-                    ?: return@launch
-                require(stored.publishedEventId == null) { "Published highlights cannot be deleted locally." }
-                require(highlightOutbox.entries().none { it.localHighlightId == stored.id }) {
-                    "A queued highlight cannot be deleted while it is being delivered."
-                }
-                if (highlightStore.remove(stored.id)) {
+                val stored = privateRecord(highlight)
+                if (stored.epubSource != null) {
+                    editEpub(stored) { null }
+                } else {
+                    if (!highlightStore.remove(stored.id)) return@launch
                     refreshHighlights()
-                    onMessage("Private highlight deleted.")
                 }
+                onMessage("Private highlight deleted.")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -169,29 +205,28 @@ internal class HighlightViewModel(
                 require(composer.comment.toByteArray(Charsets.UTF_8).size <= NostrEventVerifier.MAX_TAG_ELEMENT_LENGTH) {
                     "The comment is too long. Use at most 4,096 UTF-8 bytes."
                 }
-                // Reconcile a signature persisted just before process death before offering another signature.
-                refreshHighlights()
-                val stored = highlightStore.all().firstOrNull { it.id == composer.highlight.id }
-                    ?: error("This highlight is no longer available.")
-                require(stored.publishedEventId == null && highlightOutbox.entries().none { it.localHighlightId == stored.id }) {
-                    "This highlight is already published or queued. Use Retry for pending delivery."
-                }
+                val stored = privateRecord(composer.highlight)
                 if (signer.value != session || _uiState.value.highlightComposer !== submitting) return@launch
-                val draft = HighlightEventFactory.create(
-                    pubkey = session.pubkey,
-                    bookCoordinate = stored.bookCoordinate,
-                    chapter = requireNotNull(stored.chapterEvent) { "The original signed chapter is unavailable." },
-                    quote = stored.quote,
-                    context = stored.context.takeIf { it.toByteArray(Charsets.UTF_8).size <= NostrEventVerifier.MAX_TAG_ELEMENT_LENGTH },
-                    comment = composer.comment,
-                )
-                // Save the comment privately before handing off to another application.
-                highlightStore.save(stored.copy(comment = composer.comment))
+                val context = stored.context.takeIf { it.toByteArray(Charsets.UTF_8).size <= NostrEventVerifier.MAX_TAG_ELEMENT_LENGTH }
+                val draft = if (stored.epubSource != null) {
+                    HighlightEventFactory.createEpub(session.pubkey, stored.epubSource, stored.quote, context, composer.comment)
+                } else {
+                    HighlightEventFactory.create(
+                        pubkey = session.pubkey,
+                        bookCoordinate = stored.bookCoordinate,
+                        chapter = requireNotNull(stored.chapterEvent) { "The original signed chapter is unavailable." },
+                        quote = stored.quote, context = context, comment = composer.comment,
+                    )
+                }
+                val unsigned = HighlightEventFactory.unsignedJson(draft)
+                // Keep comments private in the original store, including when signing is cancelled.
+                if (stored.epubSource != null) editEpub(stored) { it.copy(comment = composer.comment) }
+                else highlightStore.save(stored.copy(comment = composer.comment))
                 if (signer.value != session || _uiState.value.highlightComposer !== submitting) return@launch
                 _uiState.update { it.copy(
                     pendingHighlightSignRequest = PendingHighlightSignRequest(
                         id = UUID.randomUUID().toString(), session = session,
-                        unsignedEventJson = HighlightEventFactory.unsignedJson(draft),
+                        unsignedEventJson = unsigned,
                         draft = draft, highlightId = stored.id,
                     ),
                 ) }
@@ -208,18 +243,30 @@ internal class HighlightViewModel(
     fun completeHighlightSignature(requestId: String?, signedEventJson: String) {
         val request = _uiState.value.pendingHighlightSignRequest ?: return
         if (request.id != requestId || signer.value != request.session) return
-        val submitting = _uiState.value.highlightComposer
+        val submitting = _uiState.value.highlightComposer?.takeIf {
+            it.isPublishing && it.highlight.id == request.highlightId
+        } ?: return
         // Consume this result synchronously: duplicate Activity callbacks cannot enqueue another operation.
         _uiState.update { it.copy(pendingHighlightSignRequest = null) }
         viewModelScope.launch {
             try {
                 val event = HighlightEventFactory.decodeSigned(signedEventJson, request.draft)
-                val stored = highlightStore.all().firstOrNull { it.id == request.highlightId }
-                    ?: error("This highlight is no longer available.")
+                val stored = privateRecord(submitting.highlight)
                 if (signer.value != request.session || _uiState.value.highlightComposer !== submitting) return@launch
-                val chapter = requireNotNull(stored.chapterEvent) { "The original signed chapter is unavailable." }
-                highlightOutbox.enqueue(event, chapter, stored.id)
-                // The outbox is authoritative if marking the private record fails or the process exits.
+                if (stored.epubSource != null) {
+                    highlightOutbox.enqueueEpub(event, stored.id)
+                    // Once queued, delivery survives removing the import or failing to write the local marker.
+                    try {
+                        editEpub(stored) { it.copy(publishedEventId = event.id) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // The outbox link also protects this record after a crash between writes.
+                    }
+                } else {
+                    val chapter = requireNotNull(stored.chapterEvent) { "The original signed chapter is unavailable." }
+                    highlightOutbox.enqueue(event, chapter, stored.id)
+                }
                 refreshHighlights()
                 if (signer.value == request.session && _uiState.value.highlightComposer === submitting) {
                     _uiState.update { it.copy(highlightComposer = null) }
@@ -230,7 +277,7 @@ internal class HighlightViewModel(
                 throw cancelled
             } catch (failure: Exception) {
                 if (_uiState.value.highlightComposer === submitting) {
-                    _uiState.update { it.copy(highlightComposer = submitting?.copy(isPublishing = false, error = failure.message ?: "Could not save signed highlight.")) }
+                    _uiState.update { it.copy(highlightComposer = submitting.copy(isPublishing = false, error = failure.message ?: "Could not save signed highlight.")) }
                 }
             }
         }
@@ -259,21 +306,21 @@ internal class HighlightViewModel(
     private suspend fun refreshHighlights() {
         try {
             val entries = highlightOutbox.entries()
-            var saved = highlightStore.all()
+            // Delivery is keyed by local UUID, independent of the two private stores.
+            _uiState.update { state ->
+                state.copy(highlightDelivery = entries.associate { it.localHighlightId to it.deliveryLabel })
+            }
+            val saved = highlightStore.all()
             for (entry in entries) {
+                if (entry.chapterEvent == null) continue
                 val local = saved.firstOrNull { it.id == entry.localHighlightId } ?: continue
                 if (local.publishedEventId != entry.event.id) {
                     val comment = entry.event.tags.firstOrNull { it.firstOrNull() == "comment" }?.getOrNull(1).orEmpty()
                     highlightStore.markPublished(local.id, entry.event.id, comment)
                 }
             }
-            saved = highlightStore.all()
-            _uiState.update { it.copy(
-                highlights = saved,
-                highlightDelivery = entries.associate { entry ->
-                    entry.localHighlightId to entry.deliveryLabel
-                },
-            ) }
+            val refreshed = highlightStore.all()
+            _uiState.update { it.copy(highlights = refreshed) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -282,3 +329,9 @@ internal class HighlightViewModel(
     }
 
 }
+
+internal fun List<EpubPrivateHighlight>.requireRecord(highlight: ReaderHighlight): EpubPrivateHighlight =
+    singleOrNull {
+        it.id == highlight.id && it.quote == highlight.quote && it.context == highlight.context &&
+            it.anchor.occurrenceKey == highlight.chapterCoordinate && it.anchor.textOffset == highlight.startOffset
+    } ?: error("This EPUB highlight is no longer available.")

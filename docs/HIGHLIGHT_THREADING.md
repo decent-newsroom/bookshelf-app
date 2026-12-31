@@ -1,6 +1,6 @@
 # Highlight Threading
 
-Highlights use the NIP-22 root/parent convention to make the book index the
+Highlights from Nostr books use the NIP-22 root/parent convention to make the book index the
 stable discovery scope while retaining the chapter that contains the selected
 quote as the direct context.
 
@@ -36,6 +36,25 @@ The tag keys are case-sensitive.  In particular, `A` is not an alternate form
 of `a`: it groups highlights under their book index, while `a` retains their
 chapter-level location. The root and parent authors may be the same pubkey;
 both `P` and `p` remain meaningful and should be included.
+
+## Imported EPUBs
+
+A published EPUB passage uses the same [NIP-84](https://github.com/nostr-protocol/nips/blob/master/84.md) kind 9802. A recognized external source supplies both levels of the [NIP-22](https://github.com/nostr-protocol/nips/blob/master/22.md) thread. An ISBN follows [NIP-73](https://github.com/nostr-protocol/nips/blob/master/73.md).
+
+```json
+[
+  ["m", "application/epub+zip"],
+  ["title", "Garden notes"],
+  ["author", "Jo Green"],
+  ["chapter", "Winter"],
+  ["I", "isbn:9780306406157"],
+  ["K", "isbn"],
+  ["i", "isbn:9780306406157"],
+  ["k", "isbn"]
+]
+```
+
+Bookshelf adds the available author, publisher and language as bibliographic details. The chapter label comes from Contents or a section fallback. Clients may ignore these extra fields. A recognized Project Gutenberg identifier supplies a canonical `r` source URL and, in the absence of an ISBN, a `web` thread. A book without either identifier has only the bibliographic citation. No local identifier, synthetic event or publisher key is used. See [ADR 0117](decisions/0117-epub-highlight-publication.md).
 
 ## Replies to highlights
 

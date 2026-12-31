@@ -2,9 +2,12 @@ package eu.decentnewsroom.bookshelf.data.highlights
 
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.utils.Secp256k1InstanceKotlin
+import eu.decentnewsroom.bookshelf.data.epub.EpubBook
 import eu.decentnewsroom.bookshelf.domain.BookKinds
 import eu.decentnewsroom.bookshelf.domain.NostrEvent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -100,6 +103,82 @@ class HighlightEventFactoryTest {
 
         assertTrue(malformed is IllegalArgumentException)
         assertTrue(wrongKind is IllegalArgumentException)
+    }
+
+    private val imported = EpubBook(
+        id = "b".repeat(64), title = "Garden notes", author = "Jo Green",
+        language = "en", publisher = "Beech Press", identifier = "urn:uuid:private-identifier",
+        coverPath = "/data/private/book.cover", description = "Private description",
+    )
+
+    @Test
+    fun signedEpubCitesTheEditionWithoutExposingTheImportOrClaimingANostrChapter() {
+        val citation = EpubCitation.from(imported, "0-8044-2957-x").copy(chapter = "Winter")
+        val source = EpubHighlightSource(imported.id, 123, citation)
+        val draft = HighlightEventFactory.createEpub(
+            author, source, "Snow", "Snow covered the bulbs.", "See https://example.org/notes", createdAt,
+        )
+        val payload = HighlightEventFactory.unsignedJson(draft)
+        val event = sign(draft)
+        assertEquals(event, HighlightEventFactory.decodeSigned(json(event), draft))
+        HighlightEventFactory.requireEpubHighlight(event)
+        assertEquals(BookKinds.HIGHLIGHT, draft.kind)
+        assertEquals("Snow", draft.content)
+        assertTrue(source.citation.contains("ISBN 080442957X"))
+        for ((key, value) in listOf(
+            "i" to "isbn:080442957X", "I" to "isbn:080442957X", "k" to "isbn", "K" to "isbn",
+            "m" to "application/epub+zip", "title" to "Garden notes", "author" to "Jo Green",
+            "publisher" to "Beech Press", "chapter" to "Winter", "language" to "en",
+            "context" to "Snow covered the bulbs.", "comment" to "See https://example.org/notes",
+        )) assertTrue(listOf(key, value) in draft.tags)
+        assertTrue(listOf("r", "https://example.org/notes", "mention") in draft.tags)
+        assertFalse(draft.tags.any { it.first() in setOf("a", "A", "e", "p", "P") })
+        listOf(imported.id, imported.identifier, imported.description, requireNotNull(imported.coverPath)).forEach {
+            assertFalse(payload.contains(it))
+            assertFalse(source.citation.contains(it))
+        }
+        val altered = sign(draft.copy(tags = draft.tags + listOf(listOf("author", "Someone else"))))
+        assertThrows(IllegalArgumentException::class.java) { HighlightEventFactory.decodeSigned(json(altered), draft) }
+    }
+
+    @Test
+    fun epubWithoutAnIsbnUsesBibliographicFieldsAndOnlyRecognizedPublicLinks() {
+        val book = imported.copy(identifier = "file:///data/books/Garden.epub", publisher = "content://picker/item")
+        fun draftFor(book: EpubBook): HighlightEventDraft {
+            val source = EpubHighlightSource(book.id, 4, EpubCitation.from(book, null).copy(chapter = "Winter"))
+            return HighlightEventFactory.createEpub(author, source, "Snow", createdAt = createdAt)
+        }
+        val local = draftFor(book)
+        val payload = HighlightEventFactory.unsignedJson(local)
+        assertTrue(listOf("title", book.title) in local.tags)
+        assertFalse(local.tags.any { it.first() in setOf("i", "I", "r", "publisher") })
+        assertFalse(payload.contains(book.identifier))
+        val gutenberg = draftFor(book.copy(identifier = "http://www.gutenberg.org/ebooks/123?utm_source=private"))
+        val url = "https://www.gutenberg.org/ebooks/123"
+        assertTrue(listOf("r", url, "source") in gutenberg.tags)
+        assertTrue(listOf("i", url) in gutenberg.tags)
+        assertTrue(listOf("k", "web") in gutenberg.tags)
+        assertFalse(HighlightEventFactory.unsignedJson(gutenberg).contains("utm_source"))
+        for (path in listOf("Notes (/storage/emulated/0/Books/diary.epub)", "OPS/Text/part.xhtml", "text/part.html")) {
+            assertEquals("", EpubCitation.field(path))
+        }
+        val unexpected = local.copy(tags = local.tags + listOf(listOf("context", "Winter", "file:///private")))
+        assertThrows(IllegalArgumentException::class.java) { HighlightEventFactory.unsignedJson(unexpected) }
+        val mention = local.copy(tags = local.tags + listOf(listOf("r", "https://example.org", "mention")))
+        assertThrows(IllegalArgumentException::class.java) { HighlightEventFactory.unsignedJson(mention) }
+        val mixed = local.copy(tags = local.tags + listOf(listOf("e", chapter().id)))
+        assertThrows(IllegalArgumentException::class.java) { HighlightEventFactory.unsignedJson(mixed) }
+        val corrupt = local.copy(tags = local.tags + listOf(listOf("i", "isbn:9780306406158")))
+        assertThrows(IllegalArgumentException::class.java) { HighlightEventFactory.unsignedJson(corrupt) }
+    }
+
+    @Test
+    fun highlightContextDoesNotSplitSurrogatePairsAtEitherEnd() {
+        val emoji = "🌙"
+        val padding = "a".repeat(239)
+        val text = "$emoji${padding}x$padding$emoji"
+        val start = text.indexOf('x')
+        assertEquals("${padding}x$padding", HighlightAnchors.context(text, start, start + 1))
     }
 
     private fun chapter(): NostrEvent = signChapter(

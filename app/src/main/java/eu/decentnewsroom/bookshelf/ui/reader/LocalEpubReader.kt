@@ -19,6 +19,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import eu.decentnewsroom.bookshelf.data.epub.*
+import eu.decentnewsroom.bookshelf.data.highlights.ReaderHighlight
 import eu.decentnewsroom.bookshelf.data.reader.ParagraphAlignment
 import eu.decentnewsroom.bookshelf.data.reader.ReaderFont
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPreferences
@@ -28,8 +29,11 @@ import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterBlock
 import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterDocument
 import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterPart
 import eu.decentnewsroom.bookshelf.narration.*
+import eu.decentnewsroom.bookshelf.ui.BookHighlightsSheet
 import eu.decentnewsroom.bookshelf.ui.BookshelfTab
 import eu.decentnewsroom.bookshelf.ui.ChapterLinkPolicy
+import eu.decentnewsroom.bookshelf.ui.HighlightComposerSheet
+import eu.decentnewsroom.bookshelf.ui.HighlightComposerState
 import eu.decentnewsroom.bookshelf.ui.books.BookCoverContent
 import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
@@ -89,6 +93,15 @@ internal fun LocalEpubReader(
     onTheme: (ReaderTheme) -> Unit,
     onAlignment: (ParagraphAlignment) -> Unit,
     onFont: (ReaderFont) -> Unit,
+    highlightDelivery: Map<String, String>,
+    highlightComposer: HighlightComposerState?,
+    epubRevision: Long,
+    onMessage: (String) -> Unit,
+    onShowHighlightComposer: (ReaderHighlight) -> Unit,
+    onDeleteHighlight: (ReaderHighlight) -> Unit,
+    onUpdateHighlightComment: (String) -> Unit,
+    onSubmitHighlight: () -> Unit,
+    onDismissHighlightComposer: () -> Unit,
     initialReference: EpubReference? = null,
 ) {
     var opened by remember(bookId, initialReference) { mutableStateOf<EpubReaderSession?>(null) }
@@ -96,7 +109,7 @@ internal fun LocalEpubReader(
     var attempt by remember(bookId) { mutableIntStateOf(0) }
     LaunchedEffect(bookId, initialReference, attempt) {
         try {
-            opened = EpubReaderSession.open(bookId, repository, cache, store, initialReference)
+            opened = EpubReaderSession.open(bookId, repository, cache, store, initialReference, epubRevision)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -108,7 +121,14 @@ internal fun LocalEpubReader(
         EpubReaderContent(
             session, narration, narrationSources, preferences, selectedTab, onBack, onTabSelected,
             onFontSize, onLineHeight, onTheme, onAlignment, onFont,
+            highlightDelivery, epubRevision, onMessage, onShowHighlightComposer, onDeleteHighlight,
         )
+        highlightComposer?.let { composer ->
+            val source = composer.highlight.epubSource
+            if (source != null && source.bookId == session.book.id && source.generation == session.generation) {
+                HighlightComposerSheet(composer, onDismissHighlightComposer, onUpdateHighlightComment, onSubmitHighlight)
+            }
+        }
     } else {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             BackCloseButton(onClick = onBack)
@@ -138,6 +158,11 @@ private fun EpubReaderContent(
     onTheme: (ReaderTheme) -> Unit,
     onAlignment: (ParagraphAlignment) -> Unit,
     onFont: (ReaderFont) -> Unit,
+    highlightDelivery: Map<String, String>,
+    epubRevision: Long,
+    onMessage: (String) -> Unit,
+    onShowHighlightComposer: (ReaderHighlight) -> Unit,
+    onDeleteHighlight: (ReaderHighlight) -> Unit,
 ) {
     val source = opened.source
     val bookId = opened.book.id
@@ -159,12 +184,22 @@ private fun EpubReaderContent(
     }
     val outlineByKey = remember(outline) { outline.associateBy { it.occurrenceKey } }
     val contentsTargets = remember(index) { index.contents.associate { it.key to it.target } }
-    val contentsByOccurrence = remember(index) { index.contents.groupBy { it.target?.occurrence?.key } }
+    val contentsByOccurrence = opened.contentsByOccurrence
     var jump by remember(opened) { mutableStateOf(opened.initialJump()) }
     var positioned by remember(opened) { mutableStateOf(false) }
     var auxiliary by remember(opened) { mutableStateOf<EpubSpineOccurrence?>(null) }
     val highlights = opened.highlights
     var notice by remember(opened) { mutableStateOf<String?>(null) }
+    LaunchedEffect(opened, epubRevision) {
+        if (epubRevision == opened.initialHighlightRevision) return@LaunchedEffect
+        try {
+            opened.refreshHighlights()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            notice = failure.message ?: "Could not reload highlights."
+        }
+    }
     var menus by rememberSaveable(bookId) { mutableStateOf(false) }
     var showSettings by rememberSaveable(bookId) { mutableStateOf(false) }
     var showContents by rememberSaveable(bookId) { mutableStateOf(false) }
@@ -472,42 +507,34 @@ private fun EpubReaderContent(
     if (showSettings) ModalBottomSheet(onDismissRequest = { showSettings = false }) {
         ReaderSettingsSheet(preferences, onFontSize, onLineHeight, onTheme, onAlignment, onDismiss = { showSettings = false }, onFontChanged = onFont)
     }
-    if (showHighlights) ModalBottomSheet(onDismissRequest = { showHighlights = false }) {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Private highlights", style = MaterialTheme.typography.titleLarge)
-            if (highlights.isEmpty()) Text("Select passage text to save a highlight on this device.")
-            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 480.dp)) {
-                items(highlights, key = { it.id }) { highlight ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(modifier = Modifier.weight(1f), onClick = {
-                            val occurrence = index.spine.firstOrNull { it.key == highlight.anchor.occurrenceKey }
-                                ?: highlight.resourcePath?.let { index.target(EpubReference(it, null))?.occurrence }
-                                    ?.takeIf { it.key == highlight.anchor.occurrenceKey }
-                            if (occurrence != null) {
-                                showHighlights = false
-                                navigate(
-                                    EpubTarget(occurrence),
-                                    returnTo = if (occurrence.linear) null else currentPassage(activeOccurrence),
-                                    anchor = highlight.anchor,
-                                )
-                            }
-                        }) { Text(highlight.quote, maxLines = 4) }
-                        TextButton(onClick = {
-                            scope.launch {
-                                try {
-                                    opened.removeHighlight(highlight.id)
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    notice = "Could not remove the highlight."
-                                }
-                            }
-                        }) { Text("Remove") }
-                    }
-                }
+    if (showHighlights) BookHighlightsSheet(
+        highlights = opened.readerHighlights,
+        delivery = highlightDelivery,
+        onDismiss = { showHighlights = false },
+        onOpen = { selected ->
+            showHighlights = false
+            val highlight = opened.highlights.firstOrNull { it.id == selected.id }
+            val occurrence = highlight?.let { saved ->
+                index.spine.firstOrNull { it.key == saved.anchor.occurrenceKey }
+                    ?: saved.resourcePath?.let { index.target(EpubReference(it, null))?.occurrence }
+                        ?.takeIf { it.key == saved.anchor.occurrenceKey }
             }
-        }
-    }
+            if (highlight == null || occurrence == null) {
+                notice = "This passage is no longer available."
+            } else {
+                navigate(
+                    EpubTarget(occurrence),
+                    returnTo = if (occurrence.linear) null else currentPassage(activeOccurrence),
+                    anchor = highlight.anchor,
+                )
+            }
+        },
+        onPublish = { highlight ->
+            showHighlights = false
+            onShowHighlightComposer(highlight)
+        },
+        onDelete = onDeleteHighlight,
+    )
     externalUrl?.let(ChapterLinkPolicy::parse)?.let { link ->
         AlertDialog(
             onDismissRequest = { externalUrl = null },
@@ -632,7 +659,8 @@ private fun EpubReaderContent(
                                 onSaveSelection = { _, start, end ->
                                     scope.launch {
                                         try {
-                                            opened.saveHighlight(occurrence, state.document, block.key, start, end)
+                                            val saved = opened.saveHighlight(occurrence, state.document, block.key, start, end)
+                                            onMessage(if (saved) "Highlight saved privately." else "This passage is already highlighted.")
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled
                                         } catch (failure: Exception) {

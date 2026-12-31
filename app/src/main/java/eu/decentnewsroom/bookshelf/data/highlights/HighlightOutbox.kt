@@ -24,11 +24,12 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
 /**
- * Durable app-private queue for a signed NIP-84 highlight and the exact chapter event it cites.
+ * Durable app-private queue for signed NIP-84 highlights. A Nostr citation also carries the
+ * exact signed chapter. An EPUB citation publishes only the highlight.
  *
- * The pair is written before any relay work. Per-relay acknowledgement is retained separately for
- * each event, so retrying never changes either signed event ID. Explicit user completion is
- * persisted separately from relay acknowledgements.
+ * Events are written before any relay work. Per-relay acknowledgement is retained separately for
+ * each event, so retrying never changes a signed event ID. Explicit user completion is persisted
+ * separately from relay acknowledgements.
  */
 class HighlightOutbox internal constructor(
     private val file: File,
@@ -45,8 +46,19 @@ class HighlightOutbox internal constructor(
         highlight: NostrEvent,
         chapter: NostrEvent,
         localHighlightId: String = "",
+    ): HighlightOutboxEntry = enqueueSigned(highlight, chapter, localHighlightId)
+
+    suspend fun enqueueEpub(
+        highlight: NostrEvent,
+        localHighlightId: String,
+    ): HighlightOutboxEntry = enqueueSigned(highlight, null, localHighlightId)
+
+    private suspend fun enqueueSigned(
+        highlight: NostrEvent,
+        chapter: NostrEvent?,
+        localHighlightId: String,
     ): HighlightOutboxEntry = withContext(Dispatchers.IO) {
-        validatePair(highlight, chapter)
+        validate(highlight, chapter, localHighlightId)
         mutex.withLock {
             val state = read()
             val existing = state.entries.firstOrNull { it.event.id == highlight.id }
@@ -58,7 +70,7 @@ class HighlightOutbox internal constructor(
                     queuedAtMillis = now(),
                     nextRetryAtMillis = now(),
                 ).also { write(state.copy(entries = state.entries + it)) }
-                existing.chapterEvent.id != chapter.id ->
+                existing.chapterEvent?.id != chapter?.id ->
                     throw IllegalArgumentException("A highlight event ID cannot be paired with a different chapter event.")
                 existing.localHighlightId.isBlank() && localHighlightId.isNotBlank() ->
                     existing.copy(localHighlightId = localHighlightId).also { replacement ->
@@ -108,10 +120,16 @@ class HighlightOutbox internal constructor(
             }
         }
 
-    internal fun validate(entry: HighlightOutboxEntry) = validatePair(entry.event, entry.chapterEvent)
+    internal fun validate(entry: HighlightOutboxEntry) = validate(entry.event, entry.chapterEvent, entry.localHighlightId)
 
-    private fun validatePair(highlight: NostrEvent, chapter: NostrEvent) {
-        NostrEventVerifier.requireVerified(highlight, context = NostrEventContext(expectedKind = HIGHLIGHT_KIND))
+    private fun validate(highlight: NostrEvent, chapter: NostrEvent?, localHighlightId: String) {
+        NostrEventVerifier.requireVerified(highlight, context = NostrEventContext(expectedKind = BookKinds.HIGHLIGHT))
+        if (chapter == null) {
+            require(localHighlightId.isNotBlank()) { "An EPUB highlight must be linked to a local highlight." }
+            HighlightEventFactory.requireEpubHighlight(highlight)
+            return
+        }
+        require(listOf("m", EPUB_MEDIA_TYPE) !in highlight.tags) { "An EPUB highlight cannot include a signed chapter." }
         NostrEventVerifier.requireVerified(chapter, context = NostrEventContext(expectedKind = BookKinds.PUBLICATION_CONTENT))
         val chapterIdentifier = chapter.tags.firstOrNull { it.getOrNull(0) == "d" }?.getOrNull(1)
             ?.takeIf(String::isNotBlank)
@@ -149,7 +167,6 @@ class HighlightOutbox internal constructor(
 
     private companion object {
         const val FILE_NAME = "highlight-outbox-v1.json"
-        const val HIGHLIGHT_KIND = 9802
         val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     }
 }
@@ -170,7 +187,8 @@ data class HighlightPairDelivery(
 @Serializable
 data class HighlightOutboxEntry(
     val event: NostrEvent,
-    val chapterEvent: NostrEvent,
+    /** Null only for EPUB highlights. Chapter acknowledgement fields are unused in that case. */
+    val chapterEvent: NostrEvent? = null,
     val localHighlightId: String = "",
     val queuedAtMillis: Long,
     /** Acknowledgements for the current configured local Citrine URL(s). */
@@ -186,7 +204,9 @@ data class HighlightOutboxEntry(
     val isComplete: Boolean
         get() = completedByUserAtMillis != null ||
             (remoteRoutesResolved && (local.isNotEmpty() || remote.isNotEmpty()) &&
-                (local.values + remote.values).all(HighlightPairDelivery::isComplete))
+                (local.values + remote.values).all { pair ->
+                    if (chapterEvent == null) pair.highlight == HighlightDeliveryState.ACCEPTED else pair.isComplete
+                })
 
     val deliveryLabel: String
         get() = when {
@@ -197,7 +217,7 @@ data class HighlightOutboxEntry(
 }
 
 /**
- * Delivers pairs highlight-first to every destination. Local delivery works while offline; remote
+ * Delivers each highlight before any cited chapter. Local delivery works while offline; remote
  * route discovery and publication are strictly gated by validated internet connectivity.
  */
 class HighlightOutboxDispatcher(
@@ -206,7 +226,7 @@ class HighlightOutboxDispatcher(
     private val localRelayUrl: () -> String?,
     private val isOnline: () -> Boolean,
     private val now: () -> Long = System::currentTimeMillis,
-    private val resolveRemoteRoutes: suspend (NostrEvent, String) -> List<String> = { event, publisher ->
+    private val resolveRemoteRoutes: suspend (NostrEvent, String?) -> List<String> = { event, publisher ->
         relaySync.highlightRelayUrls(event, publisher)
     },
     private val publishToRoutes: suspend (NostrEvent, Collection<String>) -> PublishReport = { event, routes ->
@@ -226,7 +246,7 @@ class HighlightOutboxDispatcher(
         deliver(outbox.enqueue(highlight, chapter, localHighlightId))
     }
 
-    /** Processes due, incomplete pairs. Returns the number of entries examined. */
+    /** Processes due, incomplete entries. Returns the number of entries examined. */
     suspend fun syncPending(force: Boolean = false): Int = dispatchMutex.withLock {
         val due = outbox.pending().filter { force || it.nextRetryAtMillis <= now() }
         for (entry in due) {
@@ -260,7 +280,7 @@ class HighlightOutboxDispatcher(
     private suspend fun deliverRemote(entry: HighlightOutboxEntry): HighlightOutboxEntry {
         val current = if (entry.remoteRoutesResolved) entry else {
             val routes = try {
-                resolveRemoteRoutes(entry.event, entry.chapterEvent.pubkey)
+                resolveRemoteRoutes(entry.event, entry.chapterEvent?.pubkey)
                     .mapNotNull(::normalizedRelay)
                     .filter { it != normalizedRelay(localRelayUrl()) }
                     .toCollection(LinkedHashSet())
@@ -296,11 +316,12 @@ class HighlightOutboxDispatcher(
                 persistFailure(current, localFailure = local.thenFailure(failure), remoteFailure = (!local).thenFailure(failure), highlight = true)
             }
         }
+        val chapter = current.chapterEvent ?: return current
         val updatedState = if (local) current.local else current.remote
         val chapterRoutes = routes.filter { updatedState[it]?.chapter != HighlightDeliveryState.ACCEPTED }
         if (chapterRoutes.isEmpty()) return current
         return try {
-            persistReport(current, local, publishToRoutes(current.chapterEvent, chapterRoutes), highlight = false)
+            persistReport(current, local, publishToRoutes(chapter, chapterRoutes), highlight = false)
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
@@ -332,11 +353,12 @@ class HighlightOutboxDispatcher(
             val failure = localFailure ?: remoteFailure
             val original = if (isLocal) previous.local else previous.remote
             val deliveries = original.mapValues { (_, pair) ->
+                val chapterFailed = previous.chapterEvent != null && highlight != true && pair.chapter != HighlightDeliveryState.ACCEPTED
                 pair.copy(
                     highlight = if (highlight != false && pair.highlight != HighlightDeliveryState.ACCEPTED) HighlightDeliveryState.FAILED else pair.highlight,
-                    chapter = if (highlight != true && pair.chapter != HighlightDeliveryState.ACCEPTED) HighlightDeliveryState.FAILED else pair.chapter,
+                    chapter = if (chapterFailed) HighlightDeliveryState.FAILED else pair.chapter,
                     highlightFailure = if (highlight != false && pair.highlight != HighlightDeliveryState.ACCEPTED) failure else pair.highlightFailure,
-                    chapterFailure = if (highlight != true && pair.chapter != HighlightDeliveryState.ACCEPTED) failure else pair.chapterFailure,
+                    chapterFailure = if (chapterFailed) failure else pair.chapterFailure,
                 )
             }
             previous.withAttempt(local = isLocal, deliveries = deliveries, failure = localFailure ?: remoteFailure)

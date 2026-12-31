@@ -73,7 +73,17 @@ internal data class EpubPosition(
 )
 
 @Serializable
-internal data class EpubPrivateHighlight(val id: String, val anchor: EpubTextAnchor, val quote: String, val resourcePath: String? = null) {
+internal data class EpubPrivateHighlight(
+    val id: String,
+    val anchor: EpubTextAnchor,
+    val quote: String,
+    val resourcePath: String? = null,
+    val createdAtMillis: Long = 0,
+    val chapterTitle: String = "",
+    val context: String = "",
+    val comment: String = "",
+    val publishedEventId: String? = null,
+) {
     fun range(document: ReaderChapterDocument): IntRange? {
         val start = anchor.resolve(document)
         return if (quote.isNotEmpty() && document.displayedText.startsWith(quote, start)) {
@@ -115,7 +125,10 @@ internal class EpubReadingStore(private val repository: EpubRepository) {
         update: (List<EpubPrivateHighlight>) -> List<EpubPrivateHighlight>,
     ): List<EpubPrivateHighlight>? = withBook(id, generation) {
         val file = highlightsFile(id)
-        val highlights = update(read<List<EpubPrivateHighlight>>(file, MAX_STATE_BYTES).orEmpty())
+        val current = read<List<EpubPrivateHighlight>>(file, MAX_STATE_BYTES)
+        if (current == null && file.baseFile.exists()) throw IOException("Could not read the saved EPUB highlights.")
+        val highlights = update(current.orEmpty())
+        if (highlights == current) return@withBook highlights
         if (highlights.size > MAX_HIGHLIGHTS) throw IOException("This EPUB has reached its private highlight limit.")
         write(file, highlights)
         highlights

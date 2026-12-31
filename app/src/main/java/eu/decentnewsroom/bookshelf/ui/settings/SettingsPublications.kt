@@ -21,7 +21,7 @@ internal class SettingsPublications(
 ) {
     private val refresh = MutableStateFlow(0L)
     val highlightDetails = pendingUpdates(highlights.changes, refresh) {
-        highlights.pending().map(::pendingHighlightDetail)
+        pendingHighlights(highlights.pending())
     }
     val reviewDetails = pendingUpdates(reviews.changes, refresh) {
         reviews.pending().map(::pendingReviewDetail)

@@ -9,6 +9,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Use the same Highlights list and publishing form for EPUBs and Nostr books. Preview the passage and its EPUB citation, including a valid ISBN when available, before signing. Existing highlights stay private until you publish them. Retry pending deliveries from Settings.
 - Open the Highlights and Reviews guides from Reading progress & privacy, see what becomes public, and retry pending deliveries. Settings now shows which relays are still waiting for a review.
 
 ### Changed

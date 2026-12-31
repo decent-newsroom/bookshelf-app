@@ -20,7 +20,7 @@ data class HighlightEventDraft(
     val kind: Int = BookKinds.HIGHLIGHT,
 )
 
-/** Builds and validates signed NIP-84 highlights of authenticated kind-30041 chapters. */
+/** Builds and validates signed NIP-84 highlights for signed Nostr chapters and external EPUB citations. */
 object HighlightEventFactory {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val hex64 = Regex("^[a-f0-9]{64}$", RegexOption.IGNORE_CASE)
@@ -53,10 +53,6 @@ object HighlightEventFactory {
         )
         val normalizedBookCoordinate = "${BookKinds.PUBLICATION_INDEX}:${bookCoordinateParts[1].lowercase()}:${bookCoordinateParts[2]}"
 
-        val normalizedContext = context?.takeIf { it.isNotBlank() }
-        val normalizedComment = comment?.takeIf { it.isNotBlank() }
-        requireTagLength(normalizedContext, "Highlight context")
-        requireTagLength(normalizedComment, "Highlight comment")
         val sourceCoordinate = "${BookKinds.PUBLICATION_CONTENT}:${chapter.pubkey.lowercase()}:$identifier"
         val tags = buildList {
             add(listOf("A", normalizedBookCoordinate))
@@ -68,11 +64,7 @@ object HighlightEventFactory {
             // A chapter signer is the publisher of this source event, not necessarily its literary author.
             add(listOf("p", chapter.pubkey.lowercase(), "", "publisher"))
             chapterSourceUrl(chapter)?.let { add(listOf("r", it, "source")) }
-            normalizedContext?.let { add(listOf("context", it)) }
-            normalizedComment?.let { value ->
-                add(listOf("comment", value))
-                commentUrls(value).forEach { add(listOf("r", it, "mention")) }
-            }
+            addAnnotation(context, comment)
         }
         return HighlightEventDraft(
             pubkey = pubkey.lowercase(),
@@ -80,6 +72,36 @@ object HighlightEventFactory {
             tags = tags,
             content = quote,
         )
+    }
+
+    internal fun createEpub(
+        pubkey: String,
+        source: EpubHighlightSource,
+        quote: String,
+        context: String? = null,
+        comment: String? = null,
+        createdAt: Long = System.currentTimeMillis() / 1_000L,
+    ): HighlightEventDraft {
+        require(hex64.matches(pubkey)) { "Highlight author public key is invalid." }
+        require(quote.isNotBlank() && quote.length <= 16_384) { "Invalid EPUB highlight text." }
+        return HighlightEventDraft(pubkey.lowercase(), createdAt, epubTags(source.metadata, context, comment), quote)
+    }
+
+    private fun epubTags(citation: EpubCitation, context: String?, comment: String?) = buildList {
+        addAll(citation.tags())
+        addAnnotation(context, comment)
+    }
+
+    private fun MutableList<List<String>>.addAnnotation(context: String?, comment: String?) {
+        val normalizedContext = context?.takeIf { it.isNotBlank() }
+        val normalizedComment = comment?.takeIf { it.isNotBlank() }
+        requireTagLength(normalizedContext, "Highlight context")
+        requireTagLength(normalizedComment, "Highlight comment")
+        normalizedContext?.let { add(listOf("context", it)) }
+        normalizedComment?.let { value ->
+            add(listOf("comment", value))
+            commentUrls(value).forEach { add(listOf("r", it, "mention")) }
+        }
     }
 
     fun unsignedJson(draft: HighlightEventDraft): String {
@@ -114,7 +136,30 @@ object HighlightEventFactory {
         return event
     }
 
+    /** Authenticity is verified separately by the signer boundary and the durable outbox. */
+    internal fun requireEpubHighlight(event: NostrEvent) {
+        require(event.kind == BookKinds.HIGHLIGHT && event.content.isNotBlank() && event.content.length <= 16_384)
+        validateEpubTags(event.tags)
+    }
+
     private fun validateTags(tags: List<List<String>>) {
+        if (tags.contains(listOf("m", EPUB_MEDIA_TYPE))) {
+            validateEpubTags(tags)
+        } else {
+            validateChapter(tags)
+            validateAnnotation(tags)
+        }
+    }
+
+    private fun validateEpubTags(tags: List<List<String>>) {
+        // Match every field, including the URLs derived from the comment, before signing or retrying.
+        fun value(key: String) = tags.firstOrNull { it.firstOrNull() == key }?.getOrNull(1)
+        require(tags == epubTags(EpubCitation.fromTags(tags), value("context"), value("comment"))) {
+            "Invalid EPUB highlight citation or annotation."
+        }
+    }
+
+    private fun validateChapter(tags: List<List<String>>) {
         val rootAddresses = tags.filter { it.getOrNull(0) == "A" }
         require(rootAddresses.size == 1) { "A highlight requires exactly one book-index root address tag." }
         val rootCoordinateParts = requireAddressCoordinate(
@@ -158,6 +203,9 @@ object HighlightEventFactory {
                 "Highlight public-key tags require publisher or mention roles."
             }
         }
+    }
+
+    private fun validateAnnotation(tags: List<List<String>>) {
         val urls = tags.filter { it.getOrNull(0) == "r" }
         require(urls.count { it.getOrNull(2) == "source" } <= 1) { "A highlight has too many source URL tags." }
         urls.forEach { tag ->

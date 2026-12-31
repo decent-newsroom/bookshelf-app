@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="privacy_highlights">Highlights</string>
-    <string name="privacy_highlights_body">Highlights are private by default. Choose Publish and sign a highlight to share the passage, surrounding text and any comment publicly on Nostr. Relays also receive the cited chapter. Imported EPUB highlights always stay on this device.</string>
+    <string name="privacy_highlights_body">Highlights are private by default. Choose Publish and sign a highlight to share the passage, surrounding text and any comment publicly on Nostr. For EPUBs, Bookshelf shares a citation with the ISBN when available. The file stays on this device. For Nostr books, relays also receive the signed chapter.</string>
     <string name="privacy_highlights_help">How highlights work</string>
     <string name="privacy_reviews">Reviews</string>
     <string name="privacy_reviews_body">When you sign and publish a review, anyone on Nostr can see your star rating and any text you add. Marking a book as read never posts a review.</string>
@@ -21,7 +21,7 @@
     <string name="privacy_reviews_unavailable">Review count unavailable</string>
     <string name="privacy_pending_offline">You’re offline. Delivery will resume when you reconnect.</string>
     <string name="privacy_pending_local">You’re offline. Only your local relay can receive items until you reconnect.</string>
-    <string name="privacy_pending_chapter">A highlight can be public while its cited chapter is still waiting for delivery.</string>
+    <string name="privacy_pending_chapter">For Nostr books, a highlight can be public while the signed chapter is still waiting for delivery.</string>
     <string name="privacy_retry_publications">Retry now</string>
     <string name="privacy_retrying">Retrying…</string>
     <string name="privacy_clear_pending">Clear pending</string>

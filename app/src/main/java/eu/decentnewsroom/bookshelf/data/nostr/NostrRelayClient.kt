@@ -563,15 +563,15 @@ class NostrRelayClient(
      */
     suspend fun highlightRelayUrls(
         event: NostrEvent,
-        chapterPublisherPubkey: String,
+        chapterPublisherPubkey: String?,
         excludedRelayUrl: String? = null,
     ): List<String> {
         refreshRelayListForHighlightAuthor(event.pubkey)
-        refreshPublicationAuthorRelayList(chapterPublisherPubkey)
+        if (chapterPublisherPubkey != null) refreshPublicationAuthorRelayList(chapterPublisherPubkey)
         val excluded = excludedRelayUrl?.let(RelayUrlNormalizer::normalizeOrNull)?.url
         return configuredRelays().apply {
             highlightAuthorWriteRelays(event.pubkey).forEach(::add)
-            publicationAuthorReadRelays(chapterPublisherPubkey).forEach(::add)
+            if (chapterPublisherPubkey != null) publicationAuthorReadRelays(chapterPublisherPubkey).forEach(::add)
         }.map(NormalizedRelayUrl::url).filter { it != excluded }
     }
 

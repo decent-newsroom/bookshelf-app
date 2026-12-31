@@ -2,6 +2,8 @@
 
 **Implemented in source. Owner verification is pending.** [ADR 0101](../decisions/0101-native-epub-reader.md) places reflowable EPUB 2 and 3 in Bookshelf's Compose reader. The original import layout is unchanged. Readium and its locator prototype have been removed from the application.
 
+[ADR 0117](../decisions/0117-epub-highlight-publication.md) adds explicit publication of individual highlights to the original local-only scope recorded below.
+
 ## Implementation record
 
 - My Books uses typed local EPUB hashes and saved Nostr rows. The picker reports individual import failures, retains successful imports and opens the private original through the native route.

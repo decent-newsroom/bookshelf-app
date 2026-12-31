@@ -63,7 +63,7 @@ internal fun AppGraph.createHost(owner: ViewModelStoreOwner): BookshelfHost {
             )
         },
         highlights = owner.retained {
-            HighlightViewModel(highlights, highlightOutbox, highlightDispatcher, signer, online, shell::message)
+            HighlightViewModel(highlights, epubReadingStore, highlightOutbox, highlightDispatcher, signer, online, shell::message)
         },
         reader = owner.retained {
             ReaderViewModel(

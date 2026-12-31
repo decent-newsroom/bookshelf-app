@@ -47,6 +47,7 @@ data class SettingsUiState(
     val isOnline: Boolean = false,
     val savedBookCount: Int = 0,
     val pendingHighlightDetails: List<String> = emptyList(),
+    val hasPendingChapterDelivery: Boolean = false,
     val pendingReviewDetails: List<String> = emptyList(),
     val highlightReadError: String? = null,
     val reviewReadError: String? = null,

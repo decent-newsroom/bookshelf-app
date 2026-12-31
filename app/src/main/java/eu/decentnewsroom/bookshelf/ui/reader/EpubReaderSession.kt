@@ -18,14 +18,21 @@ import eu.decentnewsroom.bookshelf.data.epub.EpubRepository
 import eu.decentnewsroom.bookshelf.data.epub.EpubSpineOccurrence
 import eu.decentnewsroom.bookshelf.data.epub.EpubTarget
 import eu.decentnewsroom.bookshelf.data.epub.EpubTextAnchor
-import eu.decentnewsroom.bookshelf.data.epub.safeBoundary
+import eu.decentnewsroom.bookshelf.data.highlights.EpubCitation
+import eu.decentnewsroom.bookshelf.data.highlights.EpubHighlightSource
+import eu.decentnewsroom.bookshelf.data.highlights.HighlightAnchors
+import eu.decentnewsroom.bookshelf.data.highlights.ReaderHighlight
+import eu.decentnewsroom.bookshelf.data.nostr.NostrEventVerifier
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPublicationId
 import eu.decentnewsroom.bookshelf.data.rendering.ReaderChapterDocument
+import eu.decentnewsroom.bookshelf.data.rendering.isReaderTextBoundary
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal data class EpubJump(
@@ -97,18 +104,34 @@ internal class EpubSectionWindow(
  */
 internal class EpubReaderSession private constructor(
     val book: EpubBook,
-    private val generation: Long,
+    val generation: Long,
     val source: EpubDocumentSource,
     private val store: EpubReadingStore,
     position: EpubPosition?,
     initialHighlights: List<EpubPrivateHighlight>,
+    val initialHighlightRevision: Long,
     val initialTarget: EpubTarget?,
 ) {
     val window = EpubSectionWindow(source.packageIndex.spine.filter { it.linear }, position, source::load)
     private val returns = mutableStateListOf<EpubJump>()
     val canReturn get() = returns.isNotEmpty()
+    private val highlightMutex = Mutex()
+    private val citation by lazy { EpubCitation.from(book, source.packageIndex.isbn) }
+    val contentsByOccurrence by lazy { source.packageIndex.contents.groupBy { it.target?.occurrence?.key } }
     var highlights by mutableStateOf(initialHighlights)
         private set
+    val readerHighlights by derivedStateOf {
+        highlights.mapIndexed { index, saved ->
+            val chapter = saved.chapterTitle.ifBlank {
+                // Older records lack a heading. Avoid attributing a passage to an arbitrary subchapter.
+                val entries = contentsByOccurrence[saved.anchor.occurrenceKey].orEmpty()
+                val section = entries.singleOrNull() ?: entries.firstOrNull { it.target?.fragment == null }
+                section?.title ?: entries.firstOrNull()?.target?.occurrence?.let { "Section ${it.ordinal + 1}" }.orEmpty()
+            }
+            val metadata = citation.copy(chapter = EpubCitation.field(chapter).ifBlank { "EPUB section" })
+            saved.asReaderHighlight(EpubHighlightSource(book.id, generation, metadata), index)
+        }
+    }
     var lastPosition by mutableStateOf(position)
         private set
 
@@ -136,9 +159,8 @@ internal class EpubReaderSession private constructor(
         lastPosition?.let { store.queuePosition(book.id, generation, it) }
     }
 
-    suspend fun removeHighlight(id: String) {
-        store.updateHighlights(book.id, generation) { entries -> entries.filterNot { it.id == id } }
-            ?.let { highlights = it }
+    suspend fun refreshHighlights() = highlightMutex.withLock {
+        highlights = store.highlights(book.id, generation)
     }
 
     suspend fun saveHighlight(
@@ -147,15 +169,31 @@ internal class EpubReaderSession private constructor(
         blockKey: String,
         start: Int,
         end: Int,
-    ) {
+    ): Boolean = highlightMutex.withLock {
         val text = document.displayedText
-        val safeStart = text.safeBoundary(start)
-        val safeEnd = text.safeBoundary(end)
-        val quote = if (safeEnd - safeStart in 1..4_000) text.substring(safeStart, safeEnd) else ""
-        require(quote.isNotBlank()) { "Select a shorter passage to save a highlight." }
-        val anchor = EpubTextAnchor.capture(occurrence.key, document, blockKey, safeStart)
-        val highlight = EpubPrivateHighlight(UUID.randomUUID().toString(), anchor, quote, occurrence.path)
-        store.updateHighlights(book.id, generation) { it + highlight }?.let { highlights = it }
+        require(end > start && text.isReaderTextBoundary(start) && text.isReaderTextBoundary(end)) {
+            "Select text within this chapter."
+        }
+        val quote = text.substring(start, end)
+        require(quote.isNotBlank() && quote.length <= 16_384) { "Select a passage of up to 16,384 characters." }
+        val entries = contentsByOccurrence[occurrence.key].orEmpty()
+        val key = activeEpubContentsKey(entries, document, start)
+        val chapter = entries.firstOrNull { it.key == key }?.title
+            ?: if (occurrence.ordinal >= 0) "Section ${occurrence.ordinal + 1}" else "EPUB note"
+        val context = HighlightAnchors.context(text, start, end).takeIf {
+            it != quote && it.toByteArray(Charsets.UTF_8).size <= NostrEventVerifier.MAX_TAG_ELEMENT_LENGTH
+        }.orEmpty()
+        val highlight = EpubPrivateHighlight(
+            id = UUID.randomUUID().toString(),
+            anchor = EpubTextAnchor.capture(occurrence.key, document, blockKey, start),
+            quote = quote, resourcePath = occurrence.path, createdAtMillis = System.currentTimeMillis(),
+            chapterTitle = chapter, context = context,
+        )
+        highlights = store.updateHighlights(book.id, generation) { saved ->
+            if (saved.any { it.anchor.occurrenceKey == occurrence.key && it.quote == quote && it.range(document)?.first == start }) saved
+            else saved + highlight
+        } ?: error("This EPUB is no longer in My Books.")
+        highlights.any { it.id == highlight.id }
     }
 
     companion object {
@@ -165,6 +203,7 @@ internal class EpubReaderSession private constructor(
             cache: EpubDerivativeCache,
             store: EpubReadingStore,
             initialReference: EpubReference?,
+            highlightRevision: Long,
         ): EpubReaderSession {
             val book = repository.book(bookId.sha256)
                 ?: error("This EPUB is no longer in My Books.")
@@ -178,8 +217,27 @@ internal class EpubReaderSession private constructor(
             }
             return EpubReaderSession(
                 book, generation, EpubDocumentSource(index, cache, repository, generation), store,
-                position, highlights, initialReference?.let { index.target(it) },
+                position, highlights, highlightRevision, initialReference?.let { index.target(it) },
             )
         }
     }
 }
+
+/** A presentation only. The EPUB anchor and private record stay in the per-import store. */
+internal fun EpubPrivateHighlight.asReaderHighlight(source: EpubHighlightSource, index: Int) = ReaderHighlight(
+    id = id,
+    bookCoordinate = "",
+    chapterCoordinate = anchor.occurrenceKey,
+    chapterTitle = source.metadata.chapter,
+    quote = quote,
+    context = context,
+    startOffset = anchor.textOffset,
+    endOffset = anchor.textOffset + quote.length,
+    prefix = "",
+    suffix = "",
+    comment = comment,
+    // Existing files stored highlights in insertion order without timestamps.
+    createdAtMillis = createdAtMillis.takeIf { it > 0 } ?: index.toLong(),
+    publishedEventId = publishedEventId,
+    epubSource = source,
+)

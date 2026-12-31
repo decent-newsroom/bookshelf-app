@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,9 +14,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.rememberSelectionState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -276,6 +281,7 @@ internal fun BookHighlightsSheet(
     onPublish: (ReaderHighlight) -> Unit,
     onDelete: (ReaderHighlight) -> Unit,
 ) {
+    val newestFirst = remember(highlights) { highlights.sortedByDescending(ReaderHighlight::createdAtMillis) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 18.dp),
@@ -285,10 +291,15 @@ internal fun BookHighlightsSheet(
                 Text("Highlights", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 BackCloseButton(onClick = onDismiss, close = true)
             }
-            if (highlights.isEmpty()) {
-                Text("No highlights yet. Long-press and drag across a passage in a chapter, then tap Create highlight in the floating selection control.")
-            } else {
-                highlights.sortedByDescending(ReaderHighlight::createdAtMillis).forEach { highlight ->
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                contentPadding = PaddingValues(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (newestFirst.isEmpty()) item {
+                    Text("No highlights yet. Long-press and drag across a passage, then tap Create highlight.")
+                }
+                items(newestFirst, key = { it.id }) { highlight ->
                     HighlightCard(
                         highlight = highlight,
                         deliveryStatus = delivery[highlight.id],
@@ -296,10 +307,9 @@ internal fun BookHighlightsSheet(
                         onPublish = { onPublish(highlight) },
                         onDelete = { onDelete(highlight) },
                     )
-                    HorizontalDivider()
+                    HorizontalDivider(modifier = Modifier.padding(top = 14.dp))
                 }
             }
-            Spacer(Modifier.height(12.dp))
         }
     }
 }
@@ -324,7 +334,9 @@ internal fun HighlightCard(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SecondaryButton(onClick = onOpen) { Text("Jump to passage") }
             if (highlight.publishedEventId == null && deliveryStatus == null) {
-                if (highlight.chapterEvent != null) SecondaryButton(onClick = onPublish) { Text("Publish") }
+                if (highlight.chapterEvent != null || highlight.epubSource != null) {
+                    SecondaryButton(onClick = onPublish) { Text("Publish") }
+                }
                 SecondaryButton(onClick = onDelete) { Text("Delete") }
             }
         }
@@ -340,7 +352,7 @@ internal fun HighlightComposerSheet(
 ) {
     ModalBottomSheet(onDismissRequest = { if (!composer.isPublishing) onDismiss() }) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 18.dp),
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -363,6 +375,22 @@ internal fun HighlightComposerForm(
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("“${composer.highlight.quote}”", fontFamily = FontFamily.Serif, style = MaterialTheme.typography.bodyLarge)
+        composer.highlight.epubSource?.let { source ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Public citation", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text(source.citation, style = MaterialTheme.typography.bodyMedium)
+                if (composer.highlight.context.isNotBlank()) {
+                    Text("Public context", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(composer.highlight.context, style = MaterialTheme.typography.bodyMedium)
+                }
+                Text(
+                    "Publishing shares the passage, the details above and your comment on Nostr. " +
+                        "The EPUB file and its location stay on this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         OutlinedTextField(
             value = composer.comment,
             onValueChange = onCommentChanged,
@@ -374,7 +402,7 @@ internal fun HighlightComposerForm(
         )
         if (composer.requiresSignIn) Text("Log in with an Android signer in Settings before publishing this highlight.")
         composer.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(onClick = onSubmit, enabled = !composer.isPublishing, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = onSubmit, enabled = !composer.isPublishing && !composer.requiresSignIn, modifier = Modifier.fillMaxWidth()) {
             if (composer.isPublishing) CircularProgressIndicator(Modifier.size(18.dp)) else Text("Publish highlight")
         }
     }

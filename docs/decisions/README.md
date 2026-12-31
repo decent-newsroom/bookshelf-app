@@ -141,4 +141,5 @@ Update supersession links when revising a decision. Proposed/deferred slices are
 | [ADR 0113 — Downloadable neural voices](0113-offline-neural-voices.md) | Accepted, extended by 0114 |
 | [ADR 0114 — Individual Piper downloads by default](0114-individual-piper-voices.md) | Accepted, owner verification and distribution review pending |
 | [ADR 0115 — Continuous narration and reader synchronization](0115-continuous-narration.md) | Accepted, owner verification pending |
-| [ADR 0116 — Reading privacy and pending publications](0116-reading-privacy-settings.md) | Implemented, owner verification pending |
+| [ADR 0116 — Reading privacy and pending publications](0116-reading-privacy-settings.md) | Implemented, EPUB rule superseded by 0117 |
+| [ADR 0117 — Publish highlights from imported EPUBs](0117-epub-highlight-publication.md) | Implemented, owner verification pending |

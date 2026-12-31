@@ -72,10 +72,17 @@ internal class SettingsViewModel(
             publications.highlightDetails.collect { result ->
                 _uiState.update { state ->
                     result.fold(
-                        onSuccess = { state.copy(pendingHighlightDetails = it, highlightReadError = null) },
+                        onSuccess = {
+                            state.copy(
+                                pendingHighlightDetails = it.details,
+                                hasPendingChapterDelivery = it.includesChapter,
+                                highlightReadError = null,
+                            )
+                        },
                         onFailure = {
                             state.copy(
                                 pendingHighlightDetails = emptyList(),
+                                hasPendingChapterDelivery = false,
                                 highlightReadError = it.message ?: "Could not refresh pending highlights.",
                             )
                         },

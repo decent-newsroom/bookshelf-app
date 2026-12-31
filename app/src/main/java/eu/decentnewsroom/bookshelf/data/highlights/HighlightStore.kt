@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.nio.file.Files
@@ -30,6 +31,7 @@ data class ReaderHighlight(
     val createdAtMillis: Long,
     val publishedEventId: String? = null,
     val displayedTextHash: String = "",
+    @Transient val epubSource: EpubHighlightSource? = null,
 )
 
 /** Anchors use the same UTF-16 text that Compose displays, never raw HTML offsets. */
@@ -72,7 +74,12 @@ object HighlightAnchors {
     fun context(text: String, start: Int, end: Int): String {
         val paragraphStart = text.lastIndexOf('\n', (start - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
         val paragraphEnd = text.indexOf('\n', end).let { if (it < 0) text.length else it }
-        return text.substring(maxOf(paragraphStart.coerceAtMost(start), start - 240), minOf(paragraphEnd, end + 240))
+        var from = maxOf(paragraphStart.coerceAtMost(start), start - 240)
+        var to = minOf(paragraphEnd, end + 240)
+        // Keep the surrounding text stable through JSON, UTF-8 storage and signing.
+        if (from < start && text[from].isLowSurrogate()) from++
+        if (to > end && text[to - 1].isHighSurrogate()) to--
+        return text.substring(from, to)
     }
 }
 
@@ -86,6 +93,7 @@ class HighlightStore internal constructor(private val file: File) {
     suspend fun all(): List<ReaderHighlight> = withContext(Dispatchers.IO) { mutex.withLock { read() } }
 
     suspend fun save(highlight: ReaderHighlight) = withContext(Dispatchers.IO) {
+        require(highlight.epubSource == null) { "EPUB highlights belong to the imported book." }
         mutex.withLock {
             val values = read()
             write(values.filterNot { it.id == highlight.id } + highlight)

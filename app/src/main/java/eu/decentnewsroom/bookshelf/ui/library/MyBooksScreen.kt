@@ -282,7 +282,7 @@ private fun MyBooksScreen(
         AlertDialog(
             onDismissRequest = { pendingRemoval = null },
             title = { Text("Remove from My Books?") },
-            text = { Text(if (book is ShelfRow.Local) "Remove ${book.title} and its Bookshelf files, reading data, and cached formatting? The EPUB you imported will remain in its original location." else "Remove ${book.title} from My Books?") },
+            text = { Text(if (book is ShelfRow.Local) "Remove ${book.title} and its Bookshelf files, reading data, and cached formatting? Your original EPUB stays in place. Signed highlights stay public or queued for delivery." else "Remove ${book.title} from My Books?") },
             confirmButton = {
                 TextButton(onClick = {
                     pendingRemoval = null

@@ -58,6 +58,7 @@ internal fun ReaderRoute(
     val publication = destination.publication
     if (publication is ReaderPublicationId.LocalEpub) {
         key(publication) {
+            val highlights by host.highlights.uiState.collectAsStateWithLifecycle()
             LocalEpubReader(
                 bookId = publication,
                 narration = host.reader.audiobookPlayback.narration,
@@ -74,6 +75,15 @@ internal fun ReaderRoute(
                 onTheme = resources.preferences::setTheme,
                 onAlignment = resources.preferences::setParagraphAlignment,
                 onFont = resources.preferences::setFontFamily,
+                highlightDelivery = highlights.highlightDelivery,
+                highlightComposer = highlights.highlightComposer,
+                epubRevision = highlights.epubRevision,
+                onMessage = host.shell::message,
+                onShowHighlightComposer = host.highlights::showHighlightComposer,
+                onDeleteHighlight = host.highlights::deletePrivateHighlight,
+                onUpdateHighlightComment = host.highlights::updateHighlightComment,
+                onSubmitHighlight = host.highlights::submitHighlight,
+                onDismissHighlightComposer = host.highlights::dismissHighlightComposer,
             )
         }
         return
@@ -119,7 +129,7 @@ internal fun ReaderRoute(
             val highlights by host.highlights.uiState.collectAsStateWithLifecycle()
             val reviews by host.details.uiState.collectAsStateWithLifecycle()
             val bookHighlights = remember(highlights.highlights, coordinate) {
-                highlights.highlights.filter { it.bookCoordinate == coordinate }
+                highlights.highlights.filter { it.epubSource == null && it.bookCoordinate == coordinate }
             }
             val progress by resources.preferences.progress.collectSelected { it[coordinate] }
             val seenTips by resources.onboarding.seenTips.collectAsStateWithLifecycle()
@@ -152,7 +162,9 @@ internal fun ReaderRoute(
                 onParagraphAlignmentChanged = resources.preferences::setParagraphAlignment,
                 highlights = bookHighlights,
                 highlightDelivery = highlights.highlightDelivery,
-                highlightComposer = highlights.highlightComposer,
+                highlightComposer = highlights.highlightComposer?.takeIf {
+                    it.highlight.epubSource == null && it.highlight.bookCoordinate == coordinate
+                },
                 onSaveHighlight = { chapter, text, start, end ->
                     host.highlights.saveHighlight(selectedBook, chapter, text, start, end)
                 },

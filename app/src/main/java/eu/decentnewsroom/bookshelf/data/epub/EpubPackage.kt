@@ -78,6 +78,7 @@ internal class EpubPackage(
     private val resources: Map<String, EpubResource>,
     val spine: List<EpubSpineOccurrence>,
     val contents: List<EpubOutlineEntry>,
+    val isbn: String? = null,
 ) {
     private val occurrences = spine.groupBy(EpubSpineOccurrence::path)
 
@@ -226,7 +227,12 @@ internal fun inspectEpub(
         publisher = metadataValues("publisher").firstOrNull().orEmpty(),
         description = metadataValues("description").firstOrNull().orEmpty(),
     )
-    EpubInspection(book, cover, EpubPackage(hash, file, resources, spine, outline))
+    // Re-read all identifiers from the original OPF, including for previously imported books.
+    val isbn = epubIsbn(
+        packageElement.getAttribute("unique-identifier"),
+        metadata.children("identifier"), metadata.children("meta"), metadata.children("source"),
+    )
+    EpubInspection(book, cover, EpubPackage(hash, file, resources, spine, outline, isbn))
 }
 
 private val COVER_TYPES = setOf("image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp", "image/avif")

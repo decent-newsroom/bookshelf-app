@@ -1,14 +1,20 @@
 package eu.decentnewsroom.bookshelf.ui.reader
 
+import eu.decentnewsroom.bookshelf.data.epub.EpubBook
 import eu.decentnewsroom.bookshelf.data.epub.EpubOutlineEntry
 import eu.decentnewsroom.bookshelf.data.epub.EpubPrivateHighlight
 import eu.decentnewsroom.bookshelf.data.epub.EpubSpineOccurrence
 import eu.decentnewsroom.bookshelf.data.epub.EpubTarget
 import eu.decentnewsroom.bookshelf.data.epub.EpubTextAnchor
+import eu.decentnewsroom.bookshelf.data.highlights.EpubCitation
+import eu.decentnewsroom.bookshelf.data.highlights.EpubHighlightSource
 import eu.decentnewsroom.bookshelf.data.rendering.parseNormalizedChapter
+import eu.decentnewsroom.bookshelf.ui.highlights.requireRecord
+import kotlinx.serialization.json.Json
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class EpubNativeNavigationTest {
@@ -46,6 +52,29 @@ class EpubNativeNavigationTest {
         assertEquals(newOffset, anchor.resolve(moved))
         assertEquals(newOffset until newOffset + quote.length, record.range(moved))
         assertNull(record.range(chapter("<p>Different text.</p>")))
+    }
+
+    @Test
+    fun existingPrivateHighlightsKeepTheirIdentityAndLocationInTheSharedReader() {
+        val legacy = """{"id":"local","quote":"Snow","anchor":{"occurrenceKey":"first","blockKey":"b","textOffset":7,"context":"Winter Snow","contextOffset":7}}"""
+        val saved = Json.decodeFromString<EpubPrivateHighlight>(legacy)
+        val book = EpubBook("hash", "Garden notes", "Jo Green")
+        val source = EpubHighlightSource(book.id, 7, EpubCitation.from(book, null).copy(chapter = "Winter"))
+        val presented = saved.asReaderHighlight(source, 2)
+        assertEquals(saved.id, presented.id)
+        assertEquals("Winter", presented.chapterTitle)
+        assertEquals(7, presented.startOffset)
+        assertEquals(11, presented.endOffset)
+        assertNull(presented.chapterEvent)
+        assertNull(presented.publishedEventId)
+        assertEquals(saved, listOf(saved).requireRecord(presented))
+        val changed = saved.copy(anchor = saved.anchor.copy(occurrenceKey = "other"))
+        assertThrows(IllegalStateException::class.java) { listOf(changed).requireRecord(presented) }
+        val updated = saved.copy(comment = "Lovely", publishedEventId = "signed")
+        val restored = Json.decodeFromString<EpubPrivateHighlight>(Json.encodeToString(EpubPrivateHighlight.serializer(), updated))
+        assertEquals("signed", restored.asReaderHighlight(source, 2).publishedEventId)
+        assertEquals("Lovely", restored.comment)
+        assertEquals(saved.anchor, restored.anchor)
     }
 
     @Test
