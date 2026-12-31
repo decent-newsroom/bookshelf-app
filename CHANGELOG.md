@@ -9,6 +9,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Find **Third-party licenses** at the end of **Settings → About**, below the source code link. Open each project to see what it does, read the bundled license offline, and follow links to its source and credits.
 - Published EPUB highlights now include a readable source reference and a separate, searchable ISBN when available. The file type and language use labels. Already signed highlights keep their original signatures when retried.
 
 ### Fixed

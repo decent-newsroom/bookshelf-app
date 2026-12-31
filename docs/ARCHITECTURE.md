@@ -245,7 +245,7 @@ Explicit **Download audiobook** queues progressive audio on any validated connec
 
 ## Chapter Narration
 
-The [narration UI switch](../app/src/main/java/eu/decentnewsroom/bookshelf/ui/narration/NarrationVisibility.kt) currently hides text-to-speech in both readers and Settings. Set `NARRATION_UI_ENABLED` to `true` to expose the controls described below. Recorded audiobooks and bundled license notices remain accessible.
+The [narration UI switch](../app/src/main/java/eu/decentnewsroom/bookshelf/ui/narration/NarrationVisibility.kt) currently hides text-to-speech in both readers and Settings. Set `NARRATION_UI_ENABLED` to `true` to expose the controls described below. Recorded audiobooks remain available. **Settings → About → Third-party licenses** lists the bundled software and optional voice models separately. Project pages load the selected license or voice credits from app assets. External links open only on request.
 
 The **Listen** sheet accepts loaded, rendered Nostr chapters and native EPUB sections. It shares a picker with **Settings → Narration**. A preview uses a fixed local sample in the selected language. Only an explicit start or resume sends book passages to the chosen provider, including passages prepared ahead of playback. The Android option explicitly discovers the default package and lists voices reporting offline support. Bookshelf cannot independently verify that claim.
 

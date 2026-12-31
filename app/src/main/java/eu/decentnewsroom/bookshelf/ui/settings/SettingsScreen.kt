@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Router
@@ -59,10 +60,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -76,7 +74,6 @@ import eu.decentnewsroom.bookshelf.data.reader.ReaderTheme
 import eu.decentnewsroom.bookshelf.playback.AudiobookPlayback
 import eu.decentnewsroom.bookshelf.ui.audiobook.PlaybackSettingsControls
 import eu.decentnewsroom.bookshelf.ui.narration.NARRATION_UI_ENABLED
-import eu.decentnewsroom.bookshelf.ui.narration.NarrationNotices
 import eu.decentnewsroom.bookshelf.ui.narration.NarrationSettings
 import eu.decentnewsroom.bookshelf.ui.reader.readerTextStyle
 import eu.decentnewsroom.bookshelf.ui.tutorials.TutorialDestination
@@ -130,7 +127,7 @@ data class SettingsActions(
     val retryLabelPublication: () -> Unit = {},
 )
 
-private enum class SettingsSection { Index, Reading, Playback, Narration, ReadingProgress, Tutorials, Account, Sources, Relays, Storage, About }
+private enum class SettingsSection { Index, Reading, Playback, Narration, ReadingProgress, Tutorials, Account, Sources, Relays, Storage, About, Licenses }
 
 @Composable
 fun SettingsScreen(
@@ -149,9 +146,15 @@ fun SettingsScreen(
         SettingsSection.Index
     } else requestedSection
     var selectedTutorial by rememberSaveable { mutableStateOf<TutorialTopic?>(null) }
+    var selectedLicense by rememberSaveable { mutableStateOf<LicenseNotice?>(null) }
     val savedSettingsState = rememberSaveableStateHolder()
     val navigateBack: () -> Unit = {
-        if (section == SettingsSection.Index) onBackFromSettings() else requestedSection = SettingsSection.Index
+        when {
+            section == SettingsSection.Index -> onBackFromSettings()
+            section == SettingsSection.Licenses && selectedLicense != null -> selectedLicense = null
+            section == SettingsSection.Licenses -> requestedSection = SettingsSection.About
+            else -> requestedSection = SettingsSection.Index
+        }
     }
     BackHandler(enabled = selectedTutorial == null, onBack = navigateBack)
     LaunchedEffect(section) { if (section == SettingsSection.Storage) actions.refreshStorage() }
@@ -176,7 +179,8 @@ fun SettingsScreen(
         Column(Modifier.fillMaxSize()) {
             BackCloseButton(onClick = navigateBack, modifier = Modifier.padding(start = 20.dp, top = 12.dp))
             Box(Modifier.weight(1f)) {
-                savedSettingsState.SaveableStateProvider("settings-${section.name}") {
+                val pageKey = selectedLicense?.let { "license-${it.name}" } ?: "settings-${section.name}"
+                savedSettingsState.SaveableStateProvider(pageKey) {
                     when (section) {
                         SettingsSection.Index -> SettingsIndex(state, account) { requestedSection = it }
                         SettingsSection.Reading -> ReadingSettings(state, actions)
@@ -193,7 +197,8 @@ fun SettingsScreen(
                         SettingsSection.Sources -> SourcesSettings(state, actions)
                         SettingsSection.Relays -> RelaySettings(state, account, actions)
                         SettingsSection.Storage -> StorageSettings(state, actions)
-                        SettingsSection.About -> AboutSettings()
+                        SettingsSection.About -> AboutSettings { requestedSection = SettingsSection.Licenses }
+                        SettingsSection.Licenses -> ThirdPartyLicenses(selectedLicense) { selectedLicense = it }
                     }
                 }
             }
@@ -256,7 +261,7 @@ private fun SettingsIndex(state: SettingsUiState, account: AccountSettingsState,
 }
 
 @Composable
-private fun IndexRow(icon: ImageVector, title: String, summary: String, onClick: () -> Unit) {
+internal fun IndexRow(icon: ImageVector, title: String, summary: String, onClick: () -> Unit) {
     IndexRow(icon = { Icon(icon, contentDescription = null) }, title = title, summary = summary, onClick = onClick)
 }
 
@@ -274,7 +279,7 @@ private fun IndexRow(icon: @Composable () -> Unit, title: String, summary: Strin
     }
 }
 
-private fun LazyListScope.sectionTitle(title: String) { item { SettingsHeading(title) } }
+internal fun LazyListScope.sectionTitle(title: String) { item { SettingsHeading(title) } }
 internal fun LazyListScope.sectionTitle(@StringRes title: Int) { item { SettingsHeading(stringResource(title)) } }
 
 @Composable
@@ -506,7 +511,7 @@ private fun CacheClearActions(state: SettingsUiState, actions: SettingsActions) 
 }
 
 @Composable
-private fun AboutSettings() = SettingsScaffold("About") {
+private fun AboutSettings(onLicenses: () -> Unit) = SettingsScaffold("About") {
     item { Text("Bookshelf", style = MaterialTheme.typography.headlineSmall) }
     item {
         Text(
@@ -515,31 +520,29 @@ private fun AboutSettings() = SettingsScaffold("About") {
         )
     }
     item { Text("Version ${BuildConfig.VERSION_NAME}") }
-    item { NarrationNotices() }
     item {
-        Text(
-            text = buildAnnotatedString {
-                withLink(LinkAnnotation.Url("https://cordn.net/chat/cordn1qgvhwumn8ghj7un9d3shjtnrdah8getcw3mx6tn0wfnsyxnhwden5te0wfjkcctexghxxmmww3jhsarkd5hx7un8qgt8wumn8ghj7un9d3shjtnswf5k6ctv9ehx2aqzr4mhxue69uhkxmmjv3hzuen9v4j8xtnjv4kxz7fww3hk7mrnqysfyafuhe37js7scjsvv8t52smcj2hkax83088qffagvw4dfcqtrfgqysmrwwtpxf3rqvpdxsmxzcedx3jkxwfdvfjrvvfdxsekvdmz8yckxdp4xp3s6mydp3?m=eyJuYW1lIjoiQm9va3NoZWxmIiwiaWNvbiI6IvCfk5gifQ")) {
-                    append("Bookshelf chat room")
-                }
-            },
+        SettingsLink(
+            "Bookshelf chat room",
+            "https://cordn.net/chat/cordn1qgvhwumn8ghj7un9d3shjtnrdah8getcw3mx6tn0wfnsyxnhwden5te0wfjkcctexghxxmmww3jhsarkd5hx7un8qgt8wumn8ghj7un9d3shjtnswf5k6ctv9ehx2aqzr4mhxue69uhkxmmjv3hzuen9v4j8xtnjv4kxz7fww3hk7mrnqysfyafuhe37js7scjsvv8t52smcj2hkax83088qffagvw4dfcqtrfgqysmrwwtpxf3rqvpdxsmxzcedx3jkxwfdvfjrvvfdxsekvdmz8yckxdp4xp3s6mydp3?m=eyJuYW1lIjoiQm9va3NoZWxmIiwiaWNvbiI6IvCfk5gifQ",
         )
     }
     item {
         Column {
-            Text(
-                text = buildAnnotatedString {
-                    withLink(LinkAnnotation.Url("https://github.com/decent-newsroom/bookshelf-app")) {
-                        append("Source code")
-                    }
-                },
-            )
+            SettingsLink("Source code", "https://github.com/decent-newsroom/bookshelf-app")
             Text(
                 "decent-newsroom/bookshelf-app",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+    item {
+        IndexRow(
+            Icons.Outlined.Description,
+            LICENSES_TITLE,
+            "Software licenses, project links and voice credits",
+            onLicenses,
+        )
     }
 }
 
