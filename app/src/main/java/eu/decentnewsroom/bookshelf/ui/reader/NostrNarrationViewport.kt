@@ -38,7 +38,7 @@ internal fun rememberNostrNarrationRange(
     // A playback prefetch never changes the open reader. Request its normal validated batch
     // once for a missing section, even when several spoken passages go by during the request.
     var requested by remember(key, online, sync.following, readingHere) { mutableStateOf(false) }
-    if (item == null || index == null || revision == null || chapter?.available != true || html == null) {
+    if (item == null || index == null || revision == null || !chapter.available || html == null) {
         LaunchedEffect(key, target != null, online, busy, readingHere) {
             if (target == null || restoring || busy) return@LaunchedEffect
             if (index != null && online && !requested) {

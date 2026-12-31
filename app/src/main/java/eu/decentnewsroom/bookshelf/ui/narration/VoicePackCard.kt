@@ -4,6 +4,7 @@ import android.text.format.Formatter
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.OpenInNew
@@ -85,7 +86,7 @@ internal fun VoicePackCard(
                 TextButton(onClick = { licenseFailed = runCatching { uriHandler.openUri(pack.licenseUrl) }.isFailure }) {
                     Text(if (pack.isPiper) pack.license else "Model license · ${pack.license}")
                     Spacer(Modifier.width(6.dp))
-                    Icon(Icons.Default.OpenInNew, "Open terms", Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open terms", Modifier.size(16.dp))
                 }
                 when (state.phase) {
                     VoicePackPhase.Available, VoicePackPhase.Failed -> {
