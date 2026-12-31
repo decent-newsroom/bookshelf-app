@@ -9,7 +9,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Choose **Listen** in the reader to hear the current text chapter or EPUB section with an in-app neural voice or an installed Android voice. Search voices, skip passages, change playback speed and set a sleep timer. Control narration from the lock screen or the mini-player while browsing.
+- Start **Listen** at the visible passage or chapter start, or select text and choose **Listen from here**. **Resume listening** returns to the last passage heard on this device.
+- Follow the highlighted passage across chapters and EPUB sections. Scroll away to browse while listening, tap **Follow** to catch up, or choose **Read here** to stop and save your reading position.
+- Narration prepares upcoming passages in the background. Adjust speed, skip passages, set a sleep timer across chapters and retry an interrupted section from the reader or mini-player.
 - **Listen** and **Settings → Narration** now offer individual **Piper** downloads first. Pick from 18 voices in 16 languages, about 21 MB each. Preview a voice and listen offline without a separate speech app.
 - **Supertonic 3** and **Kokoro** remain optional for additional voices and languages. Piper and Kokoro share one copy of their pronunciation files.
 

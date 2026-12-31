@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPublicationId
+import eu.decentnewsroom.bookshelf.narration.NarrationChapterSources
 import eu.decentnewsroom.bookshelf.ui.ReaderResources
 import eu.decentnewsroom.bookshelf.ui.account.AccountViewModel
 import eu.decentnewsroom.bookshelf.ui.account.LabelViewModel
@@ -81,7 +82,9 @@ internal fun AppGraph.tabFactory(appContext: Context): ViewModelProvider.Factory
             offlineBookCache, mercuryBooks, nostrProfiles,
             onEpubRemoved = { id ->
                 val narration = audiobookPlayback.narration
-                if (narration.state.value.publication == ReaderPublicationId.LocalEpub(id)) narration.stop()
+                val publication = ReaderPublicationId.LocalEpub(id)
+                if (narration.state.value.publication == publication) narration.stop()
+                narration.bookmarks.forget(publication)
             },
         )
     }
@@ -97,6 +100,7 @@ internal fun AppGraph.tabFactory(appContext: Context): ViewModelProvider.Factory
 
 internal fun AppGraph.readerResources() = ReaderResources(
     preferences = readerSettings,
+    narrationSources = NarrationChapterSources(readerContent, chapterHtmlCache, connectivity.online),
     onboarding = onboardingTips,
     media = ReaderMedia(chapterImageLoader, { connectivity.isOnline }, audiobookPlayback::pause),
     epubRepository = epubRepository,

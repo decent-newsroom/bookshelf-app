@@ -127,6 +127,7 @@ internal fun VoiceActions(
     controls: NarrationControls,
     engine: String,
     voice: NarrationVoice?,
+    action: String,
     onListen: ((String, NarrationVoice) -> Unit)?,
 ) {
     val state by controls.state.collectAsStateWithLifecycle()
@@ -173,7 +174,7 @@ internal fun VoiceActions(
                     enabled = voice != null,
                     onClick = { if (voice != null) onListen(engine, voice) },
                     contentPadding = PaddingValues(horizontal = 14.dp),
-                ) { Text("Listen from start") }
+                ) { Text(action) }
             }
         }
     }

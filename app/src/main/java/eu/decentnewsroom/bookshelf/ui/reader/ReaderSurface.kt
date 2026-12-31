@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -18,6 +19,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -40,6 +45,7 @@ import eu.decentnewsroom.bookshelf.ui.theme.ReaderColors
 internal fun ReaderSurface(
     identity: ReaderPublicationId,
     narration: NarrationControls,
+    sync: ReaderNarration,
     colors: ReaderColors,
     listState: LazyListState,
     showNavigationMenus: Boolean,
@@ -56,8 +62,21 @@ internal fun ReaderSurface(
     LaunchedEffect(showNavigationMenus, listState) {
         if (showNavigationMenus) listState.stopScroll(MutatePriority.PreventUserInput)
     }
+    LaunchedEffect(listState, sync) {
+        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) sync.browse() }
+    }
+    val manualScroll = remember(sync) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y != 0f) sync.browse()
+                return Offset.Zero
+            }
+        }
+    }
     val setMenusVisible by rememberUpdatedState(onShowNavigationMenus)
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
+        var stripHeightPx by remember(identity) { mutableIntStateOf(0) }
+        val stripInset = with(LocalDensity.current) { stripHeightPx.toDp() }
         var bottomNavigationHeightPx by remember { mutableIntStateOf(0) }
         val bottomNavigationHeight = with(LocalDensity.current) { bottomNavigationHeightPx.toDp() }
         val menuMaxHeight = minOf(maxHeight * 0.75f, (maxHeight - bottomNavigationHeight).coerceAtLeast(0.dp))
@@ -76,21 +95,26 @@ internal fun ReaderSurface(
             }
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().then(readerInput),
-                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 18.dp),
+                modifier = Modifier.fillMaxSize().nestedScroll(manualScroll).then(readerInput),
+                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 18.dp + stripInset),
                 verticalArrangement = Arrangement.spacedBy(itemSpacing),
                 userScrollEnabled = scrollEnabled && !showNavigationMenus,
                 content = content,
             )
         }
-        // Keep the viewport unchanged and move clear of the last lines once scrolling reaches the end.
-        val dock = if (!listState.canScrollForward && listState.canScrollBackward) Alignment.TopCenter else Alignment.BottomCenter
-        NarrationStrip(
-            controls = narration,
-            publication = identity,
-            visible = !showNavigationMenus,
-            modifier = Modifier.align(dock).heightIn(max = maxHeight * 0.6f),
-        )
+        val stripMaxHeight = maxHeight * 0.6f
+        Box(Modifier.align(Alignment.BottomCenter).onSizeChanged {
+            // Opening the menu to choose Listen must not shift the leading line on a short final screen.
+            if (!showNavigationMenus) stripHeightPx = it.height
+        }) {
+            NarrationStrip(
+                controls = narration,
+                publication = identity,
+                sync = sync,
+                visible = !showNavigationMenus,
+                modifier = Modifier.heightIn(max = stripMaxHeight),
+            )
+        }
         if (showNavigationMenus) {
             Box(
                 Modifier.matchParentSize()

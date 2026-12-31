@@ -25,6 +25,7 @@ import eu.decentnewsroom.bookshelf.data.reader.ReaderSettingsStore
 import eu.decentnewsroom.bookshelf.data.reader.ReaderPublicationId
 import eu.decentnewsroom.bookshelf.data.reader.ReadingProgress
 import eu.decentnewsroom.bookshelf.domain.BookDetail
+import eu.decentnewsroom.bookshelf.narration.NarrationChapterSources
 import eu.decentnewsroom.bookshelf.ui.audiobook.AudiobookScreen
 import eu.decentnewsroom.bookshelf.ui.books.BookOpeningScreen
 import eu.decentnewsroom.bookshelf.ui.reader.LocalEpubReader
@@ -38,6 +39,7 @@ import eu.decentnewsroom.bookshelf.ui.theme.readerColors
 /** Reader-only adapters. None of the navigation or signing actions need access to local EPUB files. */
 internal class ReaderResources(
     val preferences: ReaderSettingsStore,
+    val narrationSources: NarrationChapterSources,
     val onboarding: OnboardingTipStore,
     val media: ReaderMedia,
     val epubRepository: EpubRepository,
@@ -59,6 +61,7 @@ internal fun ReaderRoute(
             LocalEpubReader(
                 bookId = publication,
                 narration = host.reader.audiobookPlayback.narration,
+                narrationSources = resources.narrationSources,
                 repository = resources.epubRepository,
                 cache = resources.epubCache,
                 store = resources.epubReadingStore,
@@ -123,6 +126,7 @@ internal fun ReaderRoute(
             ReaderScreen(
                 media = resources.media,
                 narration = host.reader.audiobookPlayback.narration,
+                narrationSources = resources.narrationSources,
                 detail = selectedBook,
                 isSaved = isSaved,
                 preferences = preferences,

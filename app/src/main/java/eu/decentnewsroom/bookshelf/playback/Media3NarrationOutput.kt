@@ -31,6 +31,8 @@ internal class Media3NarrationOutput(
 
     override fun discardFirst() = player.removeMediaItem(0)
 
+    override fun discardLast() = player.removeMediaItem(player.mediaItemCount - 1)
+
     override fun advance() = player.seekToNextMediaItem()
 
     override fun clear() {

@@ -94,7 +94,7 @@ internal class BookshelfHost(
         val narration = playback.narration.state.value
         val publication = narration.publication
         if (publication != null) {
-            // Reuse ordinary reader resume. Narration never moves the reading bookmark.
+            // The reader follows the live passage. Only Read here adopts it as a reading bookmark.
             if ((destination as? Destination.Reader)?.publication == publication) return
             when (publication) {
                 is ReaderPublicationId.LocalEpub -> openEpub(publication)

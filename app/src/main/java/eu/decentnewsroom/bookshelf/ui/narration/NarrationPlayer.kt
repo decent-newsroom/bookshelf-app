@@ -16,6 +16,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -43,6 +45,7 @@ import eu.decentnewsroom.bookshelf.narration.NarrationPhase
 import eu.decentnewsroom.bookshelf.narration.NarrationState
 import eu.decentnewsroom.bookshelf.ui.audiobook.PlaybackSpeedControl
 import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
+import eu.decentnewsroom.bookshelf.ui.reader.ReaderNarration
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -50,12 +53,13 @@ import kotlin.math.sin
 internal fun NarrationStrip(
     controls: NarrationControls,
     publication: ReaderPublicationId,
+    sync: ReaderNarration,
     visible: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val state by controls.state.collectAsStateWithLifecycle()
     if (state.phase == NarrationPhase.Idle || state.isPreview) return
-    var expanded by rememberSaveable(state.publication, state.occurrence) { mutableStateOf(true) }
+    var expanded by rememberSaveable(state.sessionId) { mutableStateOf(true) }
     if (!visible) return
     Box(modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.BottomCenter) {
         if (!expanded && !state.terminal) {
@@ -100,6 +104,27 @@ internal fun NarrationStrip(
                     state.error?.let {
                         Text(it.message(), Modifier.padding(8.dp), color = MaterialTheme.colorScheme.error)
                     }
+                    if (state.canRetry || sync.active != null) {
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            if (state.canRetry) TextButton(onClick = controls::retry) { Text("Retry") }
+                            if (sync.active != null) {
+                                FilterChip(
+                                    selected = sync.following,
+                                    onClick = { if (sync.following) sync.detach() else sync.follow() },
+                                    enabled = !sync.readingHere,
+                                    label = { Text(if (sync.following) "Following" else "Follow") },
+                                    leadingIcon = { Icon(Icons.Default.MyLocation, null, Modifier.size(18.dp)) },
+                                )
+                                AssistChip(
+                                    onClick = sync::readHere,
+                                    enabled = !sync.readingHere,
+                                    label = { Text(if (sync.readingHere) "Finding passage…" else "Read here") },
+                                    leadingIcon = { Icon(Icons.Default.MenuBook, null, Modifier.size(18.dp)) },
+                                )
+                            }
+                        }
+                        sync.notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    }
                     if (!state.terminal) {
                         if (state.count > 0) {
                             val progress = state.index.toFloat() / state.count
@@ -133,11 +158,11 @@ private fun Transport(controls: NarrationControls, state: NarrationState) {
             Spacer(Modifier.width(4.dp))
             Text("${state.speed}×", fontWeight = FontWeight.SemiBold)
         }
-        IconButton(onClick = controls::previous, enabled = state.index > 0) {
+        IconButton(onClick = controls::previous, enabled = state.hasPrevious) {
             Icon(Icons.Default.SkipPrevious, "Previous passage")
         }
         PlayPause(controls, state)
-        IconButton(onClick = controls::next, enabled = state.index + 1 < state.count) {
+        IconButton(onClick = controls::next, enabled = state.hasNext) {
             Icon(Icons.Default.SkipNext, "Next passage")
         }
         IconButton(onClick = controls::stop) {
@@ -165,7 +190,7 @@ private fun Transport(controls: NarrationControls, state: NarrationState) {
                     val remaining = if (state.sleepMinutes > 0) "${state.sleepMinutes} min left" else "Off"
                     Text("Sleep timer · $remaining", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Narration stops when the chapter ends or the timer runs out. The timer keeps counting while paused.",
+                        "The timer continues across chapters and while paused.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -206,6 +231,7 @@ internal fun NarrationMiniPlayer(controls: NarrationControls, onOpen: () -> Unit
                 Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "Open book", onClick = onOpen),
                 state.bookTitle,
             )
+            if (state.canRetry) TextButton(onClick = controls::retry) { Text("Retry") }
             if (!state.terminal) PlayPause(controls, state)
             IconButton(onClick = controls::stop) {
                 if (state.terminal) Icon(Icons.Default.Close, "Dismiss narration")
@@ -259,7 +285,7 @@ private fun NarrationState.status(): String {
         NarrationPhase.Buffering -> "Buffering…"
         NarrationPhase.Playing -> "Narrating"
         NarrationPhase.Paused -> "Paused"
-        NarrationPhase.Completed -> "Chapter complete"
+        NarrationPhase.Completed -> "Narration complete"
         NarrationPhase.Failed -> "Narration unavailable"
     }
     if (count <= 0 || terminal) return status

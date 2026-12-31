@@ -5,7 +5,7 @@
 - Both text readers offer Listen for loaded chapter bodies or EPUB spine sections. The picker opens on [individual Piper voices](../decisions/0114-individual-piper-voices.md) and offers [multilingual packs](../decisions/0113-offline-neural-voices.md). Selecting Android searches installed offline voices and names the default engine. The reader controls include a sleep timer and the app has a mini-player.
 - Playback uses a rolling Media3 window with a waiting local data source for the next passage. Only a completed private file can be opened. The transport remains paused if synthesis finishes after Pause.
 - Added unit coverage for block projection, sentence and Unicode boundaries, voice selection, chapter targeting, storage limits and cleanup, stale callbacks, pause intent, lookahead and source replacement. The checklist below is reserved for owner verification.
-- Chapter advancement, exact text synchronization, persistent narration bookmarks and reusable audio caching remain deferred.
+- The [Phase 2 and 3 follow-up](../decisions/0115-continuous-narration.md) adds continuous playback, passage-level synchronization and local listening bookmarks. Reusable audio caching remains deferred.
 
 The objective of this phase is to establish a complete, working path from a textual publication to spoken audio using Bookshelf's existing reader and playback service.
 

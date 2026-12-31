@@ -31,8 +31,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -96,13 +100,37 @@ internal fun SelectableReaderText(
     textStyle: TextStyle = TextStyle(),
     onTextLayout: ((TextLayoutResult) -> Unit)? = null,
     onSaveSelection: ((Int, Int) -> Unit)? = null,
+    narrationRange: IntRange? = null,
+    onListenFromHere: ((Int) -> Unit)? = null,
 ) {
     val selectionState = rememberSelectionState()
     val displayedText = text.text
     val selectedText = selectionState.selectedTexts.singleOrNull()?.text
-    val selectedRange = if (onSaveSelection != null) selectedText?.let { uniquelySelectedRange(displayedText, it) } else null
-    val textLayoutResult = remember { mutableStateOf<TextLayoutResult?>(null) }
+    val hasActions = onSaveSelection != null || onListenFromHere != null
+    val selectedRange = remember(hasActions, displayedText, selectedText) {
+        if (hasActions) selectedText?.let { uniquelySelectedRange(displayedText, it) } else null
+    }
+    val textLayoutResult = remember(displayedText) { mutableStateOf<TextLayoutResult?>(null) }
     val selectionControlGap = with(LocalDensity.current) { 48.dp.roundToPx() }
+    val tint = MaterialTheme.colorScheme.tertiary
+    // Draw independently of the AnnotatedString. Advancing speech must not reset selection,
+    // replace saved highlight backgrounds, reflow a line or change a link's hit area.
+    val speech = if (narrationRange == null || narrationRange.isEmpty()) Modifier else {
+        Modifier.semantics { stateDescription = "Narrated passage" }.drawWithCache {
+            val start = narrationRange.first
+            val end = narrationRange.last + 1
+            val path = if (displayedText.isReaderTextBoundary(start) && displayedText.isReaderTextBoundary(end)) {
+                textLayoutResult.value?.getPathForRange(start, end)
+            } else null
+            val outline = Stroke(1.dp.toPx())
+            onDrawBehind {
+                if (path != null) {
+                    drawPath(path, tint.copy(alpha = 0.22f))
+                    drawPath(path, tint.copy(alpha = 0.65f), style = outline)
+                }
+            }
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box {
@@ -114,13 +142,14 @@ internal fun SelectableReaderText(
                     colors = colors,
                     inlineContent = inlineContent,
                     textStyle = textStyle,
+                    modifier = speech,
                     onTextLayout = {
-                        if (onSaveSelection != null) textLayoutResult.value = it
+                        textLayoutResult.value = it
                         onTextLayout?.invoke(it)
                     },
                 )
             }
-            if (selectedRange != null && onSaveSelection != null) {
+            if (selectedRange != null) {
                 textLayoutResult.value?.let { layout ->
                     val startBounds = layout.getBoundingBox(selectedRange.first)
                     val endBounds = layout.getBoundingBox(selectedRange.last.coerceAtMost(displayedText.lastIndex))
@@ -149,14 +178,22 @@ internal fun SelectableReaderText(
                         },
                     ) {
                         Surface(shape = MaterialTheme.shapes.small, shadowElevation = 6.dp) {
-                            Row(
+                            FlowRow(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Button(onClick = {
-                                    onSaveSelection(selectedRange.first, selectedRange.last + 1)
-                                    selectionState.clear()
-                                }) { Text("Create highlight") }
+                                if (onSaveSelection != null) {
+                                    Button(onClick = {
+                                        onSaveSelection(selectedRange.first, selectedRange.last + 1)
+                                        selectionState.clear()
+                                    }) { Text("Create highlight") }
+                                }
+                                if (onListenFromHere != null) {
+                                    SecondaryButton(onClick = {
+                                        selectionState.clear()
+                                        onListenFromHere(selectedRange.first)
+                                    }) { Text("Listen from here") }
+                                }
                                 SecondaryButton(onClick = selectionState::clear) { Text("Cancel") }
                             }
                         }
@@ -164,9 +201,9 @@ internal fun SelectableReaderText(
                 }
             }
         }
-        if (onSaveSelection != null && selectedText != null && selectedRange == null) {
+        if (hasActions && selectedText != null && selectedRange == null) {
             Text(
-                "This passage appears more than once in the chapter. Refine the selection to save an exact highlight.",
+                "This text appears more than once. Select a few more words to find the exact passage.",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.muted,
             )
@@ -206,13 +243,14 @@ internal fun HighlightedChapterText(
     inlineContent: Map<String, InlineTextContent> = emptyMap(),
     onTextLayout: (TextLayoutResult) -> Unit = {},
     textStyle: TextStyle = TextStyle(),
+    modifier: Modifier = Modifier,
 ) {
     val annotatedText = remember(text, ranges, colors.accent) {
         text.withHighlightRanges(ranges, colors.accent.copy(alpha = 0.24f))
     }
     Text(
         text = annotatedText,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         inlineContent = inlineContent,
         onTextLayout = onTextLayout,
         style = MaterialTheme.typography.bodyLarge.merge(readerTextStyle(preferences)).merge(textStyle).copy(color = colors.text),

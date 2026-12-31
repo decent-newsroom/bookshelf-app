@@ -29,6 +29,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -86,6 +88,8 @@ class AudiobookPlayback internal constructor(
     internal val narration: NarrationControls = object : NarrationControls {
         override val state = speech.asStateFlow()
         override val voicePacks = packs
+        override val bookmarks = NarrationBookmarks(appContext)
+        override fun retry() { narrator?.retry() }
         override suspend fun discoverVoices() = engines.discoverAndroid()
 
         override fun start(chapter: NarrationChapter, engineName: String, voice: NarrationVoice) =
@@ -120,6 +124,16 @@ class AudiobookPlayback internal constructor(
         override fun stop() = stopNarration()
         override fun setSpeed(speed: Float) = this@AudiobookPlayback.setSpeed(speed)
         override fun setSleepTimer(minutes: Int) { narrator?.setSleepTimer(minutes) }
+    }
+
+    init {
+        // Only a passage actually heard by the listener owns the listening bookmark.
+        // Never derive this from generated files, prefetch, previews or reading observations.
+        scope.launch {
+            speech.map { state ->
+                state.anchor?.takeIf { !state.isPreview && state.phase == NarrationPhase.Playing }
+            }.distinctUntilChanged().collect { it?.let(narration.bookmarks::saveListening) }
+        }
     }
 
     private val narrating get() = narrator?.active == true || pendingRequest is ReadRequest
@@ -282,6 +296,7 @@ class AudiobookPlayback internal constructor(
         mutableState.value = mutableState.value.copy(speed = selected)
         speech.value = speech.value.copy(speed = selected)
         player?.setPlaybackSpeed(selected)
+        narrator?.speedChanged()
     }
 
     fun setAutoPlay(enabled: Boolean) {
@@ -360,7 +375,7 @@ class AudiobookPlayback internal constructor(
         publish()
         checkpoint()
         servicePlayer.removeListener(listener)
-        if (narrating) stopNarration()
+        if (narrating || speech.value.canRetry) stopNarration()
         narrator = null
         connection?.let { MediaController.releaseFuture(it) }
         connection = null
@@ -433,6 +448,7 @@ class AudiobookPlayback internal constructor(
             if (book == null || book?.summary?.coordinate == detail.summary.coordinate) {
                 publish()
                 checkpoint()
+                stopNarration()
                 book = detail
                 waitForInternet(selection)
             }

@@ -22,6 +22,41 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import eu.decentnewsroom.bookshelf.narration.*
 import eu.decentnewsroom.bookshelf.ui.components.BackCloseButton
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+
+internal enum class ListenStart(val label: String, val action: String) {
+    Here("From here", "Listen from here"),
+    Chapter("Chapter start", "Listen from start"),
+    Resume("Resume listening", "Resume"),
+}
+
+internal fun NarrationChapter.startChoices(saved: NarrationAnchor?) = buildList {
+    if (startOffset != null) add(ListenStart.Here)
+    add(ListenStart.Chapter)
+    if (saved != null && saved.matches(publication, saved.occurrence) &&
+        (saved.occurrence == occurrence || source != null)
+    ) add(ListenStart.Resume)
+}
+
+/** Resolve a different chapter only after the user picks a voice and presses Resume. */
+internal suspend fun NarrationChapter.listeningTarget(start: ListenStart, saved: NarrationAnchor?): NarrationChapter {
+    if (start !in startChoices(saved)) throw NarrationException(NarrationError.ChapterUnavailable)
+    return when (start) {
+        ListenStart.Here -> copy(startAnchor = null)
+        ListenStart.Chapter -> copy(startOffset = null, startAnchor = null)
+        ListenStart.Resume -> {
+            val anchor = requireNotNull(saved)
+            val target = if (occurrence == anchor.occurrence) this else source?.at(anchor.occurrence)
+            if (target == null || !anchor.matches(target.publication, target.occurrence)) {
+                throw NarrationException(NarrationError.ChapterUnavailable)
+            }
+            target.copy(startOffset = null, startAnchor = anchor)
+        }
+    }
+}
+
+private class ListenRequest(val engine: String, val voice: NarrationVoice)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -36,13 +71,22 @@ internal fun ListenSheet(
     var chosenOccurrence by rememberSaveable { mutableStateOf<String?>(null) }
     val chapter = if (chosenOccurrence == null) chapters.firstOrNull()
         else chapters.firstOrNull { it?.occurrence == chosenOccurrence }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        VoiceChooser(controls, chapter, onListen = { engine, voice ->
-            if (chapter != null) {
-                beforeStart()
-                controls.start(chapter, engine, voice)
-                onDismiss()
-            }
+    val saved = remember(controls, chapter?.publication) {
+        chapter?.let { controls.bookmarks.listening(it.publication) }
+    }
+    val options = chapter?.startChoices(saved).orEmpty()
+    var choice by rememberSaveable(chapter?.occurrence, chapter?.revision) { mutableStateOf<ListenStart?>(null) }
+    val start = choice?.takeIf { it in options } ?: options.firstOrNull()
+    // Never replay a tap (or fetch) after recreation. Leaving the sheet cancels a pending lookup.
+    var request by remember(chapter?.occurrence, chapter?.revision, start) { mutableStateOf<ListenRequest?>(null) }
+    var problem by remember { mutableStateOf<NarrationError?>(null) }
+    fun close() {
+        request = null
+        onDismiss()
+    }
+    ModalBottomSheet(onDismissRequest = ::close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        VoiceChooser(controls, chapter, action = start?.action ?: "Listen", onListen = { engine, voice ->
+            if (chapter != null && request == null) request = ListenRequest(engine, voice)
         }) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Headphones, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -50,7 +94,7 @@ internal fun ListenSheet(
                     "Listen", Modifier.weight(1f).semantics { heading() },
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
                 )
-                BackCloseButton(onClick = onDismiss, close = true)
+                BackCloseButton(onClick = ::close, close = true)
             }
             if (chapters.any { it != null && it.occurrence != chapter?.occurrence }) {
                 var expanded by remember { mutableStateOf(false) }
@@ -76,7 +120,62 @@ internal fun ListenSheet(
                 Text(chapter.chapterTitle, style = MaterialTheme.typography.titleMedium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
+            if (options.size > 1) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    options.forEach { option ->
+                        FilterChip(
+                            selected = option == start,
+                            onClick = { choice = option },
+                            label = { Text(option.label) },
+                        )
+                    }
+                }
+            }
+            if (chapter?.source != null) {
+                Text(
+                    if (start == ListenStart.Resume) "Continues from your last listening position in this book."
+                    else "Listening continues across chapters.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
+    }
+    if (chapter != null && start != null) request?.let { selected ->
+        LaunchedEffect(selected) {
+            val target = try {
+                chapter.listeningTarget(start, saved)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                ensureActive()
+                if (request === selected) {
+                    problem = (error as? NarrationException)?.reason ?: NarrationError.ChapterUnavailable
+                    request = null
+                }
+                return@LaunchedEffect
+            }
+            ensureActive()
+            if (request !== selected) return@LaunchedEffect
+            beforeStart()
+            controls.start(target, selected.engine, selected.voice)
+            close()
+        }
+        if (start == ListenStart.Resume && saved?.occurrence != chapter.occurrence) {
+            AlertDialog(
+                onDismissRequest = { request = null },
+                title = { Text("Opening saved chapter…") },
+                text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+                confirmButton = { TextButton(onClick = { request = null }) { Text("Cancel") } },
+            )
+        }
+    }
+    problem?.let { error ->
+        AlertDialog(
+            onDismissRequest = { problem = null },
+            title = { Text("Couldn’t start listening") },
+            text = { Text(error.message()) },
+            confirmButton = { TextButton(onClick = { problem = null }) { Text("OK") } },
+        )
     }
 }
 
@@ -87,7 +186,7 @@ internal fun NarrationSettings(controls: NarrationControls) {
             "Narration", Modifier.semantics { heading() },
             style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
         )
-        Text("Download a Piper voice for offline listening, or choose a multilingual pack. In a book, open Listen to hear the chapter.")
+        Text("Download a Piper voice for offline listening, or choose a multilingual pack. In a book, open Listen to start or resume narration.")
     }
 }
 
@@ -95,6 +194,7 @@ internal fun NarrationSettings(controls: NarrationControls) {
 private fun VoiceChooser(
     controls: NarrationControls,
     chapter: NarrationChapter?,
+    action: String = "Listen",
     onListen: ((String, NarrationVoice) -> Unit)?,
     header: @Composable () -> Unit,
 ) {
@@ -288,7 +388,7 @@ private fun VoiceChooser(
             }
         }
         if (available != null) {
-            VoiceActions(controls, available.engineName, voice, onListen)
+            VoiceActions(controls, available.engineName, voice, action, onListen)
         }
     }
 }
@@ -331,7 +431,7 @@ private fun AndroidVoiceStatus(voices: NarrationVoices?, failure: NarrationError
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Android default · ${voices.engineName}", style = MaterialTheme.typography.labelLarge)
                 Text(
-                    "Android’s speech engine receives the sample or chapter text. It reports these voices work offline, but Bookshelf can’t verify that. Continue only if you trust the engine.",
+                    "Android’s speech engine receives the sample or text from each chapter you listen to. It reports these voices work offline, but Bookshelf can’t verify that. Continue only if you trust the engine.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -348,6 +448,7 @@ internal fun NarrationError.message(): String = when (this) {
     NarrationError.Storage -> "Could not save temporary audio. Check free space and try again."
     NarrationError.Playback -> "Could not play the narration. Try again."
     NarrationError.EmptyChapter -> "This section has no narratable text. Choose another chapter."
+    NarrationError.ChapterUnavailable -> "Couldn’t load the chapter. Check that the book is available and try again."
     NarrationError.VoicePackUnavailable -> "This voice pack is unavailable. Download it again or choose another voice."
     NarrationError.NeuralUnavailable -> "This device could not load the neural voice. Try another voice source."
 }

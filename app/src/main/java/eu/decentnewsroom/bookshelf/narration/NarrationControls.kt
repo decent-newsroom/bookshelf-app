@@ -9,8 +9,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
-/** A snapshot of one loaded reader section. No repository, Activity, or reader callback is retained. */
-internal class NarrationChapter(
+/** One reader section with an optional data-only source. Never retain an Activity or reader callbacks. */
+internal data class NarrationChapter(
     val publication: ReaderPublicationId,
     val bookTitle: String,
     val chapterTitle: String,
@@ -20,7 +20,12 @@ internal class NarrationChapter(
     val html: String? = null,
     val document: ReaderChapterDocument? = null,
     val summary: BookSummary? = null,
-)
+    val source: NarrationChapterSource? = null,
+    val startOffset: Int? = null,
+    val startAnchor: NarrationAnchor? = null,
+) {
+    override fun toString() = "NarrationChapter(occurrence=$occurrence)"
+}
 
 internal data class NarrationVoices(val engineName: String, val voices: List<NarrationVoice>)
 
@@ -41,16 +46,23 @@ internal data class NarrationState(
     val error: NarrationError? = null,
     val playWhenReady: Boolean = false,
     val isPreview: Boolean = false,
+    val anchor: NarrationAnchor? = null,
+    val hasNext: Boolean = false,
+    val hasPrevious: Boolean = false,
+    val canRetry: Boolean = false,
+    val sessionId: String = "",
     val summary: BookSummary? = null,
 )
 
 /** A preview carries only a voice. It cannot accidentally expose the current book. */
 internal class NarrationStart(val chapter: NarrationChapter?, val engineName: String, val voice: NarrationVoice) {
+    private val id = java.util.UUID.randomUUID().toString()
     val bookTitle get() = chapter?.bookTitle ?: "Voice preview"
     val chapterTitle get() = chapter?.chapterTitle ?: voice.id
 
     fun initialState(speed: Float) = NarrationState(
         phase = NarrationPhase.Initializing,
+        sessionId = id,
         publication = chapter?.publication,
         isPreview = chapter == null,
         bookTitle = bookTitle,
@@ -67,6 +79,8 @@ internal class NarrationStart(val chapter: NarrationChapter?, val engineName: St
 internal interface NarrationControls {
     val state: StateFlow<NarrationState>
     val voicePacks: VoicePackControls
+    val bookmarks: NarrationBookmarks
+    fun retry()
     fun preview(engineName: String, voice: NarrationVoice)
     fun stopPreview()
     suspend fun discoverVoices(): NarrationVoices

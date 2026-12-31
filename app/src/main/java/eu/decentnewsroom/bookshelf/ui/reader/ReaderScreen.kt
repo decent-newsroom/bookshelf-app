@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -18,8 +19,7 @@ import eu.decentnewsroom.bookshelf.data.reader.*
 import eu.decentnewsroom.bookshelf.data.reading.ReadingState
 import eu.decentnewsroom.bookshelf.ui.reading.*
 import eu.decentnewsroom.bookshelf.domain.*
-import eu.decentnewsroom.bookshelf.narration.NarrationChapter
-import eu.decentnewsroom.bookshelf.narration.NarrationControls
+import eu.decentnewsroom.bookshelf.narration.*
 import eu.decentnewsroom.bookshelf.ui.*
 import eu.decentnewsroom.bookshelf.ui.components.SecondaryButton
 import eu.decentnewsroom.bookshelf.ui.narration.ListenSheet
@@ -38,6 +38,7 @@ import kotlin.time.Duration.Companion.milliseconds
 internal fun ReaderScreen(
     media: ReaderMedia,
     narration: NarrationControls,
+    narrationSources: NarrationChapterSources,
     detail: BookDetail, isSaved: Boolean, preferences: ReaderPreferences, progress: ReadingProgress,
     selectedTab: BookshelfTab, onBack: () -> Unit, onTabSelected: (BookshelfTab) -> Unit,
     onToggleSaved: () -> Unit,
@@ -104,6 +105,12 @@ internal fun ReaderScreen(
         initialFirstVisibleItemIndex = initialListItemIndex,
         initialFirstVisibleItemScrollOffset = initialEntryOffset,
     )
+    val publication = ReaderPublicationId.Nostr(detail.summary.coordinate)
+    val sync = rememberReaderNarration(publication, narration, progress.readerEntryKey.takeIf { initialChapterIndex == null })
+    val layoutWidth by remember(listState) { derivedStateOf { listState.layoutInfo.viewportSize.width } }
+    val chapterLayouts = remember(publication, preferences, LocalDensity.current, layoutWidth) {
+        mutableStateMapOf<String, ReaderTextLayouts>()
+    }
     val resumePositionTracker = remember(detail.summary.coordinate, currentPublicationFingerprint, detail.chapters.size) {
         ReaderResumePositionTracker(detail.chapters.size, startPosition.chapterIndex to startPosition.scrollOffsetPx, navigation)
     }
@@ -192,10 +199,10 @@ internal fun ReaderScreen(
     LaunchedEffect(resumePositionTracker, listState, initialPositionApplied, completeContent, streamKnown) {
         if (!initialPositionApplied) return@LaunchedEffect
         var publishedPosition: ReaderObservation? = null
-        snapshotFlow { currentLayout() }
+        snapshotFlow { if (sync.suppressProgress) null else currentLayout() }
             .distinctUntilChanged()
             .onEach { snapshot ->
-                if (!snapshot.hasVisibleItems || snapshot.viewportSizePx <= 0) return@onEach
+                if (sync.suppressProgress || snapshot == null || !snapshot.hasVisibleItems || snapshot.viewportSizePx <= 0) return@onEach
                 val prior = latestObservation ?: initialObservation
                 val observation = observe(snapshot) ?: return@onEach
                 // Navigation intent may be visible before scrollToItem changes the layout.
@@ -212,7 +219,7 @@ internal fun ReaderScreen(
             }
             .debounce(500.milliseconds)
             .collect { snapshot ->
-                if (snapshot.hasVisibleItems && snapshot.viewportSizePx > 0) {
+                if (!sync.suppressProgress && snapshot != null && snapshot.hasVisibleItems && snapshot.viewportSizePx > 0) {
                     latestObservation?.let { latestReaderObservation(latestDetail, it, true) }
                     consumedNavigationGeneration = snapshot.explicitNavigationGeneration
                 }
@@ -220,14 +227,24 @@ internal fun ReaderScreen(
     }
     LaunchedEffect(detail.summary.coordinate, isSignedIn, completeContent, listState) {
         if (isSignedIn && completeContent && inlineReviewComposer == null) {
-            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == "reader-review" } }.first { it }
+            snapshotFlow {
+                !sync.suppressProgress && listState.layoutInfo.visibleItemsInfo.any { it.key == "reader-review" }
+            }.first { it }
             if (latestInlineReviewComposer == null) latestPrepareReview()
         }
     }
     val flushPosition by rememberUpdatedState<() -> Unit> {
-        if (initialPositionApplied) {
+        if (initialPositionApplied && !sync.suppressProgress) {
             observe(currentLayout())?.let { latestReaderObservation(detail, it, true) }
         }
+    }
+    val narrationRange = rememberNostrNarrationRange(
+        sync, detail, navigation, listState, chapterLayouts, initialPositionApplied,
+        canLoadChapterBatch, isLoadingChapterBatch || isDownloadingRemainingChapters, onLoadChapterBatch,
+    ) { anchor, observation ->
+        latestObservation = observation
+        latestReaderObservation(latestDetail, observation, true)
+        narration.bookmarks.saveReading(anchor)
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, listState) {
@@ -246,7 +263,7 @@ internal fun ReaderScreen(
         if (showReaderMenusTip) onTipSeen(OnboardingTip.ReaderMenus)
     }
     val trackCurrentPosition: () -> Unit = {
-        latestObservation?.trackingChapterIndex?.takeIf { streamKnown }?.let(onTrackReading)
+        latestObservation?.trackingChapterIndex?.takeIf { streamKnown && !sync.suppressProgress }?.let(onTrackReading)
     }
     val progressControls: @Composable () -> Unit = {
         navigation.entryAt(listState.firstVisibleItemIndex)?.takeIf { it.isDivision }?.let {
@@ -258,7 +275,7 @@ internal fun ReaderScreen(
             book = detail.summary,
             tracked = tracked,
             streamKnown = streamKnown,
-            canTrackCurrentPosition = latestObservation?.trackingChapterIndex != null,
+            canTrackCurrentPosition = !sync.suppressProgress && latestObservation?.trackingChapterIndex != null,
             readingState = readingState,
             isSignedIn = isSignedIn,
             colors = colors,
@@ -281,6 +298,7 @@ internal fun ReaderScreen(
                 it.reference.coordinate == highlight.chapterCoordinate
             }
             if (chapterIndex >= 0) {
+                sync.browse()
                 explicitNavigationGeneration += 1
                 coroutineScope.launch {
                     listState.scrollToItem(navigation.listItemForChapter(chapterIndex))
@@ -297,6 +315,7 @@ internal fun ReaderScreen(
         }) { entryKey ->
             showContents = false
             showNavigationMenus = false
+            sync.browse()
             explicitNavigationGeneration += 1
             navigation.entries.firstOrNull { it.occurrenceKey == entryKey }?.chapterIndex?.let { index ->
                 if (detail.chapters.getOrNull(index)?.isDeferred == true && canLoadChapterBatch && !isLoadingChapterBatch && !isDownloadingRemainingChapters) {
@@ -309,11 +328,14 @@ internal fun ReaderScreen(
         }
     }
     pendingChapterLinkUrl?.let { url -> ChapterLinkPolicy.parse(url)?.let { link -> AlertDialog(onDismissRequest = { pendingChapterLinkUrl = null }, title = { Text("Open external link?") }, text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text("This chapter links outside Bookshelf."); Text(link.host, fontWeight = FontWeight.SemiBold) } }, confirmButton = { SecondaryButton({ pendingChapterLinkUrl = null; runCatching { uriHandler.openUri(link.url) } }) { Text("Open") } }, dismissButton = { SecondaryButton({ pendingChapterLinkUrl = null }) { Text("Cancel") } }) } ?: run { pendingChapterLinkUrl = null } }
-    val publication = ReaderPublicationId.Nostr(detail.summary.coordinate)
     var showListen by rememberSaveable(detail.summary.coordinate) { mutableStateOf(false) }
+    var listenOccurrence by rememberSaveable(detail.summary.coordinate) { mutableStateOf<String?>(null) }
+    var listenOffset by rememberSaveable(detail.summary.coordinate) { mutableStateOf<Int?>(null) }
     if (showListen) {
-        val choices = remember(detail) {
-            val current = navigation.listenChapterAt(listState.firstVisibleItemIndex)
+        val choices = remember(detail, listenOccurrence, listenOffset) {
+            val source = narrationSources.nostr(detail)
+            val current = navigation.listItemForEntry(listenOccurrence)?.let(navigation::chapterAt)
+                ?: navigation.listenChapterAt(listState.firstVisibleItemIndex)
             val visible = listState.layoutInfo.visibleItemsInfo.mapNotNull { navigation.chapterAt(it.index) }
             (listOf(current) + visible).distinct().map { index ->
                 val chapter = index?.let(detail.chapters::getOrNull)
@@ -327,13 +349,22 @@ internal fun ReaderScreen(
                     language = detail.summary.languages.firstOrNull(),
                     html = chapter.renderedHtml,
                     summary = detail.summary,
+                    source = source,
+                    startOffset = if (chapter.occurrenceKey == listenOccurrence) listenOffset else {
+                        val row = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == chapter.occurrenceKey }
+                        row?.let { chapterLayouts[chapter.occurrenceKey]?.leadingOffset((-it.offset).coerceAtLeast(0)) }
+                    },
                 )
             }
         }
         ListenSheet(
             controls = narration,
             chapters = choices,
-            onDismiss = { showListen = false },
+            onDismiss = {
+                showListen = false
+                listenOccurrence = null
+                listenOffset = null
+            },
             beforeStart = {
                 showNavigationMenus = false
                 audioPlayback.pause()
@@ -343,6 +374,7 @@ internal fun ReaderScreen(
     ReaderSurface(
         identity = publication,
         narration = narration,
+        sync = sync,
         colors = colors,
         listState = listState,
         showNavigationMenus = showNavigationMenus,
@@ -408,12 +440,28 @@ internal fun ReaderScreen(
                 Text(entry.title, style = MaterialTheme.typography.titleLarge, color = colors.text)
                 Text(entry.diagnostic ?: "This section was not loaded on this device.", color = colors.muted)
             }
-            else if (chapter.available) ChapterSection(
-                chapter, preferences, colors,
-                { url -> ChapterLinkPolicy.parse(url)?.let { pendingChapterLinkUrl = it.url } },
-                highlights, onSaveHighlight, audioPlayback, media.imageLoader,
-                Modifier.padding(top = if (entry.chapterIndex == 0) 0.dp else 24.dp),
-            )
+            else if (chapter.available) {
+                val key = entry.occurrenceKey
+                val layouts = remember(chapterLayouts, key, chapter.id) { ReaderTextLayouts() }
+                DisposableEffect(layouts) {
+                    chapterLayouts[key] = layouts
+                    onDispose { chapterLayouts.remove(key) }
+                }
+                ChapterSection(
+                    chapter, preferences, colors,
+                    { url -> ChapterLinkPolicy.parse(url)?.let { pendingChapterLinkUrl = it.url } },
+                    highlights, onSaveHighlight, audioPlayback, media.imageLoader,
+                    Modifier.padding(top = if (entry.chapterIndex == 0) 0.dp else 24.dp),
+                    narrationRange = narrationRange?.takeIf { it.first == key }?.second,
+                    narrationSample = sync.active?.takeIf { it.occurrence == key }?.context,
+                    onListenFromHere = { offset ->
+                        listenOccurrence = key
+                        listenOffset = offset
+                        showListen = true
+                    },
+                    onTextLayout = layouts::record,
+                )
+            }
             else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(chapter.title, style = MaterialTheme.typography.titleLarge, color = colors.text)
                 Text(

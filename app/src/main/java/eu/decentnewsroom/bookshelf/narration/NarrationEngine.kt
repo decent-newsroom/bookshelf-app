@@ -22,7 +22,7 @@ internal data class SynthesizedAudio(val file: File)
 
 internal enum class NarrationError {
     EngineUnavailable, VoicePackUnavailable, NeuralUnavailable, NoOfflineVoices, UnsupportedLanguage,
-    Synthesis, Timeout, Storage, Playback, EmptyChapter,
+    Synthesis, Timeout, Storage, Playback, EmptyChapter, ChapterUnavailable,
 }
 
 internal class NarrationException(val reason: NarrationError) : Exception(reason.name)

@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -82,9 +83,15 @@ internal fun ChapterSection(
     audioPlayback: ReaderAudioPlayback,
     remoteImages: ImageLoader,
     modifier: Modifier = Modifier,
+    narrationRange: IntRange? = null,
+    narrationSample: String? = null,
+    onListenFromHere: ((Int) -> Unit)? = null,
+    onTextLayout: ((Int, TextLayoutResult, Int) -> Unit)? = null,
 ) {
+    val placement = remember(chapter.occurrenceKey, chapter.id) { ReaderBlockPlacement(trackAncestors = true) }
     Column(
-        modifier = modifier.fillMaxWidth(),
+        // Capture the lazy item's origin before the inter-chapter top padding.
+        modifier = Modifier.onPlaced { placement.coordinates = it }.then(modifier).fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
@@ -108,6 +115,7 @@ internal fun ChapterSection(
         if (renderedHtml != null) {
             HtmlChapterContent(
                 chapter, renderedHtml, preferences, colors, highlights, onSaveHighlight, onLinkClick, audioPlayback, remoteImages,
+                narrationRange, narrationSample, onListenFromHere, onTextLayout, placement,
             )
         } else {
             HighlightableChapterText(
@@ -133,6 +141,11 @@ private fun HtmlChapterContent(
     onLinkClick: (String) -> Unit,
     audioPlayback: ReaderAudioPlayback,
     remoteImages: ImageLoader,
+    narrationRange: IntRange?,
+    narrationSample: String?,
+    onListenFromHere: ((Int) -> Unit)?,
+    onTextLayout: ((Int, TextLayoutResult, Int) -> Unit)?,
+    placement: ReaderBlockPlacement,
 ) {
     val latestLinkClick = rememberUpdatedState(onLinkClick)
     val annotations = remember(colors.accent) {
@@ -162,6 +175,12 @@ private fun HtmlChapterContent(
         remoteImages = remoteImages,
         onLinkClick = onLinkClick,
         onSaveSelection = { first, end -> onSaveHighlight(chapter, displayedText, first, end) },
+        narrationRange = narrationRange?.takeIf {
+            it.last < displayedText.length && displayedText.matchesNarration(it.first, narrationSample)
+        },
+        onListenFromHere = onListenFromHere,
+        onTextLayout = onTextLayout,
+        placement = placement,
         audio = { source, path ->
             InlineChapterAudio(ReaderAudioId(chapter.occurrenceKey, path, source), audioPlayback, colors)
         },
@@ -180,6 +199,8 @@ internal fun ReaderDocumentBlock(
     onSaveSelection: ((String, Int, Int) -> Unit)? = null,
     highlightRanges: List<IntRange> = emptyList(),
     onTextLayout: ((Int, TextLayoutResult, Int) -> Unit)? = null,
+    narrationRange: IntRange? = null,
+    onListenFromHere: ((Int) -> Unit)? = null,
 ) {
     val latestLinkClick = rememberUpdatedState(onLinkClick)
     val linkClick = remember { { target: String -> latestLinkClick.value(target) } }
@@ -193,13 +214,15 @@ internal fun ReaderDocumentBlock(
             onLinkClick = linkClick,
             loadLocalImage = loadLocalImage,
             onSaveSelection = save,
+            narrationRange = narrationRange.takeUnless { block.inTable },
+            onListenFromHere = onListenFromHere.takeUnless { block.inTable },
             onTextLayout = onTextLayout,
             placement = placement,
         ).Parts(listOf(block.part), block.start, block.key, preferences, colors)
     }
 }
 
-private class ReaderBlockPlacement(var coordinates: LayoutCoordinates? = null)
+private class ReaderBlockPlacement(val trackAncestors: Boolean = false, var coordinates: LayoutCoordinates? = null)
 
 private class ReaderTextPlacement(
     var coordinates: LayoutCoordinates? = null,
@@ -215,7 +238,7 @@ private class ReaderTextPlacement(
     }
 }
 
-private class ChapterPartRenderer(
+private data class ChapterPartRenderer(
     private val ranges: List<IntRange>,
     private val onLinkClick: (String) -> Unit,
     private val onSaveSelection: ((Int, Int) -> Unit)?,
@@ -223,6 +246,8 @@ private class ChapterPartRenderer(
     private val loadLocalImage: (suspend (ChapterImageSource.Local) -> Bitmap?)? = null,
     private val onTextLayout: ((Int, TextLayoutResult, Int) -> Unit)? = null,
     private val placement: ReaderBlockPlacement? = null,
+    private val narrationRange: IntRange? = null,
+    private val onListenFromHere: ((Int) -> Unit)? = null,
     private val audio: (@Composable (String, String) -> Unit)? = null,
 ) {
     @Composable
@@ -336,20 +361,22 @@ private class ChapterPartRenderer(
 
     @Composable
     private fun Table(part: ReaderChapterPart.Table, offset: Int, path: String, preferences: ReaderPreferences, colors: ReaderColors) {
+        // Tables retain selection and saved highlights but are outside the speech projection.
+        val silent = copy(narrationRange = null, onListenFromHere = null)
         val cellOffsets = remember(part) {
             var start = part.captionText.length
             part.rows.flatten().map { cell -> start.also { start += cell.anchorText.length + 1 } }
         }
         val tablePreferences = preferences.copy(paragraphAlignment = ParagraphAlignment.Left)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Parts(part.caption, offset, "$path/caption", tablePreferences, colors.copy(text = colors.muted))
+            silent.Parts(part.caption, offset, "$path/caption", tablePreferences, colors.copy(text = colors.muted))
             if (part.sequential) {
                 part.rows.flatten().forEachIndexed { index, cell ->
-                    Parts(cell.parts, offset + cellOffsets[index], "$path/$index", tablePreferences, colors)
+                    silent.Parts(cell.parts, offset + cellOffsets[index], "$path/$index", tablePreferences, colors)
                 }
             } else {
                 ChapterTableLayout(part.rows, colors) { index, cell ->
-                    Parts(cell.parts, offset + cellOffsets[index], "$path/$index", tablePreferences, colors)
+                    silent.Parts(cell.parts, offset + cellOffsets[index], "$path/$index", tablePreferences, colors)
                 }
             }
         }
@@ -371,12 +398,9 @@ private class ChapterPartRenderer(
         }
         if (text.isEmpty() || (visible.text is ComposeChapterText && text.isBlank())) return
         val localRanges = remember(ranges, offset, text.length) {
-            ranges.mapNotNull { range ->
-                val start = maxOf(range.first, offset)
-                val end = minOf(range.last + 1, offset + text.length)
-                if (start < end) (start - offset) until (end - offset) else null
-            }
+            ranges.mapNotNull { localTextRange(it, offset, text.length) }
         }
+        val active = if (monospace) null else narrationRange?.let { localTextRange(it, offset, text.length) }
         val inlineContent = remember(visible.inlineImages, colors.muted, loadLocalImage, remoteImages) {
             visible.inlineImages.map { (offset, image) ->
                 inlineImageId(offset) to chapterInlineImage(image, colors.muted, loadLocalImage, remoteImages)
@@ -397,12 +421,15 @@ private class ChapterPartRenderer(
             )
         }
         val textPlacement = if (onTextLayout == null) null else remember(offset) { ReaderTextPlacement() }
-        val modifier = Modifier
-            .then(if (level == null) Modifier else Modifier.semantics { heading() })
-            .then(if (textPlacement == null) Modifier else Modifier.onPlaced {
-                textPlacement.coordinates = it
+        val positionModifier = if (textPlacement == null) Modifier else {
+            val report = { coordinates: LayoutCoordinates ->
+                textPlacement.coordinates = coordinates
                 textPlacement.report(placement?.coordinates, offset, onTextLayout)
-            })
+            }
+            // A previously unloaded image can shift a nested quote without moving the text within it.
+            if (placement?.trackAncestors == true) Modifier.onGloballyPositioned(report) else Modifier.onPlaced(report)
+        }
+        val modifier = positionModifier.then(if (level == null) Modifier else Modifier.semantics { heading() })
         Box(modifier) {
             SelectableReaderText(
                 text, localRanges, preferences, colors, inlineContent, style,
@@ -414,6 +441,10 @@ private class ChapterPartRenderer(
                 },
                 onSaveSelection = onSaveSelection?.let { callback ->
                     { start, end -> callback(offset + start, offset + end) }
+                },
+                narrationRange = active,
+                onListenFromHere = if (monospace) null else onListenFromHere?.let { callback ->
+                    { start -> callback(offset + start) }
                 },
             )
         }
